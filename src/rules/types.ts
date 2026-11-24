@@ -1,0 +1,131 @@
+/**
+ * Shared domain types for normalized SEC transactions and published signals.
+ *
+ * Field names follow the existing correlator payload where possible, so the
+ * Telegram formatter and the reference services stay conceptually aligned.
+ */
+
+export type SignalKind = "cluster_usa" | "single_usa";
+export type Priority = "ALTA" | "MEDIA" | "BASSA";
+
+/** A single non-derivative Form 4 line, normalized to one row. */
+export interface Purchase {
+  accession: string;
+  filed: string;
+  issuerCik: string;
+  issuerName: string;
+  ticker: string;
+  ownerCik: string;
+  ownerName: string;
+  role: string;
+  officerTitle: string;
+  isDirector: boolean;
+  isOfficer: boolean;
+  isTenPercent: boolean;
+  tradeDate: string;
+  code: string;
+  shares: number;
+  price: number;
+  acquiredDisposed: string;
+  sharesAfter: number;
+  plan10b5_1: boolean;
+  market: string;
+  value: number;
+  stakeChangePct: number | null;
+}
+
+export interface SignalMember {
+  ownerCik: string;
+  ownerName: string;
+  role: string;
+  value: number;
+  lastDate: string;
+  accession: string;
+}
+
+export interface NewsItem {
+  title: string;
+  url: string;
+  publishedDate: string;
+  source: string;
+}
+
+export interface SimilarSignal {
+  eventId: string;
+  ticker: string;
+  score: number;
+  generatedAt: string;
+}
+
+export interface SignalEvent {
+  event_id: string;
+  generated_at: string;
+  kind: SignalKind;
+  source: "sec_form4";
+  market: "US";
+  currency: "USD";
+  ticker: string;
+  issuer_cik: string;
+  issuer_name: string;
+  window_days: number;
+  insider_count: number;
+  total_value: number;
+  min_insiders: number;
+  min_total: number;
+  trigger_owner_name: string;
+  trigger_value: number;
+  members: SignalMember[];
+  reasons: string[];
+  score: number;
+  priority: Priority;
+  title: string;
+  summary: string;
+  explanation?: string;
+  news?: NewsItem[];
+  similar?: SimilarSignal[];
+  accession: string;
+  sec_url: string;
+  synthetic?: boolean;
+  delivered?: boolean;
+}
+
+export interface RuleOptions {
+  clusterDays: number;
+  clusterMinInsiders: number;
+  minBuyCluster: number;
+  minTotal: number;
+  bigTrade: number;
+  stakeJumpPct: number;
+  dropPct: number;
+  expireDays: number;
+  singleBigEnabled: boolean;
+}
+
+export interface Enrichment {
+  marketCap?: number | null;
+  change1m?: number | null;
+}
+
+export interface CorrelationState {
+  key: string;
+  lastCount: number;
+  lastTotal: number;
+  lastEventId: string;
+  expiresAt: string;
+}
+
+export interface RuleContext {
+  now?: Date;
+  state?: CorrelationState | null;
+  previousBuyDate?: string | null;
+  enrichment?: Enrichment | null;
+}
+
+export interface RuleDecision {
+  event: SignalEvent;
+  stateKey: string;
+  issuerKey: string;
+  count: number;
+  total: number;
+  expiresAt: string;
+}

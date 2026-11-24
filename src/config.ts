@@ -1,0 +1,218 @@
+/**
+ * Environment loading and validation.
+ *
+ * MOCK_MODE defaults to true so the repository runs end to end without
+ * credentials. Outside mock mode the SEC User-Agent is mandatory because EDGAR
+ * rejects anonymous or generic clients. Every failure is reported as an
+ * actionable list before the process starts listening.
+ */
+
+import { z } from "zod";
+
+export type LlmProvider = "openai" | "ollama" | "disabled";
+
+export interface RulesConfig {
+  clusterDays: number;
+  clusterMinInsiders: number;
+  minBuyCluster: number;
+  minTotal: number;
+  bigTrade: number;
+  stakeJumpPct: number;
+  dropPct: number;
+  expireDays: number;
+  singleBigEnabled: boolean;
+}
+
+export interface TelegramConfig {
+  botToken: string;
+  chatId: string;
+  gatewayUrl: string;
+}
+
+export interface LlmConfig {
+  provider: LlmProvider;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  enabled: boolean;
+}
+
+export interface ConnectorConfig {
+  connectionId: string;
+  gatewayUrl: string;
+}
+
+export interface AppConfig {
+  mockMode: boolean;
+  port: number;
+  dbPath: string;
+  logLevel: "debug" | "info" | "warn" | "error";
+  secUserAgent: string;
+  edgarMaxRps: number;
+  pollIntervalSeconds: number;
+  rules: RulesConfig;
+  telegram: TelegramConfig;
+  llm: LlmConfig;
+  pinecone: ConnectorConfig & { indexName: string };
+  exa: ConnectorConfig & { apiKey: string };
+  priceApiUrl: string;
+}
+
+export class ConfigError extends Error {
+  readonly issues: string[];
+
+  constructor(issues: string[]) {
+    super(
+      [
+        "Invalid environment configuration:",
+        ...issues.map((issue) => `  - ${issue}`),
+        "",
+        "Hint: copy .env.example to .env, fill the values, then retry.",
+        "For the credential-free demo keep MOCK_MODE=true.",
+      ].join("\n"),
+    );
+    this.name = "ConfigError";
+    this.issues = issues;
+  }
+}
+
+function envBoolean(fallback: boolean) {
+  return z.preprocess((value) => {
+    if (value === undefined || value === "") return fallback;
+    if (typeof value === "boolean") return value;
+    return ["1", "true", "yes", "on"].includes(String(value).toLowerCase());
+  }, z.boolean());
+}
+
+const schema = z
+  .object({
+    MOCK_MODE: envBoolean(true),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    DB_PATH: z.string().min(1).default("./data/outsiders.db"),
+    LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
+
+    SEC_USER_AGENT: z.string().default(""),
+    EDGAR_MAX_RPS: z.coerce.number().int().min(1).max(10).default(8),
+    POLL_INTERVAL_SECONDS: z.coerce.number().int().min(10).max(86_400).default(120),
+
+    CLUSTER_DAYS: z.coerce.number().int().min(1).max(365).default(5),
+    CLUSTER_MIN_INSIDERS: z.coerce.number().int().min(2).max(50).default(2),
+    MIN_BUY_CLUSTER: z.coerce.number().nonnegative().default(10_000),
+    MIN_TOTAL: z.coerce.number().nonnegative().default(500_000),
+    BIG_TRADE: z.coerce.number().nonnegative().default(1_000_000),
+    STAKE_JUMP_PCT: z.coerce.number().nonnegative().default(25),
+    DROP_PCT: z.coerce.number().nonnegative().default(15),
+    EXPIRE_DAYS: z.coerce.number().int().min(1).max(365).default(10),
+    SINGLE_BIG_ENABLED: envBoolean(true),
+
+    SPRITES_GATEWAY_URL: z.string().url().default("https://api.sprites.dev/v1/gateway"),
+    PINECONE_CONNECTION_ID: z.string().default(""),
+    PINECONE_INDEX: z.string().default(""),
+    EXA_CONNECTION_ID: z.string().default(""),
+    EXA_API_KEY: z.string().default(""),
+    OLLAMA_CONNECTION_ID: z.string().default(""),
+    LLM_PROVIDER: z.enum(["openai", "ollama", "disabled"]).default("openai"),
+    LLM_BASE_URL: z.string().default(""),
+    LLM_API_KEY: z.string().default(""),
+    LLM_MODEL: z.string().default("gpt-4.1-mini"),
+
+    TELEGRAM_GATEWAY_URL: z.string().default(""),
+    TELEGRAM_BOT_TOKEN: z.string().default(""),
+    TELEGRAM_CHAT_ID: z.string().default(""),
+
+    PRICE_API_URL: z.string().url().default("https://query1.finance.yahoo.com/v8/finance/chart"),
+  })
+  .superRefine((env, ctx) => {
+    if (!env.MOCK_MODE && !env.SEC_USER_AGENT.includes("@")) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["SEC_USER_AGENT"],
+        message:
+          'SEC_USER_AGENT is required when MOCK_MODE=false. Use a real name and email, for example "Outsiders Agent alberto@example.com".',
+      });
+    }
+  });
+
+type Parsed = z.infer<typeof schema>;
+
+function trimSlash(value: string): string {
+  return value.replace(/\/+$/, "");
+}
+
+function gatewayFor(base: string, provider: string, connectionId: string): string {
+  if (!connectionId) return "";
+  return `${trimSlash(base)}/${provider}/${encodeURIComponent(connectionId)}`;
+}
+
+function formatIssues(error: z.ZodError): string[] {
+  return error.issues.map((issue) => {
+    const path = issue.path.length > 0 ? issue.path.join(".") : "environment";
+    return `${path}: ${issue.message}`;
+  });
+}
+
+function buildConfig(env: Parsed): AppConfig {
+  const gateway = trimSlash(env.SPRITES_GATEWAY_URL);
+  const llmBaseUrl = env.LLM_BASE_URL
+    ? trimSlash(env.LLM_BASE_URL)
+    : env.OLLAMA_CONNECTION_ID
+      ? gatewayFor(gateway, "ollama", env.OLLAMA_CONNECTION_ID)
+      : "";
+
+  return {
+    mockMode: env.MOCK_MODE,
+    port: env.PORT,
+    dbPath: env.DB_PATH,
+    logLevel: env.LOG_LEVEL,
+    secUserAgent: env.SEC_USER_AGENT,
+    edgarMaxRps: env.EDGAR_MAX_RPS,
+    pollIntervalSeconds: env.POLL_INTERVAL_SECONDS,
+    rules: {
+      clusterDays: env.CLUSTER_DAYS,
+      clusterMinInsiders: env.CLUSTER_MIN_INSIDERS,
+      minBuyCluster: env.MIN_BUY_CLUSTER,
+      minTotal: env.MIN_TOTAL,
+      bigTrade: env.BIG_TRADE,
+      stakeJumpPct: env.STAKE_JUMP_PCT,
+      dropPct: env.DROP_PCT,
+      expireDays: env.EXPIRE_DAYS,
+      singleBigEnabled: env.SINGLE_BIG_ENABLED,
+    },
+    telegram: {
+      botToken: env.TELEGRAM_BOT_TOKEN,
+      chatId: env.TELEGRAM_CHAT_ID,
+      gatewayUrl: trimSlash(env.TELEGRAM_GATEWAY_URL),
+    },
+    llm: {
+      provider: env.LLM_PROVIDER,
+      baseUrl: llmBaseUrl,
+      apiKey: env.LLM_API_KEY,
+      model: env.LLM_MODEL,
+      enabled:
+        !env.MOCK_MODE && env.LLM_PROVIDER !== "disabled" && llmBaseUrl.length > 0,
+    },
+    pinecone: {
+      connectionId: env.PINECONE_CONNECTION_ID,
+      gatewayUrl: gatewayFor(gateway, "pinecone", env.PINECONE_CONNECTION_ID),
+      indexName: env.PINECONE_INDEX,
+    },
+    exa: {
+      connectionId: env.EXA_CONNECTION_ID,
+      gatewayUrl: gatewayFor(gateway, "exa", env.EXA_CONNECTION_ID),
+      apiKey: env.EXA_API_KEY,
+    },
+    priceApiUrl: trimSlash(env.PRICE_API_URL),
+  };
+}
+
+/**
+ * Parse and validate configuration. Pass an explicit environment in tests;
+ * production uses process.env.
+ */
+export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppConfig {
+  const parsed = schema.safeParse(environment);
+  if (!parsed.success) {
+    throw new ConfigError(formatIssues(parsed.error));
+  }
+  return buildConfig(parsed.data);
+}

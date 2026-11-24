@@ -1,0 +1,29 @@
+{
+  "name": "outsiders-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agent that turns SEC Form 4 insider buying into explained Telegram signals.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --watch src/main.ts",
+    "build": "rm -rf dist && tsc -p tsconfig.json && mkdir -p dist/src && cp -R src/web dist/src/web",
+    "start": "node --env-file-if-exists=.env dist/src/main.js",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "smoke": "bash scripts/smoke.sh",
+    "demo": "bash scripts/demo.sh"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.12.1",
+    "hono": "^4.13.21",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^5.9.3"
+  }
+}
