@@ -1,0 +1,237 @@
+/**
+ * SEC EDGAR client.
+ *
+ * Supports the two ingestion paths used by the reference ingestor: the latest
+ * filings Atom feed and the daily form index. EDGAR requires an identifying
+ * User-Agent and no more than 10 requests per second; the client also retries
+ * transient failures and treats 404 as a missing document.
+ */
+
+import { parseForm4 } from "./form4.ts";
+import type { Purchase } from "../rules/types.ts";
+import { type FetchLike, truncate } from "../http.ts";
+import type { Logger } from "../logger.ts";
+
+const BASE = "https://www.sec.gov/Archives/";
+const ATOM_URL = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&output=atom&count=100";
+const FORM_TYPES = new Set(["4", "4/A"]);
+
+export interface SecFiling {
+  form: string;
+  accession: string;
+  cik: string;
+  filed: string;
+  href: string;
+}
+
+export interface IndexRow {
+  form: string;
+  company: string;
+  cik: string;
+  date: string;
+  file: string;
+}
+
+export class SecError extends Error {
+  readonly status: number | null;
+
+  constructor(message: string, status: number | null = null) {
+    super(message);
+    this.name = "SecError";
+    this.status = status;
+  }
+}
+
+export function accessionFromPath(path: string): string {
+  return path.split("/").at(-1)?.replace(/\.txt$/, "") ?? "";
+}
+
+export function parseIndex(text: string): IndexRow[] {
+  const lines = text.split(/\r?\n/);
+  const header = lines.findIndex((line) => line.startsWith("---"));
+  if (header < 0) return [];
+  const rows: IndexRow[] = [];
+  for (const line of lines.slice(header + 1)) {
+    const match = /^(\S+(?: \S+)*?)\s{2,}(.+?)\s{2,}(\d+)\s+(\d{8})\s+(\S+)\s*$/.exec(line);
+    if (!match) continue;
+    const [, form, company, cik, date, file] = match;
+    if (!form || !company || !cik || !date || !file) continue;
+    rows.push({
+      form: form.trim(),
+      company: company.trim(),
+      cik,
+      date: `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}`,
+      file,
+    });
+  }
+  return rows;
+}
+
+export function parseAtom(text: string): SecFiling[] {
+  const filings: SecFiling[] = [];
+  const seen = new Set<string>();
+  const entryPattern = /<entry>([\s\S]*?)<\/entry>/gi;
+  for (const match of text.matchAll(entryPattern)) {
+    const block = match[1] ?? "";
+    const accession = /accession-number=([^<\s"'&]+)/.exec(block)?.[1] ?? "";
+    if (!accession || seen.has(accession)) continue;
+    seen.add(accession);
+    const form = /<category[^>]*term="([^"]+)"/i.exec(block)?.[1] ?? "";
+    const href = /<link[^>]*href="([^"]+)"/i.exec(block)?.[1] ?? "";
+    const summary = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(block)?.[1] ?? "";
+    const filed = /Filed:\s*(\d{4}-\d{2}-\d{2})/i.exec(summary.replace(/<[^>]+>/g, ""))?.[1] ?? "";
+    const cik = /\/edgar\/data\/(\d+)\//.exec(href)?.[1] ?? "";
+    filings.push({ form, accession, cik, filed, href });
+  }
+  return filings;
+}
+
+export interface SecClientOptions {
+  userAgent: string;
+  fetchImpl?: FetchLike;
+  logger: Logger;
+  maxRps?: number;
+  timeoutMs?: number;
+}
+
+export class SecClient {
+  private readonly userAgent: string;
+  private readonly fetchImpl: FetchLike;
+  private readonly logger: Logger;
+  private readonly minIntervalMs: number;
+  private readonly timeoutMs: number;
+  private lastRequestAt = 0;
+
+  constructor(options: SecClientOptions) {
+    if (!options.userAgent || !options.userAgent.includes("@")) {
+      throw new SecError(
+        'SEC_USER_AGENT must contain a name and an email, for example "Outsiders Agent alberto@example.com".',
+      );
+    }
+    this.userAgent = options.userAgent;
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.logger = options.logger.child("edgar");
+    const rps = Math.max(1, Math.min(options.maxRps ?? 8, 10));
+    this.minIntervalMs = Math.ceil(1000 / rps);
+    this.timeoutMs = options.timeoutMs ?? 30_000;
+  }
+
+  private async throttle(): Promise<void> {
+    const wait = this.minIntervalMs - (Date.now() - this.lastRequestAt);
+    if (wait > 0) {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+    this.lastRequestAt = Date.now();
+  }
+
+  private async get(url: string): Promise<string | null> {
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await this.throttle();
+      try {
+        const response = await this.fetchImpl(url, {
+          headers: {
+            "User-Agent": this.userAgent,
+            Accept: "application/xml,text/xml,text/html;q=0.9,*/*;q=0.8",
+            "Accept-Encoding": "gzip, deflate",
+          },
+          signal: AbortSignal.timeout(this.timeoutMs),
+        });
+        if (response.status === 200) return response.text();
+        if (response.status === 404) return null;
+        if (response.status === 403) {
+          throw new SecError(
+            "EDGAR returned 403. Check that SEC_USER_AGENT contains a real name and email.",
+            403,
+          );
+        }
+        lastError = new SecError(`EDGAR returned HTTP ${response.status} for ${url}`, response.status);
+        if (response.status !== 429 && response.status < 500) break;
+      } catch (error) {
+        lastError = error;
+      }
+      const backoff = 1000 * 2 ** attempt;
+      this.logger.warn("retrying EDGAR request", {
+        attempt: attempt + 1,
+        backoff_ms: backoff,
+        reason: lastError instanceof Error ? lastError.message : String(lastError),
+      });
+      await new Promise((resolve) => setTimeout(resolve, backoff));
+    }
+    throw lastError instanceof Error ? lastError : new SecError(`EDGAR request failed for ${url}`);
+  }
+
+  async latestFilings(start = 0): Promise<SecFiling[]> {
+    const url = start > 0 ? `${ATOM_URL}&start=${start}` : ATOM_URL;
+    const text = await this.get(url);
+    return text ? parseAtom(text) : [];
+  }
+
+  async dailyIndex(day: Date): Promise<IndexRow[]> {
+    const quarter = Math.floor(day.getUTCMonth() / 3) + 1;
+    const stamp = day.toISOString().slice(0, 10).replace(/-/g, "");
+    const url = `${BASE}edgar/daily-index/${day.getUTCFullYear()}/QTR${quarter}/form.${stamp}.idx`;
+    const text = await this.get(url);
+    return text ? parseIndex(text) : [];
+  }
+
+  async filing(pathOrUrl: string): Promise<string | null> {
+    const url = pathOrUrl.startsWith("http") ? pathOrUrl : `${BASE}${pathOrUrl}`;
+    return this.get(url);
+  }
+
+  filingUrl(cik: string, accession: string): string {
+    const issuerCik = cik.replace(/^0+/, "");
+    const compact = accession.replace(/-/g, "");
+    return `${BASE}edgar/data/${issuerCik}/${compact}/${accession}.txt`;
+  }
+
+  private async documentsToPurchases(
+    filings: readonly SecFiling[],
+    limit: number,
+  ): Promise<Purchase[]> {
+    const purchases: Purchase[] = [];
+    let fetched = 0;
+    for (const filing of filings) {
+      if (!FORM_TYPES.has(filing.form)) continue;
+      if (!filing.cik || !filing.accession) continue;
+      if (fetched >= limit) break;
+      fetched += 1;
+      const text = await this.filing(this.filingUrl(filing.cik, filing.accession));
+      if (!text) continue;
+      purchases.push(
+        ...parseForm4(text, {
+          accession: filing.accession,
+          filed: filing.filed,
+        }),
+      );
+    }
+    this.logger.info("fetched Form 4 documents", { documents: fetched, records: purchases.length });
+    return purchases;
+  }
+
+  async pollLatest(limit = 20): Promise<Purchase[]> {
+    const filings = await this.latestFilings();
+    return this.documentsToPurchases(filings, limit);
+  }
+
+  async fetchDay(day: Date, limit = 200): Promise<Purchase[]> {
+    const rows = await this.dailyIndex(day);
+    const filings: SecFiling[] = rows
+      .filter((row) => FORM_TYPES.has(row.form))
+      .map((row) => ({
+        form: row.form,
+        accession: accessionFromPath(row.file),
+        cik: row.cik,
+        filed: row.date,
+        href: `${BASE}${row.file}`,
+      }));
+    return this.documentsToPurchases(filings, limit);
+  }
+}
+
+export function describeSecError(error: unknown): string {
+  if (error instanceof SecError) return error.message;
+  if (error instanceof Error) return truncate(error.message);
+  return truncate(String(error));
+}
