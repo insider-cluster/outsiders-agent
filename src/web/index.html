@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="Outsiders: segnali di acquisto insider dalle comunicazioni SEC Form 4."
+    />
+    <title>Outsiders · segnali insider SEC</title>
+    <style>
+      :root {
+        --bg: #07110f;
+        --bg-raised: #0d1a17;
+        --bg-card: #11221e;
+        --line: #1e352f;
+        --line-strong: #2c4a42;
+        --text: #e9f2ee;
+        --muted: #94aaa2;
+        --accent: #f2b35d;
+        --accent-soft: rgba(242, 179, 93, 0.14);
+        --green: #6fd3a2;
+        --red: #ff8b7b;
+        --blue: #82b7ff;
+        --radius: 18px;
+        --shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+      }
+
+      body {
+        background:
+          radial-gradient(900px 500px at 85% -10%, rgba(111, 211, 162, 0.11), transparent 60%),
+          radial-gradient(700px 420px at 0% 0%, rgba(242, 179, 93, 0.08), transparent 55%),
+          var(--bg);
+        color: var(--text);
+        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        line-height: 1.5;
+      }
+
+      a {
+        color: var(--accent);
+      }
+
+      .shell {
+        width: min(1180px, calc(100% - 40px));
+        margin: 0 auto;
+        padding: 28px 0 56px;
+      }
+
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding-bottom: 28px;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        text-decoration: none;
+        color: inherit;
+      }
+
+      .mark {
+        display: grid;
+        place-items: center;
+        width: 42px;
+        height: 42px;
+        border-radius: 14px;
+        background: linear-gradient(145deg, var(--accent), #c47a2c);
+        color: #1a1208;
+        font-weight: 800;
+        font-size: 22px;
+        letter-spacing: -0.06em;
+        box-shadow: var(--shadow);
+      }
+
+      .brand-name {
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+      }
+
+      .brand-sub {
+        color: var(--muted);
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 13px;
+        border: 1px solid var(--line-strong);
+        border-radius: 999px;
+        background: rgba(13, 26, 23, 0.8);
+        color: var(--muted);
+        font-size: 13px;
+        white-space: nowrap;
+      }
+
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--muted);
+      }
+
+      .dot.live {
+        background: var(--green);
+        box-shadow: 0 0 0 4px rgba(111, 211, 162, 0.12);
+      }
+
+      .dot.mock {
+        background: var(--accent);
+        box-shadow: 0 0 0 4px rgba(242, 179, 93, 0.12);
+      }
+
+      .dot.offline {
+        background: var(--red);
+        box-shadow: 0 0 0 4px rgba(255, 139, 123, 0.12);
+      }
+
+      .hero {
+        padding: 12px 0 32px;
+        max-width: 780px;
+      }
+
+      .eyebrow {
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        margin: 0 0 14px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(34px, 6vw, 56px);
+        line-height: 1.02;
+        letter-spacing: -0.045em;
+      }
+
+      .lede {
+        margin: 18px 0 0;
+        max-width: 640px;
+        color: var(--muted);
+        font-size: 17px;
+      }
+
+      .lede strong {
+        color: var(--text);
+        font-weight: 600;
+      }
+
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        margin: 8px 0 36px;
+      }
+
+      .stat {
+        padding: 16px 18px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: linear-gradient(180deg, rgba(17, 34, 30, 0.9), rgba(13, 26, 23, 0.9));
+      }
+
+      .stat-label {
+        color: var(--muted);
+        font-size: 12px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      .stat-value {
+        margin-top: 6px;
+        font-size: 26px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .section-head {
+        display: flex;
+        align-items: end;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 18px;
+      }
+
+      .section-head h2 {
+        margin: 0;
+        font-size: 22px;
+        letter-spacing: -0.02em;
+      }
+
+      .section-meta {
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+        gap: 16px;
+      }
+
+      .card {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        padding: 20px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: linear-gradient(180deg, var(--bg-card), #0c1815);
+        box-shadow: var(--shadow);
+        animation: enter 260ms ease both;
+      }
+
+      @keyframes enter {
+        from {
+          opacity: 0;
+          transform: translateY(8px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      .card-top {
+        display: flex;
+        align-items: start;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .ticker {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 24px;
+        font-weight: 700;
+        letter-spacing: -0.04em;
+      }
+
+      .issuer {
+        color: var(--muted);
+        font-size: 13px;
+        margin-top: 2px;
+      }
+
+      .badge {
+        padding: 5px 9px;
+        border-radius: 8px;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+      }
+
+      .badge.alta {
+        background: rgba(255, 139, 123, 0.14);
+        color: var(--red);
+      }
+
+      .badge.media {
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      .badge.bassa {
+        background: rgba(130, 183, 255, 0.12);
+        color: var(--blue);
+      }
+
+      .numbers {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        padding: 12px;
+        border-radius: 12px;
+        background: rgba(7, 17, 15, 0.55);
+        border: 1px solid var(--line);
+      }
+
+      .num-label {
+        color: var(--muted);
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .num-value {
+        margin-top: 3px;
+        font-size: 15px;
+        font-weight: 650;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .reasons {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .reasons li {
+        position: relative;
+        padding-left: 16px;
+        color: #c6d8d1;
+        font-size: 13px;
+      }
+
+      .reasons li::before {
+        content: "";
+        position: absolute;
+        left: 2px;
+        top: 8px;
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--accent);
+      }
+
+      .score-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .score-track {
+        flex: 1;
+        height: 6px;
+        border-radius: 999px;
+        background: #173029;
+        overflow: hidden;
+      }
+
+      .score-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, var(--green), var(--accent));
+      }
+
+      .score-label {
+        color: var(--muted);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      .card-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding-top: 2px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .card-foot a {
+        text-decoration: none;
+        font-weight: 600;
+      }
+
+      .card-foot a:hover {
+        text-decoration: underline;
+      }
+
+      .empty,
+      .error {
+        padding: 42px 24px;
+        border: 1px dashed var(--line-strong);
+        border-radius: var(--radius);
+        text-align: center;
+        color: var(--muted);
+      }
+
+      .error {
+        color: var(--red);
+        border-color: rgba(255, 139, 123, 0.35);
+      }
+
+      .skeleton {
+        height: 260px;
+        border-radius: var(--radius);
+        border: 1px solid var(--line);
+        background: linear-gradient(100deg, #0d1a17 30%, #142923 50%, #0d1a17 70%);
+        background-size: 200% 100%;
+        animation: shimmer 1.3s infinite linear;
+      }
+
+      @keyframes shimmer {
+        to {
+          background-position: -200% 0;
+        }
+      }
+
+      footer {
+        margin-top: 44px;
+        padding-top: 20px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 12px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      footer p {
+        margin: 0;
+        max-width: 720px;
+      }
+
+      @media (max-width: 760px) {
+        .shell {
+          width: min(100% - 24px, 1180px);
+          padding-top: 18px;
+        }
+
+        .stats {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .grid {
+          grid-template-columns: 1fr;
+        }
+
+        .lede {
+          font-size: 15px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="/">
+          <span class="mark" aria-hidden="true">O</span>
+          <span>
+            <span class="brand-name">Outsiders</span><br />
+            <span class="brand-sub">SEC insider signals</span>
+          </span>
+        </a>
+        <span class="pill" id="status-pill">
+          <span class="dot" id="status-dot"></span>
+          <span id="status-text">Connessione</span>
+        </span>
+      </header>
+
+      <section class="hero">
+        <p class="eyebrow">Form 4 · cluster di acquisti · valutazione a 1, 5, 20 e 60 giorni</p>
+        <h1>Gli insider comprano. Noi spieghiamo perché conta.</h1>
+        <p class="lede">
+          Outsiders legge le comunicazioni <strong>SEC Form 4</strong>, riconosce acquisti
+          coordinati e singole operazioni rilevanti, poi pubblica un segnale spiegato sul canale
+          Telegram. Ogni segnale viene misurato contro <strong>SPY</strong> nel tempo.
+        </p>
+      </section>
+
+      <section class="stats" aria-label="Riepilogo">
+        <div class="stat">
+          <div class="stat-label">Segnali</div>
+          <div class="stat-value" id="stat-signals">·</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Consegnati</div>
+          <div class="stat-value" id="stat-delivered">·</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Valutazioni</div>
+          <div class="stat-value" id="stat-evals">·</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Modalità</div>
+          <div class="stat-value" id="stat-mode">·</div>
+        </div>
+      </section>
+
+      <section aria-labelledby="signals-title">
+        <div class="section-head">
+          <div>
+            <h2 id="signals-title">Segnali recenti</h2>
+            <div class="section-meta" id="signals-meta">Caricamento</div>
+          </div>
+          <div class="section-meta" id="updated-at"></div>
+        </div>
+        <div class="grid" id="signals" aria-live="polite">
+          <div class="skeleton"></div>
+          <div class="skeleton"></div>
+        </div>
+      </section>
+
+      <footer>
+        <p>
+          Informazione, non consulenza finanziaria. Fonte: comunicazioni Form 4 depositate alla
+          SEC. I dati del demo sono sintetici.
+        </p>
+        <p>Outsiders Agent · Hacksgiving 2026</p>
+      </footer>
+    </main>
+
+    <script>
+      (() => {
+        "use strict";
+
+        const money = new Intl.NumberFormat("it-IT", {
+          style: "currency",
+          currency: "USD",
+          maximumFractionDigits: 1,
+        });
+        const dateTime = new Intl.DateTimeFormat("it-IT", {
+          dateStyle: "medium",
+          timeStyle: "short",
+        });
+        const number = new Intl.NumberFormat("it-IT");
+        const signalsEl = document.getElementById("signals");
+        const metaEl = document.getElementById("signals-meta");
+        const updatedEl = document.getElementById("updated-at");
+        const statusText = document.getElementById("status-text");
+        const statusDot = document.getElementById("status-dot");
+        let currentSignals = [];
+        let eventSource = null;
+
+        function el(tag, className, text) {
+          const node = document.createElement(tag);
+          if (className) node.className = className;
+          if (text !== undefined) node.textContent = text;
+          return node;
+        }
+
+        function setStatus(kind, label) {
+          statusText.textContent = label;
+          statusDot.className = "dot " + kind;
+        }
+
+        function safeSecUrl(value) {
+          return typeof value === "string" && value.startsWith("https://www.sec.gov/")
+            ? value
+            : "";
+        }
+
+        function renderCard(signal) {
+          const card = el("article", "card");
+          card.dataset.id = signal.event_id;
+
+          const top = el("div", "card-top");
+          const identity = el("div");
+          identity.append(el("div", "ticker", signal.ticker || "·"));
+          identity.append(el("div", "issuer", signal.issuer_name || "Emittente non disponibile"));
+          const priority = (signal.priority || "MEDIA").toLowerCase();
+          top.append(identity, el("span", "badge " + priority, signal.priority || "MEDIA"));
+          card.append(top);
+
+          const numbers = el("div", "numbers");
+          const cells = [
+            ["Totale", money.format(Number(signal.total_value || 0))],
+            ["Insider", String(signal.insider_count || 0)],
+            ["Finestra", (signal.window_days || 0) + " giorni"],
+          ];
+          for (const [label, value] of cells) {
+            const cell = el("div");
+            cell.append(el("div", "num-label", label), el("div", "num-value", value));
+            numbers.append(cell);
+          }
+          card.append(numbers);
+
+          const reasons = el("ul", "reasons");
+          for (const reason of (signal.reasons || []).slice(0, 3)) {
+            reasons.append(el("li", "", reason));
+          }
+          card.append(reasons);
+
+          const scoreRow = el("div", "score-row");
+          const track = el("div", "score-track");
+          const fill = el("div", "score-fill");
+          fill.style.width = Math.max(0, Math.min(100, Number(signal.score || 0))) + "%";
+          track.append(fill);
+          scoreRow.append(
+            track,
+            el("span", "score-label", "punteggio " + Number(signal.score || 0) + "/100"),
+          );
+          card.append(scoreRow);
+
+          const foot = el("div", "card-foot");
+          const when = signal.generated_at ? new Date(signal.generated_at) : null;
+          const left = el(
+            "span",
+            "",
+            when && !Number.isNaN(when.getTime())
+              ? dateTime.format(when)
+              : "data non disponibile",
+          );
+          const right = el("span");
+          const url = safeSecUrl(signal.sec_url);
+          if (url) {
+            const link = el("a", "", "Comunicazione SEC ↗");
+            link.href = url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            right.append(link);
+          } else if (signal.explanation) {
+            right.textContent = "spiegazione disponibile";
+          }
+          foot.append(left, right);
+          card.append(foot);
+          return card;
+        }
+
+        function renderSignals(signals) {
+          currentSignals = signals;
+          signalsEl.replaceChildren();
+          if (!signals.length) {
+            signalsEl.append(
+              el("div", "empty", "Nessun segnale ancora. In modalità mock il demo parte al boot."),
+            );
+          } else {
+            const fragment = document.createDocumentFragment();
+            for (const signal of signals) fragment.append(renderCard(signal));
+            signalsEl.append(fragment);
+          }
+          metaEl.textContent =
+            signals.length === 1 ? "1 segnale" : number.format(signals.length) + " segnali";
+          updatedEl.textContent = "aggiornato " + dateTime.format(new Date());
+        }
+
+        async function loadHealth() {
+          try {
+            const response = await fetch("/healthz", { headers: { Accept: "application/json" } });
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            const health = await response.json();
+            document.getElementById("stat-signals").textContent = number.format(
+              health.db?.signals ?? 0,
+            );
+            document.getElementById("stat-delivered").textContent = number.format(
+              health.db?.deliveredSignals ?? 0,
+            );
+            document.getElementById("stat-evals").textContent = number.format(
+              health.db?.evals ?? 0,
+            );
+            document.getElementById("stat-mode").textContent = health.mock_mode
+              ? "Mock"
+              : "Live";
+            setStatus(
+              health.mock_mode ? "mock" : "live",
+              health.mock_mode ? "Mock mode" : "Live",
+            );
+          } catch {
+            setStatus("offline", "Offline");
+          }
+        }
+
+        async function loadSignals() {
+          try {
+            const response = await fetch("/api/signals?limit=50", {
+              headers: { Accept: "application/json" },
+            });
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            const body = await response.json();
+            renderSignals(Array.isArray(body.signals) ? body.signals : []);
+          } catch {
+            signalsEl.replaceChildren(
+              el("div", "error", "Impossibile caricare i segnali. Riprova tra poco."),
+            );
+            metaEl.textContent = "errore di caricamento";
+          }
+        }
+
+        function connectStream() {
+          if (eventSource) eventSource.close();
+          if (typeof EventSource === "undefined") return;
+          eventSource = new EventSource("/api/events");
+          eventSource.addEventListener("hello", () => {
+            void loadHealth();
+          });
+          eventSource.addEventListener("signal", (event) => {
+            try {
+              const signal = JSON.parse(event.data);
+              if (!signal || !signal.event_id) return;
+              if (currentSignals.some((item) => item.event_id === signal.event_id)) return;
+              renderSignals([signal, ...currentSignals]);
+              loadHealth();
+            } catch {
+              // Ignore malformed stream frames.
+            }
+          });
+          eventSource.onerror = () => {
+            setStatus("offline", "Riconnessione");
+          };
+        }
+
+        loadHealth();
+        loadSignals().then(connectStream);
+        setInterval(loadHealth, 30_000);
+        setInterval(loadSignals, 60_000);
+      })();
+    </script>
+  </body>
+</html>
