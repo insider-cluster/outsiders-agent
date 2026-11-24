@@ -1,0 +1,289 @@
+# Connettori Sprites
+
+## Come funziona un connettore
+
+Un connettore Sprites tiene una credenziale nell'organizzazione Fly.io e la
+applica alle richieste che arrivano dal gateway. Lo Sprite non vede il token:
+conosce solo l'URL del gateway e l'id della connessione.
+
+Tre elementi:
+
+1. **credenziale**: OAuth, chiave del provider o provider gestito dal piano;
+2. **access policy**: quali Sprite possono usarlo e quali path possono chiamare,
+   con default negativo;
+3. **gateway**: `https://api.sprites.dev/v1/gateway/<provider>/<connection_id>/`.
+
+La richiesta parte dallo Sprite senza header `Authorization`. Il gateway
+identifica lo Sprite, controlla la policy e inoltra al provider con la
+credenziale corretta.
+
+Questo è il motivo per cui il repository non contiene chiavi e per cui
+`.env.example` ha solo campi vuoti. Un connettore senza policy non è utilizzabile
+da nessuno Sprite.
+
+## Quali connettori usa Outsiders
+
+| Connettore | Uso | Obbligatorio | Stato senza configurazione |
+|---|---|---|---|
+| Pinecone | memoria dei segnali simili | no | no-op |
+| Exa | notizie sul titolo | no | no-op |
+| Ollama | spiegazione con modello | no | template deterministico |
+| Telegram | consegna del segnale | no | consegna simulata in mock |
+| Custom API | alternativa per Telegram | no | disattivato |
+
+Per la regola Hacksgiving basta **almeno un connettore**. Pinecone ed Exa sono
+connettori Sprites e sono integrati nel codice. Telegram è il canale principale,
+ma non è nell'elenco dei connettori first-party: viene trattato più sotto.
+
+## Pinecone
+
+### Perché
+
+Quando arriva un nuovo cluster, è utile sapere se l'agent ha già visto un
+segnale simile. Pinecone conserva un vettore per segnale e restituisce i più
+vicini. Nel messaggio Telegram compare la sezione "Già visto".
+
+### Configurazione
+
+1. Nel dashboard Fly.io apri l'organizzazione, poi **Sprites**, **Connectors**,
+   **Add connection**.
+2. Scegli Pinecone. Puoi usare una chiave tua oppure il provider gestito, se
+   disponibile nel piano.
+3. Nella pagina del connettore copia il **connection id**.
+4. Imposta la policy di accesso. Consigliato: name prefix `outsiders-` oppure un
+   label dedicato allo Sprite.
+5. Se usi le allow-list, abilita solo i path necessari:
+   - `/indexes/*/query`
+   - `/indexes/*/vectors/upsert`
+6. Crea un indice con dimensione **64**. L'embedding di questo scaffold è un
+   hash deterministico a 64 dimensioni, non un modello di embedding. Se preferisci
+   un indice da 1024 dimensioni, sostituisci `embedText()` con una chiamata al
+   modello di embedding del connettore.
+
+Variabili:
+
+```env
+PINECONE_CONNECTION_ID=<connection id>
+PINECONE_INDEX=outsiders-signals
+SPRITES_GATEWAY_URL=https://api.sprites.dev/v1/gateway
+```
+
+L'URL usato dal codice è:
+
+```text
+<SPRITES_GATEWAY_URL>/pinecone/<connection_id>/indexes/<index>/query
+<SPRITES_GATEWAY_URL>/pinecone/<connection_id>/indexes/<index>/vectors/upsert
+```
+
+Il path esatto del data plane dipende da come è configurato il connettore.
+Verificalo nella pagina del connettore o con il Gateway Playground prima di
+considerarlo definitivo. In caso di errore il segnale viene comunque consegnato:
+la memoria è un arricchimento, non un requisito.
+
+### Cosa viene salvato
+
+Solo metadati non sensibili: ticker, tipo, punteggio e data di generazione. Il
+testo del segnale non viene inviato come contenuto libero, ma contribuisce al
+vettore hash.
+
+## Exa
+
+### Perché
+
+Una notizia recente aiuta a capire se l'acquisto è isolato o si inserisce in un
+evento più grande. Exa restituisce al massimo tre risultati, usati come link nel
+messaggio.
+
+### Configurazione
+
+1. Aggiungi Exa tra i connettori e copia il connection id.
+2. Policy: stesso name prefix o label dello Sprite.
+3. Allow-list consigliata: `/search`.
+4. Imposta `EXA_CONNECTION_ID`.
+
+```env
+EXA_CONNECTION_ID=<connection id>
+```
+
+Il codice chiama:
+
+```text
+<SPRITES_GATEWAY_URL>/exa/<connection_id>/search
+```
+
+Per un test locale fuori dallo Sprite è supportata anche `EXA_API_KEY`, che
+invia l'header `x-api-key` a `https://api.exa.ai/search`. Non usarla sullo
+Sprite: vanificherebbe il vantaggio del connettore.
+
+La ricerca è una query breve con ticker, nome emittente e "insider buying SEC
+Form 4". I risultati vengono scartati se mancano titolo o URL. Un errore o un
+timeout non blocca il segnale.
+
+## Ollama
+
+### Perché
+
+La spiegazione predefinita è deterministica. Un modello può aggiungere contesto
+in due o tre frasi, per esempio collegando il ruolo degli insider o una notizia
+recente. Non può cambiare le regole.
+
+### Configurazione
+
+1. Aggiungi il connettore Ollama con la chiave Ollama Cloud.
+2. Copia il connection id.
+3. Allow-list consigliata: `/api/chat`.
+4. Imposta provider, connection id e modello.
+
+```env
+LLM_PROVIDER=ollama
+OLLAMA_CONNECTION_ID=<connection id>
+LLM_MODEL=deepseek-v4.1-flash
+```
+
+L'URL è:
+
+```text
+<SPRITES_GATEWAY_URL>/ollama/<connection_id>/api/chat
+```
+
+In alternativa puoi usare un endpoint OpenAI-compatible qualsiasi:
+
+```env
+LLM_PROVIDER=openai
+LLM_BASE_URL=https://api.openai.com/v1
+LLM_API_KEY=<chiave>
+LLM_MODEL=gpt-4.1-mini
+```
+
+Questa seconda opzione è pensata per test locali. Su uno Sprite la chiave
+dovrebbe stare in un connettore, non nell'ambiente.
+
+Se il modello è lento, risponde con un errore o restituisce testo vuoto, il loop
+usa la spiegazione template. Il segnale non viene mai perso per colpa dell'LLM.
+
+## Telegram
+
+### Perché non è un connettore first-party
+
+Il catalogo Sprites include molti provider, ma Telegram non è nell'elenco
+first-party. La Bot API mette il token nel path dell'URL, non in un header:
+
+```text
+https://api.telegram.org/bot<TOKEN>/sendMessage
+```
+
+Questo rende il token più difficile da nascondere con un connettore generico.
+Per l'hackathon ci sono due strade.
+
+### Strada A: token nel file env dello Sprite
+
+1. Crea un bot con **@BotFather**.
+2. Aggiungilo come amministratore del canale.
+3. Recupera l'id del canale, per esempio `@outsiders_segnali` o un id numerico.
+4. Scrivi il token in `.env` sullo Sprite, con permessi `600`.
+
+```env
+TELEGRAM_BOT_TOKEN=<token>
+TELEGRAM_CHAT_ID=@outsiders_segnali
+```
+
+Il token è scoped a un singolo bot e si ruota da BotFather. È accettabile per un
+demo personale, ma non è il massimo: chi entra nello Sprite lo vede.
+
+### Strada B: Custom API connector
+
+Crea un connettore **Custom API** con:
+
+- base URL `https://api.telegram.org`;
+- metodo di autenticazione `url_path`;
+- template del path che inserisce `{token}` nel segmento del bot;
+- test URL `https://api.telegram.org/bot<TOKEN>/getMe`.
+
+Poi imposta l'URL completo del gateway che termina in `sendMessage`:
+
+```env
+TELEGRAM_GATEWAY_URL=https://api.sprites.dev/v1/gateway/custom_api/<connection_id>/bot.../sendMessage
+TELEGRAM_CHAT_ID=@outsiders_segnali
+```
+
+Il codice non aggiunge il token e non invia header di autorizzazione. Se il
+template del connettore non supporta il prefisso `bot` davanti al token, usa la
+strada A oppure un piccolo relay HTTP con il token in un header.
+
+### Deduplica e split
+
+Il messaggio viene formattato in HTML e diviso sulle righe a 4096 caratteri. La
+tabella `deliveries` registra ogni chunk con stato, id messaggio e tentativi. Se
+il processo muore dopo il primo chunk, il retry riparte dal successivo.
+
+Il testo include sempre il link alla comunicazione SEC e il disclaimer. Un
+errore Telegram viene ritentato tre volte con backoff; dopo l'ultimo tentativo il
+segnale resta nel database e nella status page.
+
+## Variabili e stati
+
+| Variabile | Effetto |
+|---|---|
+| `SPRITES_GATEWAY_URL` | base comune dei gateway |
+| `PINECONE_CONNECTION_ID` | abilita la memoria |
+| `PINECONE_INDEX` | nome indice |
+| `EXA_CONNECTION_ID` | abilita le notizie |
+| `EXA_API_KEY` | alternativa locale a Exa |
+| `OLLAMA_CONNECTION_ID` | abilita il modello via gateway |
+| `LLM_PROVIDER` | `openai`, `ollama`, `disabled` |
+| `LLM_BASE_URL` | endpoint OpenAI-compatible |
+| `LLM_API_KEY` | chiave locale |
+| `LLM_MODEL` | nome modello |
+| `TELEGRAM_BOT_TOKEN` | Bot API diretta |
+| `TELEGRAM_GATEWAY_URL` | endpoint `sendMessage` via gateway |
+| `TELEGRAM_CHAT_ID` | canale di destinazione |
+
+`/healthz` riporta per ogni connettore uno stato:
+
+- `ready`: configurato e utilizzabile;
+- `mock`: modalità demo, nessuna rete;
+- `disabled`: manca la configurazione;
+- `error`: riservato a future integrazioni con health check attivo.
+
+In mock mode tutti i connettori di rete sono `mock` o `disabled` e il processo
+non fa chiamate.
+
+## OAuth
+
+Pinecone, Exa e Ollama usano una chiave del provider o un provider gestito, non
+un consenso OAuth. GitHub, se un giorno servisse per aprire issue o fare backup,
+userebbe OAuth: si approva nel browser dal dashboard, il token viene conservato
+da Sprites e aggiornato automaticamente. Non è necessario per questo progetto.
+
+## Sicurezza della configurazione
+
+- Non inserire token in `.env.example`, README, commit o messaggi di log.
+- Usa name prefix o label per limitare l'accesso a uno Sprite specifico.
+- Attiva solo i path necessari nelle allow-list.
+- Ruota la chiave dal dashboard se uno Sprite viene compromesso.
+- La status page non espone né gateway URL né stato delle credenziali oltre al
+  nome del connettore.
+- Il logger redige le chiavi che contengono `token`, `secret`, `password`,
+  `authorization`, `api_key` o `user_agent`.
+
+## Verifica dallo Sprite
+
+Dopo aver creato i connettori e dato accesso allo Sprite, esegui un test dalla
+console dello Sprite. L'URL esatto è nella pagina del connettore.
+
+```bash
+curl -sS "https://api.sprites.dev/v1/gateway/<provider>/<connection_id>/<path>"
+```
+
+Se la policy non è attiva la risposta è un errore di autorizzazione. Se il
+provider risponde, il gateway ha aggiunto la credenziale. Non serve e non va
+aggiunto un header `Authorization`.
+
+Poi controlla lo stato applicativo:
+
+```bash
+curl -sS http://localhost:3000/healthz
+```
+
+I connettori devono risultare `ready`, tranne quelli che hai scelto di non
+configurare.
