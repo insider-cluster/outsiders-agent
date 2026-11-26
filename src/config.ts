@@ -70,7 +70,7 @@ export interface AppConfig {
   agent: AgentConfig;
   telegram: TelegramConfig;
   llm: LlmConfig;
-  pinecone: ConnectorConfig & { indexName: string };
+  pinecone: ConnectorConfig & { indexName: string; apiKey: string; host: string };
   exa: ConnectorConfig & { apiKey: string };
   priceApiUrl: string;
 }
@@ -141,6 +141,8 @@ const schema = z
     SPRITES_GATEWAY_URL: z.string().url().default("https://api.sprites.dev/v1/gateway"),
     PINECONE_CONNECTION_ID: z.string().default(""),
     PINECONE_INDEX: z.string().default(""),
+    PINECONE_API_KEY: z.string().default(""),
+    PINECONE_HOST: z.string().default(""),
     EXA_CONNECTION_ID: z.string().default(""),
     EXA_API_KEY: z.string().default(""),
     OLLAMA_CONNECTION_ID: z.string().default(""),
@@ -245,6 +247,8 @@ function buildConfig(env: Parsed): AppConfig {
       connectionId: env.PINECONE_CONNECTION_ID,
       gatewayUrl: gatewayFor(gateway, "pinecone", env.PINECONE_CONNECTION_ID),
       indexName: env.PINECONE_INDEX,
+      apiKey: env.PINECONE_API_KEY,
+      host: env.PINECONE_HOST,
     },
     exa: {
       connectionId: env.EXA_CONNECTION_ID,

@@ -84,7 +84,7 @@ export class PineconeMemory implements Connector {
     this.fetchImpl = options.fetchImpl ?? fetch;
     const status = this.status();
     if (status.status === "ready") {
-      this.logger.info("similar-signal memory enabled", { index: this.config.indexName });
+      this.logger.info("similar-signal memory enabled", { detail: status.detail });
     } else {
       this.logger.info("similar-signal memory disabled", { reason: status.detail });
     }
@@ -92,8 +92,14 @@ export class PineconeMemory implements Connector {
 
   status(): ConnectorStatus {
     if (this.mockMode) return { status: "mock", detail: "mock mode: no network calls" };
+    if (this.config.apiKey && this.config.host) {
+      return { status: "ready", detail: "direct Pinecone data plane (API key + index host)" };
+    }
     if (!this.config.connectionId || !this.config.gatewayUrl) {
-      return { status: "disabled", detail: "PINECONE_CONNECTION_ID not set" };
+      return {
+        status: "disabled",
+        detail: "PINECONE_CONNECTION_ID or PINECONE_API_KEY + PINECONE_HOST not set",
+      };
     }
     if (!this.config.indexName) {
       return { status: "disabled", detail: "PINECONE_INDEX not set" };
@@ -101,8 +107,22 @@ export class PineconeMemory implements Connector {
     return { status: "ready", detail: `index ${this.config.indexName} through the Sprites gateway` };
   }
 
+  private get direct(): boolean {
+    return Boolean(this.config.apiKey && this.config.host);
+  }
+
   private get baseUrl(): string {
+    if (this.direct) {
+      const host = this.config.host.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+      return `https://${host}`;
+    }
     return `${this.config.gatewayUrl}/indexes/${encodeURIComponent(this.config.indexName)}`;
+  }
+
+  private headers(): Record<string, string> {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (this.direct) headers["Api-Key"] = this.config.apiKey;
+    return headers;
   }
 
   async findSimilar(event: SignalEvent): Promise<SimilarSignal[]> {
@@ -110,7 +130,7 @@ export class PineconeMemory implements Connector {
     try {
       const response = await this.fetchImpl(`${this.baseUrl}/query`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.headers(),
         body: JSON.stringify({
           vector: embedText(eventText(event)),
           topK: 3,
@@ -145,7 +165,7 @@ export class PineconeMemory implements Connector {
     try {
       const response = await this.fetchImpl(`${this.baseUrl}/vectors/upsert`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.headers(),
         body: JSON.stringify({
           vectors: [
             {

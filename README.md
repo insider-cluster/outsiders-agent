@@ -176,8 +176,11 @@ non serve.
 | `EDGAR_MAX_RPS` | `8` | massimo 10, limite SEC |
 | `POLL_INTERVAL_SECONDS` | `120` | scheduler reale |
 | `SPRITES_GATEWAY_URL` | gateway Sprites | base dei connettori |
-| `PINECONE_CONNECTION_ID` | vuoto | memoria segnali simili |
-| `EXA_CONNECTION_ID` | vuoto | notizie |
+| `PINECONE_CONNECTION_ID` | vuoto | memoria segnali simili via gateway |
+| `PINECONE_API_KEY` | vuoto | alternativa diretta: API key Pinecone |
+| `PINECONE_HOST` | vuoto | host dell'indice Pinecone diretto |
+| `EXA_CONNECTION_ID` | vuoto | notizie via gateway |
+| `EXA_API_KEY` | vuoto | notizie con chiave diretta |
 | `OLLAMA_CONNECTION_ID` | vuoto | modello di spiegazione |
 | `TELEGRAM_BOT_TOKEN` | vuoto | alternativa al gateway |
 | `TELEGRAM_GATEWAY_URL` | vuoto | endpoint `sendMessage` via gateway |

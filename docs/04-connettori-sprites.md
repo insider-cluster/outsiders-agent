@@ -45,22 +45,50 @@ vicini. Nel messaggio Telegram compare la sezione "Già visto".
 
 ### Configurazione
 
-1. Nel dashboard Fly.io apri l'organizzazione, poi **Sprites**, **Connectors**,
-   **Add connection**.
-2. Scegli Pinecone. Puoi usare una chiave tua oppure il provider gestito, se
-   disponibile nel piano.
-3. Nella pagina del connettore copia il **connection id**.
-4. Imposta la policy di accesso. Consigliato: name prefix `outsiders-` oppure un
-   label dedicato allo Sprite.
-5. Se usi le allow-list, abilita solo i path necessari:
-   - `/indexes/*/query`
-   - `/indexes/*/vectors/upsert`
-6. Crea un indice con dimensione **64**. L'embedding di questo scaffold è un
-   hash deterministico a 64 dimensioni, non un modello di embedding. Se preferisci
-   un indice da 1024 dimensioni, sostituisci `embedText()` con una chiamata al
-   modello di embedding del connettore.
+Ci sono due modi supportati dal codice.
+
+#### A. Pinecone diretto (consigliato su Fly.io)
+
+1. Crea un account su <https://app.pinecone.io>.
+2. Crea un progetto e un indice **classico vettoriale**:
+   - nome: `outsiders-signals`;
+   - dimensione: **64**;
+   - metrica: `cosine`;
+   - tipo: serverless.
+   L'embedding di questo scaffold è un hash deterministico a 64 dimensioni, non
+   un modello di embedding. Non usare la modalità "integrated embedding": il
+   codice invia già i vettori.
+3. Nella console Pinecone apri **API Keys** e copia la chiave del progetto.
+4. Nella pagina dell'indice copia l'**index host**, del tipo
+   `outsiders-signals-xxxx.svc.<region>.pinecone.io`.
 
 Variabili:
+
+```env
+PINECONE_API_KEY=<api key>
+PINECONE_HOST=outsiders-signals-xxxx.svc.<region>.pinecone.io
+PINECONE_INDEX=outsiders-signals
+```
+
+Il codice chiama direttamente:
+
+```text
+https://<PINECONE_HOST>/query
+https://<PINECONE_HOST>/vectors/upsert
+```
+
+con header `Api-Key`.
+
+#### B. Pinecone tramite gateway Sprites
+
+1. Nel dashboard Fly.io apri l'organizzazione, poi **Sprites**, **Connectors**,
+   **Add connection**.
+2. Scegli Pinecone e copia il **connection id**.
+3. Imposta la policy di accesso. Consigliato: name prefix `outsiders-` oppure un
+   label dedicato allo Sprite.
+4. Allow-list consigliata:
+   - `/indexes/*/query`
+   - `/indexes/*/vectors/upsert`
 
 ```env
 PINECONE_CONNECTION_ID=<connection id>
@@ -95,6 +123,20 @@ evento più grande. Exa restituisce al massimo tre risultati, usati come link ne
 messaggio.
 
 ### Configurazione
+
+Su Fly.io o in locale basta la chiave API diretta:
+
+1. Crea un account su <https://dashboard.exa.ai>.
+2. Apri <https://dashboard.exa.ai/api-keys> e crea una nuova API key.
+3. Imposta `EXA_API_KEY` e lascia vuoto `EXA_CONNECTION_ID`.
+
+```env
+EXA_API_KEY=<api key>
+```
+
+Il codice chiama `https://api.exa.ai/search` con header `x-api-key`.
+
+In alternativa, su uno Sprite puoi usare il connettore:
 
 1. Aggiungi Exa tra i connettori e copia il connection id.
 2. Policy: stesso name prefix o label dello Sprite.
@@ -266,15 +308,18 @@ segnale resta nel database e nella status page.
 | Variabile | Effetto |
 |---|---|
 | `SPRITES_GATEWAY_URL` | base comune dei gateway |
-| `PINECONE_CONNECTION_ID` | abilita la memoria |
+| `PINECONE_CONNECTION_ID` | abilita la memoria via gateway |
 | `PINECONE_INDEX` | nome indice |
-| `EXA_CONNECTION_ID` | abilita le notizie |
-| `EXA_API_KEY` | alternativa locale a Exa |
+| `PINECONE_API_KEY` | abilita la memoria diretta |
+| `PINECONE_HOST` | host dell'indice diretto |
+| `EXA_CONNECTION_ID` | abilita le notizie via gateway |
+| `EXA_API_KEY` | alternativa diretta a Exa |
 | `OLLAMA_CONNECTION_ID` | abilita il modello via gateway |
 | `LLM_PROVIDER` | `openai`, `ollama`, `disabled` |
 | `LLM_BASE_URL` | endpoint OpenAI-compatible |
 | `LLM_API_KEY` | chiave locale |
 | `LLM_MODEL` | nome modello |
+| `LLM_SESSION_ID` | header `x-opencode-session` per OpenCode |
 | `TELEGRAM_BOT_TOKEN` | Bot API diretta |
 | `TELEGRAM_GATEWAY_URL` | endpoint `sendMessage` via gateway |
 | `TELEGRAM_CHAT_ID` | canale di destinazione |
