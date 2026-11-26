@@ -230,6 +230,7 @@ src/
   eval/               rendimenti a 1/5/20/60 giorni
   mock/               fixture deterministiche del demo
   web/                status page senza framework
+public/               favicon e asset statici
 test/                 regole e parser, con fixture XML
 scripts/              smoke e demo
 docs/                 documentazione italiana

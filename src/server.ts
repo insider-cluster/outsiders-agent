@@ -38,7 +38,7 @@ function loadIndexHtml(): string {
 
 function loadFavicon(): string {
   try {
-    return readFileSync(new URL("./web/favicon.svg", import.meta.url), "utf8");
+    return readFileSync(new URL("../public/favicon.svg", import.meta.url), "utf8");
   } catch {
     return FALLBACK_FAVICON;
   }

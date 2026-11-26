@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { test } from "node:test";
 
 import { loadConfig } from "../src/config.ts";
@@ -160,6 +161,10 @@ test("POST /api/feedback/apply rejects an out-of-range horizon", async () => {
 test("GET /favicon.svg serves the SVG icon", async () => {
   const { app, db } = setup();
   try {
+    assert.ok(
+      existsSync(new URL("../public/favicon.svg", import.meta.url)),
+      "favicon source must live in public/favicon.svg",
+    );
     const response = await app.request("/favicon.svg");
     assert.equal(response.status, 200);
     assert.ok(response.headers.get("content-type")?.includes("image/svg+xml"));
