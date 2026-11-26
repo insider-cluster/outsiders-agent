@@ -11,6 +11,15 @@ primary_region = 'fra'
 [env]
   # The Node server listens on PORT; keep it aligned with internal_port.
   PORT = "3000"
+  DB_PATH = "/app/data/outsiders.db"
+  MOCK_MODE = "true"
+  LLM_PROVIDER = "openai"
+  LLM_BASE_URL = "https://opencode.ai/zen/go/v1"
+  LLM_MODEL = "deepseek-v4.1-flash"
+  LLM_SESSION_ID = "outsiders-agent"
+  PINECONE_INDEX = "outsiders-signals"
+  PINECONE_HOST = "outsiders-signals-xw1uicg.svc.aped-4627-b74a.pinecone.io"
+  TELEGRAM_CHAT_ID = "153167292"
 
 [http_service]
   internal_port = 3000
