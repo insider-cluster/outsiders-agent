@@ -166,6 +166,11 @@ test("GET /favicon.svg serves the SVG icon", async () => {
     const body = await response.text();
     assert.ok(body.includes("<svg"));
     assert.ok(body.includes("#f2b35d"));
+
+    const ico = await app.request("/favicon.ico");
+    assert.equal(ico.status, 200);
+    assert.ok(ico.headers.get("content-type")?.includes("image/svg+xml"));
+    assert.ok((await ico.text()).includes("<svg"));
   } finally {
     db.close();
   }

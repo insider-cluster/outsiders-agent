@@ -94,7 +94,13 @@ export function createApp(deps: AppDeps): Hono {
     return c.body(favicon);
   });
 
-  app.get("/favicon.ico", (c) => c.redirect("/favicon.svg", 302));
+  // Serve the same SVG on the conventional .ico path too: some previews and
+  // feed readers request /favicon.ico directly instead of reading the link tag.
+  app.get("/favicon.ico", (c) => {
+    c.header("Content-Type", "image/svg+xml; charset=utf-8");
+    c.header("Cache-Control", "public, max-age=86400");
+    return c.body(favicon);
+  });
 
   app.get("/healthz", (c) => {
     const stats = db.stats();
