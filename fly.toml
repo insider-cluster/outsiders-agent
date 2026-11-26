@@ -12,7 +12,7 @@ primary_region = 'fra'
   # The Node server listens on PORT; keep it aligned with internal_port.
   PORT = "3000"
   DB_PATH = "/app/data/outsiders.db"
-  MOCK_MODE = "true"
+  MOCK_MODE = "false"
   LLM_PROVIDER = "openai"
   LLM_BASE_URL = "https://opencode.ai/zen/go/v1"
   LLM_MODEL = "deepseek-v4.1-flash"
@@ -24,9 +24,9 @@ primary_region = 'fra'
 [http_service]
   internal_port = 3000
   force_https = true
-  auto_stop_machines = 'stop'
+  auto_stop_machines = false
   auto_start_machines = true
-  min_machines_running = 0
+  min_machines_running = 1
   processes = ['app']
 
 [[vm]]
