@@ -222,6 +222,83 @@
         gap: 16px;
       }
 
+      .decisions {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .section-spaced {
+        margin-bottom: 36px;
+      }
+
+      .decision {
+        display: grid;
+        grid-template-columns: 140px minmax(0, 1fr) 110px;
+        align-items: center;
+        gap: 14px;
+        padding: 14px 16px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: linear-gradient(180deg, var(--bg-card), #0c1815);
+      }
+
+      .decision-head {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .decision-ticker {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+      }
+
+      .decision-rationale {
+        color: #c6d8d1;
+        font-size: 13px;
+        margin: 0;
+      }
+
+      .decision-side {
+        display: flex;
+        flex-direction: column;
+        align-items: end;
+        gap: 6px;
+        text-align: right;
+      }
+
+      .action {
+        padding: 4px 9px;
+        border-radius: 8px;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .action.alert {
+        background: rgba(255, 139, 123, 0.14);
+        color: var(--red);
+      }
+
+      .action.watchlist {
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      .action.silence {
+        background: rgba(130, 183, 255, 0.12);
+        color: var(--blue);
+      }
+
+      .decision-meta {
+        color: var(--muted);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+
       .card {
         display: flex;
         flex-direction: column;
@@ -445,6 +522,15 @@
           grid-template-columns: 1fr;
         }
 
+        .decision {
+          grid-template-columns: 1fr;
+        }
+
+        .decision-side {
+          align-items: start;
+          text-align: left;
+        }
+
         .lede {
           font-size: 15px;
         }
@@ -496,6 +582,16 @@
         </div>
       </section>
 
+      <section class="section-spaced" aria-labelledby="decisions-title">
+        <div class="section-head">
+          <div>
+            <h2 id="decisions-title">Agent decisions</h2>
+            <div class="section-meta" id="decisions-meta">Caricamento</div>
+          </div>
+        </div>
+        <div class="decisions" id="decisions" aria-live="polite"></div>
+      </section>
+
       <section aria-labelledby="signals-title">
         <div class="section-head">
           <div>
@@ -536,6 +632,8 @@
         const signalsEl = document.getElementById("signals");
         const metaEl = document.getElementById("signals-meta");
         const updatedEl = document.getElementById("updated-at");
+        const decisionsEl = document.getElementById("decisions");
+        const decisionsMetaEl = document.getElementById("decisions-meta");
         const statusText = document.getElementById("status-text");
         const statusDot = document.getElementById("status-dot");
         let currentSignals = [];
@@ -643,6 +741,73 @@
           updatedEl.textContent = "aggiornato " + dateTime.format(new Date());
         }
 
+        function renderDecisions(decisions) {
+          decisionsEl.replaceChildren();
+          const finals = decisions.filter(
+            (decision) => decision.stage === "final" && decision.action !== "rejected",
+          );
+          if (!finals.length) {
+            decisionsEl.append(
+              el("div", "empty", "Nessuna decisione registrata. Il triage parte al primo ciclo."),
+            );
+          } else {
+            const fragment = document.createDocumentFragment();
+            for (const decision of finals.slice(0, 20)) fragment.append(renderDecision(decision));
+            decisionsEl.append(fragment);
+          }
+          decisionsMetaEl.textContent =
+            finals.length === 1 ? "1 decisione" : number.format(finals.length) + " decisioni";
+        }
+
+        function renderDecision(decision) {
+          const row = el("article", "decision");
+          const head = el("div", "decision-head");
+          head.append(
+            el("span", "decision-ticker", decision.ticker || "·"),
+            el("span", "action " + decision.action, decision.action),
+          );
+          row.append(head);
+
+          const rationale = el(
+            "p",
+            "decision-rationale",
+            decision.rationale || "motivazione non disponibile",
+          );
+          row.append(rationale);
+
+          const side = el("div", "decision-side");
+          side.append(
+            el("span", "decision-meta", "priorità " + (decision.priority || "·")),
+            el("span", "decision-meta", "confidenza " + Number(decision.confidence || 0) + "/100"),
+          );
+          const url = safeSecUrl(decision.sec_url || decision.secUrl || "");
+          if (url) {
+            const link = el("a", "", "Filing SEC ↗");
+            link.href = url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            side.append(link);
+          }
+          row.append(side);
+          return row;
+        }
+
+        async function loadDecisions() {
+          try {
+            const response = await fetch("/api/decisions?stage=final&limit=20", {
+              headers: { Accept: "application/json" },
+            });
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            const body = await response.json();
+            renderDecisions(Array.isArray(body.decisions) ? body.decisions : []);
+          } catch {
+            decisionsEl.replaceChildren(
+              el("div", "error", "Impossibile caricare le decisioni. Riprova tra poco."),
+            );
+            decisionsMetaEl.textContent = "errore di caricamento";
+          }
+        }
+
         async function loadHealth() {
           try {
             const response = await fetch("/healthz", { headers: { Accept: "application/json" } });
@@ -709,9 +874,11 @@
         }
 
         loadHealth();
+        loadDecisions();
         loadSignals().then(connectStream);
         setInterval(loadHealth, 30_000);
         setInterval(loadSignals, 60_000);
+        setInterval(loadDecisions, 60_000);
       })();
     </script>
   </body>

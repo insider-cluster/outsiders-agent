@@ -8,6 +8,30 @@
 export type SignalKind = "cluster_usa" | "single_usa";
 export type Priority = "ALTA" | "MEDIA" | "BASSA";
 
+/**
+ * Stable reason codes used for transparent weighting. The Italian reason
+ * strings shown to users stay unchanged: these codes are an internal index.
+ */
+export const REASON_CODES = [
+  "cluster",
+  "single_big",
+  "top_role",
+  "first_buy_12m",
+  "stake_jump",
+  "price_drop",
+  "big_trade",
+] as const;
+
+export type ReasonCode = (typeof REASON_CODES)[number];
+
+export type CandidateStatus =
+  | "pending"
+  | "selected"
+  | "rejected"
+  | "alert"
+  | "watchlist"
+  | "silence";
+
 /** A single non-derivative Form 4 line, normalized to one row. */
 export interface Purchase {
   accession: string;
@@ -48,6 +72,9 @@ export interface NewsItem {
   url: string;
   publishedDate: string;
   source: string;
+  snippet?: string;
+  relevance?: number;
+  reason?: string;
 }
 
 export interface SimilarSignal {
@@ -76,6 +103,7 @@ export interface SignalEvent {
   trigger_value: number;
   members: SignalMember[];
   reasons: string[];
+  reason_codes?: ReasonCode[];
   score: number;
   priority: Priority;
   title: string;
@@ -87,6 +115,8 @@ export interface SignalEvent {
   sec_url: string;
   synthetic?: boolean;
   delivered?: boolean;
+  /** Final decision for agent-created signals; legacy signals are `alert`. */
+  status?: "alert" | "watchlist";
 }
 
 export interface RuleOptions {

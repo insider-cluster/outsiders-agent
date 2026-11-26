@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { loadConfig } from "../src/config.ts";
+import { OutsidersDb } from "../src/db.ts";
+import { createLogger } from "../src/logger.ts";
+import { SignalBus } from "../src/bus.ts";
+import { createConnectors } from "../src/connectors/base.ts";
+import { createLlm } from "../src/agent/llm.ts";
+import { AgentLoop } from "../src/agent/loop.ts";
+import { createApp } from "../src/server.ts";
+import { makeSignal } from "./helpers.ts";
+
+function setup() {
+  const config = loadConfig({
+    MOCK_MODE: "true",
+    DB_PATH: ":memory:",
+    LOG_LEVEL: "error",
+    AGENT_FEEDBACK_MIN_SAMPLES: "1",
+  });
+  const logger = createLogger("error");
+  const db = new OutsidersDb(":memory:");
+  const bus = new SignalBus();
+  const connectors = createConnectors({ config, db, logger });
+  const llm = createLlm(config, logger);
+  const loop = new AgentLoop({ config, db, connectors, llm, bus, logger, edgar: null });
+  const app = createApp({ config, db, bus, connectors, llm, loop, logger });
+  return { app, db, config };
+}
+
+function decision(eventId: string, action: string, stage: "triage" | "final") {
+  return {
+    eventId,
+    stage,
+    action,
+    priority: "ALTA",
+    confidence: 80,
+    rationale: "motivazione di test",
+    model: "test",
+    promptVersion: "v1",
+    fallback: false,
+    inputSummary: {
+      ticker: "ACMR",
+      sec_url: "https://www.sec.gov/Archives/edgar/data/1234567/000126000001/0001-26-000001.txt",
+    },
+    output: {},
+  } as const;
+}
+
+test("GET /api/decisions filters by stage and action", async () => {
+  const { app, db } = setup();
+  try {
+    const event = makeSignal();
+    db.insertDecision(decision(event.event_id, "selected", "triage"));
+    db.insertDecision(decision(event.event_id, "alert", "final"));
+    const response = await app.request("/api/decisions?stage=final&action=alert&limit=10");
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as {
+      decisions: Array<{ action: string; ticker: string; secUrl: string }>;
+      count: number;
+    };
+    assert.equal(body.count, 1);
+    assert.equal(body.decisions[0]?.action, "alert");
+    assert.equal(body.decisions[0]?.ticker, "ACMR");
+    assert.ok(body.decisions[0]?.secUrl.startsWith("https://www.sec.gov/"));
+  } finally {
+    db.close();
+  }
+});
+
+test("GET /api/decisions rejects an unknown stage", async () => {
+  const { app, db } = setup();
+  try {
+    const response = await app.request("/api/decisions?stage=unknown");
+    assert.equal(response.status, 400);
+  } finally {
+    db.close();
+  }
+});
+
+test("GET /api/weights exposes all default reason codes", async () => {
+  const { app, db } = setup();
+  try {
+    const response = await app.request("/api/weights");
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as {
+      weights: Array<{ code: string; value: number; samples: number }>;
+      min_samples: number;
+    };
+    assert.equal(body.weights.length, 7);
+    assert.equal(body.min_samples, 1);
+    assert.ok(body.weights.some((item) => item.code === "cluster" && item.value === 1));
+  } finally {
+    db.close();
+  }
+});
+
+test("POST /api/feedback/apply applies pending evaluations once", async () => {
+  const { app, db, config } = setup();
+  try {
+    const event = makeSignal({ reason_codes: ["cluster"] });
+    db.insertSignal(event, false, "alert");
+    db.insertCandidate({
+      event,
+      baseScore: 75,
+      weightedScore: 75,
+      reasonCodes: ["cluster"],
+      status: "alert",
+    });
+    db.upsertEvals([
+      {
+        eventId: event.event_id,
+        ticker: event.ticker,
+        horizon: config.agent.feedbackHorizon,
+        entryDate: "2026-11-20",
+        entryPrice: 100,
+        returnPct: 0.1,
+        spyReturnPct: 0.02,
+        excessPct: 0.08,
+        source: "synthetic",
+        evaluatedAt: "2026-11-24T12:00:00.000Z",
+      },
+    ]);
+
+    const first = await app.request("/api/feedback/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ horizon: config.agent.feedbackHorizon }),
+    });
+    assert.equal(first.status, 200);
+    const firstBody = (await first.json()) as { applied: number; updated_codes: number };
+    assert.equal(firstBody.applied, 1);
+    assert.equal(firstBody.updated_codes, 1);
+
+    const second = await app.request("/api/feedback/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const secondBody = (await second.json()) as { applied: number };
+    assert.equal(secondBody.applied, 0);
+  } finally {
+    db.close();
+  }
+});
+
+test("POST /api/feedback/apply rejects an out-of-range horizon", async () => {
+  const { app, db } = setup();
+  try {
+    const response = await app.request("/api/feedback/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ horizon: 999 }),
+    });
+    assert.equal(response.status, 400);
+  } finally {
+    db.close();
+  }
+});

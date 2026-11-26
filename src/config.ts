@@ -42,6 +42,21 @@ export interface ConnectorConfig {
   gatewayUrl: string;
 }
 
+export interface AgentConfig {
+  enabled: boolean;
+  triageTopK: number;
+  triageMaxCandidates: number;
+  minScore: number;
+  alertMinConfidence: number;
+  watchlistMinConfidence: number;
+  feedbackEnabled: boolean;
+  feedbackHorizon: number;
+  feedbackMinSamples: number;
+  learningRate: number;
+  weightMin: number;
+  weightMax: number;
+}
+
 export interface AppConfig {
   mockMode: boolean;
   port: number;
@@ -51,6 +66,7 @@ export interface AppConfig {
   edgarMaxRps: number;
   pollIntervalSeconds: number;
   rules: RulesConfig;
+  agent: AgentConfig;
   telegram: TelegramConfig;
   llm: LlmConfig;
   pinecone: ConnectorConfig & { indexName: string };
@@ -104,6 +120,22 @@ const schema = z
     DROP_PCT: z.coerce.number().nonnegative().default(15),
     EXPIRE_DAYS: z.coerce.number().int().min(1).max(365).default(10),
     SINGLE_BIG_ENABLED: envBoolean(true),
+
+    AGENT_ENABLED: envBoolean(true),
+    AGENT_TRIAGE_TOP_K: z.coerce.number().int().min(1).max(50).default(5),
+    AGENT_TRIAGE_MAX_CANDIDATES: z.coerce.number().int().min(1).max(100).default(20),
+    AGENT_MIN_SCORE: z.coerce.number().int().min(0).max(100).default(45),
+    AGENT_ALERT_MIN_CONFIDENCE: z.coerce.number().int().min(0).max(100).default(65),
+    AGENT_WATCHLIST_MIN_CONFIDENCE: z.coerce.number().int().min(0).max(100).default(40),
+    AGENT_FEEDBACK_ENABLED: envBoolean(true),
+    AGENT_FEEDBACK_HORIZON: z.coerce.number().int().min(1).max(365).default(20),
+    AGENT_FEEDBACK_MIN_SAMPLES: z.preprocess(
+      (value) => (value === "" || value === undefined ? undefined : value),
+      z.coerce.number().int().min(0).max(1000).optional(),
+    ),
+    AGENT_LEARNING_RATE: z.coerce.number().min(0).max(1).default(0.05),
+    AGENT_WEIGHT_MIN: z.coerce.number().min(0.01).max(10).default(0.5),
+    AGENT_WEIGHT_MAX: z.coerce.number().min(0.01).max(10).default(2),
 
     SPRITES_GATEWAY_URL: z.string().url().default("https://api.sprites.dev/v1/gateway"),
     PINECONE_CONNECTION_ID: z.string().default(""),
@@ -177,6 +209,21 @@ function buildConfig(env: Parsed): AppConfig {
       dropPct: env.DROP_PCT,
       expireDays: env.EXPIRE_DAYS,
       singleBigEnabled: env.SINGLE_BIG_ENABLED,
+    },
+    agent: {
+      enabled: env.AGENT_ENABLED,
+      triageTopK: env.AGENT_TRIAGE_TOP_K,
+      triageMaxCandidates: env.AGENT_TRIAGE_MAX_CANDIDATES,
+      minScore: env.AGENT_MIN_SCORE,
+      alertMinConfidence: env.AGENT_ALERT_MIN_CONFIDENCE,
+      watchlistMinConfidence: env.AGENT_WATCHLIST_MIN_CONFIDENCE,
+      feedbackEnabled: env.AGENT_FEEDBACK_ENABLED,
+      feedbackHorizon: env.AGENT_FEEDBACK_HORIZON,
+      feedbackMinSamples:
+        env.AGENT_FEEDBACK_MIN_SAMPLES ?? (env.MOCK_MODE ? 1 : 5),
+      learningRate: env.AGENT_LEARNING_RATE,
+      weightMin: env.AGENT_WEIGHT_MIN,
+      weightMax: env.AGENT_WEIGHT_MAX,
     },
     telegram: {
       botToken: env.TELEGRAM_BOT_TOKEN,

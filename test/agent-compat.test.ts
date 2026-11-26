@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { loadConfig } from "../src/config.ts";
+import { OutsidersDb } from "../src/db.ts";
+import { createLogger } from "../src/logger.ts";
+import { SignalBus } from "../src/bus.ts";
+import { createConnectors } from "../src/connectors/base.ts";
+import { createLlm } from "../src/agent/llm.ts";
+import { AgentLoop } from "../src/agent/loop.ts";
+import { demoDataset } from "../src/mock/seed.ts";
+
+test("AGENT_ENABLED=false keeps the legacy immediate alert behaviour", async () => {
+  const config = loadConfig({
+    MOCK_MODE: "true",
+    DB_PATH: ":memory:",
+    LOG_LEVEL: "error",
+    AGENT_ENABLED: "false",
+  });
+  const logger = createLogger("error");
+  const db = new OutsidersDb(":memory:");
+  try {
+    const bus = new SignalBus();
+    const connectors = createConnectors({ config, db, logger });
+    const llm = createLlm(config, logger);
+    const loop = new AgentLoop({ config, db, connectors, llm, bus, logger, edgar: null });
+    const dataset = demoDataset(new Date("2026-11-24T15:00:00.000Z"));
+    db.insertPurchases(dataset.all);
+
+    const summary = await loop.processPurchases([dataset.latestCluster, dataset.single], {
+      synthetic: true,
+    });
+    assert.equal(summary.newSignals, 2);
+    assert.equal(summary.newCandidates, 0);
+    assert.equal(summary.delivered, 2);
+    assert.equal(summary.triaged, 0);
+
+    const signals = db.listSignals(10);
+    assert.equal(signals.length, 2);
+    assert.ok(signals.every((signal) => signal.status === "alert"));
+    assert.ok(signals.every((signal) => signal.delivered === true));
+    assert.equal(db.pendingCandidates(10).length, 0);
+    const candidates = db.listCandidates(undefined, 10);
+    assert.equal(candidates.length, 2);
+    assert.ok(candidates.every((candidate) => candidate.status === "alert"));
+  } finally {
+    db.close();
+  }
+});
+
+test("agent configuration defaults are safe and mock-aware", () => {
+  const mock = loadConfig({});
+  assert.equal(mock.agent.enabled, true);
+  assert.equal(mock.agent.triageTopK, 5);
+  assert.equal(mock.agent.triageMaxCandidates, 20);
+  assert.equal(mock.agent.minScore, 45);
+  assert.equal(mock.agent.alertMinConfidence, 65);
+  assert.equal(mock.agent.watchlistMinConfidence, 40);
+  assert.equal(mock.agent.feedbackEnabled, true);
+  assert.equal(mock.agent.feedbackHorizon, 20);
+  assert.equal(mock.agent.feedbackMinSamples, 1);
+  assert.equal(mock.agent.learningRate, 0.05);
+  assert.equal(mock.agent.weightMin, 0.5);
+  assert.equal(mock.agent.weightMax, 2);
+  assert.equal(
+    loadConfig({ AGENT_FEEDBACK_MIN_SAMPLES: "" }).agent.feedbackMinSamples,
+    1,
+    "an empty value keeps the mock default",
+  );
+
+  const real = loadConfig({
+    MOCK_MODE: "false",
+    SEC_USER_AGENT: "Test Agent test@example.com",
+    AGENT_ENABLED: "false",
+  });
+  assert.equal(real.agent.enabled, false);
+  assert.equal(real.agent.feedbackMinSamples, 5);
+});

@@ -12,8 +12,12 @@ semplificato e ciò che manca.
 - Regole cluster e singolo acquisto con test su soglie, deduplica e stabilità
   dell'`event_id`.
 - Persistenza SQLite con transazioni, stato, consegne per chunk e valutazioni.
-- Pipeline completa in mock: regole, arricchimento no-op, spiegazione template,
-  consegna simulata, valutazione sintetica.
+- Candidati persistenti, triage con LLM mock o fallback deterministico, notizie
+  Exa filtrate, decisione alert/watchlist/silence e audit per stage.
+- Pesi dei reason code aggiornati dai rendimenti realizzati, con clamp, soglia
+  minima di campioni e idempotenza.
+- Pipeline completa in mock: regole, candidati, triage, query, notizie,
+  decisione, consegna simulata, valutazione sintetica e feedback.
 - Server Hono con status page, health, API, SSE e shutdown pulito.
 - Connettori Sprites con stato esplicito e degrado senza eccezioni.
 - Script di smoke e demo.
@@ -50,22 +54,31 @@ Da fare:
 
 ### Exa
 
-Vengono letti solo titolo, URL e data dei primi tre risultati. Non c'è analisi
-del contenuto, sentiment o verifica della fonte. È un arricchimento visivo, non
-una prova.
+L'agent usa Exa per eseguire fino a tre query pianificate e legge titolo, URL,
+data e snippet dei risultati. Il filtro notizie scarta ciò che non riguarda
+ticker, emittente o insider. Non c'è ancora analisi del contenuto, sentiment,
+verifica della fonte o deduplica semantica tra query. È un arricchimento, non una
+prova: un titolo pertinente non rende il segnale più vero.
 
 ### LLM
 
-La spiegazione è una singola chiamata, senza memoria e senza valutazione della
-qualità. Il modello non decide il segnale. Non c'è ancora:
+Il modello ora ha quattro ruoli: triage, query planning, filtro notizie e
+decisione finale, oltre alla spiegazione. Ogni risposta è JSON validato con Zod,
+con un tentativo di riparazione e timeout. Se manca, il flusso continua con
+ranking, keyword match e soglie deterministiche.
 
-- un test automatico che confronti spiegazione e dati;
-- una difesa da prompt injection nei titoli delle notizie;
+Non c'è ancora:
+
+- un test automatico che confronti la qualità delle decisioni con un dataset
+  etichettato;
+- una difesa completa da prompt injection nei titoli delle notizie;
 - un limite di costo per giorno;
-- un fallback multi-provider.
+- un fallback multi-provider;
+- una calibrazione formale della confidenza.
 
 Il rischio è contenuto perché il prompt contiene solo dati strutturati e titoli
-già selezionati, ma va trattato come input non fidato.
+già selezionati, e il modello non produce numeri o URL, ma va trattato come
+input non fidato.
 
 ### Calo del titolo
 
@@ -87,6 +100,28 @@ Da fare:
 - una vista aggregata nella status page;
 - un job notturno che aggiorna solo gli orizzonti mancanti;
 - gestione dei ticker delistati o rinominati.
+
+### Pesi e feedback
+
+I pesi sono euristici: ogni reason code parte da 1.0 e si muove in base
+all'excess return realizzato a 20 giorni, con `AGENT_LEARNING_RATE`, clamp
+`0.5-2.0` e una soglia minima di campioni prima che il peso cambi il ranking.
+`weight_history` rende ogni passaggio ispezionabile e `feedback_applied` evita
+doppie applicazioni.
+
+Rischi noti:
+
+- **overfitting**: pochi campioni possono produrre pesi che inseguono il rumore;
+- **latenza delle eval**: a 20 giorni di Borsa servono settimane, quindi
+  all'inizio i pesi restano a 1.0;
+- **selezione**: solo alert e watchlist alimentano il feedback; i silence non
+  hanno un rendimento controfattuale;
+- **non causalità**: un excess return positivo non dimostra che la motivazione
+  fosse corretta.
+
+Da fare: backtest walk-forward, calibrazione della confidenza, pesi separati per
+tipo di segnale e un test che misuri se il ranking ponderato batte quello
+deterministico su un periodo storico.
 
 ### Telegram
 
@@ -133,15 +168,16 @@ utenti, retention o una richiesta esplicita.
 | 4 | Recupero EDGAR | cursore persistente e backfill di 5 giorni |
 | 5 | Valutazioni reali | quattro orizzonti salvati dopo 60 giorni di Borsa |
 | 6 | Migrazioni SQLite | `user_version` e test di upgrade |
-| 7 | API protetta | token o basic auth se la URL è pubblica |
-| 8 | CI | GitHub Actions con typecheck, test e smoke |
-| 9 | Metriche | conteggi per esito, latenza, errori per connettore |
-| 10 | PWA | solo se scattano le condizioni elencate |
+| 7 | Calibrazione pesi | walk-forward e confronto con il ranking deterministico |
+| 8 | API protetta | token o basic auth se la URL è pubblica |
+| 9 | CI | GitHub Actions con typecheck, test e smoke |
+| 10 | Metriche | conteggi per esito, latenza, errori per connettore |
+| 11 | PWA | solo se scattano le condizioni elencate |
 
 ## Idee non urgenti
 
 - Confronto con altri benchmark oltre SPY.
-- Punteggio calibrato sui rendimenti storici.
+- Calibrazione formale dei pesi con walk-forward.
 - Watchlist personali.
 - Grafico del titolo nel messaggio.
 - Riepilogo settimanale del canale.

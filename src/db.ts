@@ -12,12 +12,19 @@
  * The schema is idempotent and created on open. Tests use :memory:.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import type { CorrelationState, Purchase, SignalEvent } from "./rules/types.ts";
+import { REASON_CODES } from "./rules/types.ts";
+import type {
+  CandidateStatus,
+  CorrelationState,
+  Purchase,
+  ReasonCode,
+  SignalEvent,
+} from "./rules/types.ts";
 
 type SqlValue = string | number | bigint | null | Uint8Array;
 type Row = Record<string, SqlValue>;
@@ -72,7 +79,73 @@ export interface DbStats {
   seenFilings: number;
   deliveredSignals: number;
   evals: number;
+  candidates: number;
+  pendingCandidates: number;
+  decisions: number;
   lastSignalAt: string | null;
+}
+
+export interface CandidateRow {
+  eventId: string;
+  event: SignalEvent;
+  baseScore: number;
+  weightedScore: number;
+  reasonCodes: ReasonCode[];
+  accession: string;
+  createdAt: string;
+  status: CandidateStatus;
+  updatedAt: string;
+}
+
+export interface NewsRow {
+  eventId: string;
+  title: string;
+  url: string;
+  source: string;
+  publishedAt: string;
+  relevance: number;
+  reason: string;
+  createdAt: string;
+}
+
+export interface WeightRow {
+  code: string;
+  value: number;
+  samples: number;
+  updatedAt: string;
+}
+
+export interface WeightChange {
+  code: string;
+  oldValue: number;
+  newValue: number;
+  samples: number;
+}
+
+export interface FeedbackApplication {
+  applied: boolean;
+  changes: WeightChange[];
+}
+
+export interface AgentDecisionInput {
+  eventId: string;
+  stage: "triage" | "news" | "final";
+  action: string;
+  priority: string;
+  confidence: number;
+  rationale: string;
+  model: string;
+  promptVersion: string;
+  fallback: boolean;
+  inputSummary: Record<string, unknown>;
+  output: Record<string, unknown>;
+}
+
+export interface AgentDecisionRow extends AgentDecisionInput {
+  decisionId: string;
+  createdAt: string;
+  ticker: string;
+  secUrl: string;
 }
 
 const SCHEMA = `
@@ -123,6 +196,7 @@ CREATE TABLE IF NOT EXISTS signals (
   generated_at TEXT NOT NULL,
   payload TEXT NOT NULL,
   synthetic INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'alert',
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_signals_generated ON signals (generated_at DESC);
@@ -172,6 +246,78 @@ CREATE TABLE IF NOT EXISTS correlation_state (
   expires_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS candidates (
+  event_id TEXT PRIMARY KEY,
+  payload TEXT NOT NULL,
+  base_score INTEGER NOT NULL,
+  weighted_score INTEGER NOT NULL,
+  reason_codes TEXT NOT NULL,
+  accession TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_candidates_status
+  ON candidates (status, weighted_score DESC, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS news_items (
+  event_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  source TEXT NOT NULL,
+  published_at TEXT NOT NULL,
+  relevance INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (event_id, url)
+);
+CREATE INDEX IF NOT EXISTS idx_news_event ON news_items (event_id, relevance DESC);
+
+CREATE TABLE IF NOT EXISTS agent_decisions (
+  decision_id TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  action TEXT NOT NULL,
+  priority TEXT NOT NULL,
+  confidence INTEGER NOT NULL,
+  rationale TEXT NOT NULL,
+  model TEXT NOT NULL,
+  prompt_version TEXT NOT NULL,
+  fallback INTEGER NOT NULL,
+  input_summary TEXT NOT NULL,
+  output TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_decisions_created ON agent_decisions (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_decisions_action ON agent_decisions (action, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_decisions_event ON agent_decisions (event_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS weights (
+  code TEXT PRIMARY KEY,
+  value REAL NOT NULL DEFAULT 1.0,
+  samples INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS weight_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL,
+  old_value REAL NOT NULL,
+  new_value REAL NOT NULL,
+  event_id TEXT NOT NULL,
+  horizon INTEGER NOT NULL,
+  excess_pct REAL NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_weight_history_code ON weight_history (code, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS feedback_applied (
+  event_id TEXT NOT NULL,
+  horizon INTEGER NOT NULL,
+  applied_at TEXT NOT NULL,
+  PRIMARY KEY (event_id, horizon)
+);
 `;
 
 export class OutsidersDb {
@@ -187,6 +333,27 @@ export class OutsidersDb {
     this.db.exec("PRAGMA busy_timeout = 5000;");
     if (path !== ":memory:") this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec(SCHEMA);
+    this.migrateSignalsStatus();
+    this.ensureDefaultWeights();
+  }
+
+  /**
+   * Additive migration for databases created before the agent decision layer.
+   * `PRAGMA table_info` makes it idempotent; existing signals stay `alert`.
+   */
+  private migrateSignalsStatus(): void {
+    const columns = asRows<Row>(this.db.prepare("PRAGMA table_info(signals)").all());
+    if (!columns.some((column) => String(column["name"]) === "status")) {
+      this.db.exec("ALTER TABLE signals ADD COLUMN status TEXT NOT NULL DEFAULT 'alert'");
+    }
+  }
+
+  private ensureDefaultWeights(): void {
+    const statement = this.db.prepare(
+      "INSERT OR IGNORE INTO weights (code, value, samples, updated_at) VALUES (?, 1.0, 0, ?)",
+    );
+    const now = new Date().toISOString();
+    for (const code of REASON_CODES) statement.run(code, now);
   }
 
   close(): void {
@@ -312,13 +479,18 @@ export class OutsidersDb {
 
   // ------------------------------------------------------------------ signals
 
-  insertSignal(event: SignalEvent, synthetic = false): boolean {
+  insertSignal(
+    event: SignalEvent,
+    synthetic = false,
+    status: "alert" | "watchlist" = "alert",
+  ): boolean {
     const result = this.db
       .prepare(`
         INSERT OR IGNORE INTO signals (
           event_id, kind, ticker, issuer_cik, issuer_name, window_days, insider_count,
-          total_value, score, priority, title, summary, generated_at, payload, synthetic, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          total_value, score, priority, title, summary, generated_at, payload, synthetic,
+          status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         event.event_id,
@@ -334,8 +506,9 @@ export class OutsidersDb {
         event.title,
         event.summary,
         event.generated_at,
-        JSON.stringify(event),
+        JSON.stringify({ ...event, status }),
         synthetic ? 1 : 0,
+        status,
         new Date().toISOString(),
       );
     return Number(result.changes) > 0;
@@ -364,6 +537,8 @@ export class OutsidersDb {
 
   private mapSignal(row: Row, delivered: Set<string>): SignalEvent {
     const event = JSON.parse(String(row["payload"])) as SignalEvent;
+    const status = String(row["status"] ?? "alert");
+    event.status = status === "watchlist" ? "watchlist" : "alert";
     event.delivered = delivered.has(event.event_id);
     return event;
   }
@@ -382,14 +557,16 @@ export class OutsidersDb {
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     params.push(limit);
     const rows = this.db
-      .prepare(`SELECT payload FROM signals ${where} ORDER BY generated_at DESC LIMIT ?`)
+      .prepare(`SELECT payload, status FROM signals ${where} ORDER BY generated_at DESC LIMIT ?`)
       .all(...params);
     const delivered = this.deliveredEventIds();
     return asRows<Row>(rows).map((row) => this.mapSignal(row, delivered));
   }
 
   getSignal(eventId: string): SignalEvent | null {
-    const row = this.db.prepare("SELECT payload FROM signals WHERE event_id = ?").get(eventId);
+    const row = this.db
+      .prepare("SELECT payload, status FROM signals WHERE event_id = ?")
+      .get(eventId);
     if (!row) return null;
     return this.mapSignal(row as Row, this.deliveredEventIds());
   }
@@ -583,6 +760,369 @@ export class OutsidersDb {
       );
   }
 
+  // --------------------------------------------------------------- candidates
+
+  private mapCandidate(row: Row): CandidateRow {
+    const event = JSON.parse(String(row["payload"])) as SignalEvent;
+    let codes: ReasonCode[] = [];
+    try {
+      const parsed = JSON.parse(String(row["reason_codes"] ?? "[]")) as unknown;
+      if (Array.isArray(parsed)) {
+        codes = parsed.filter((code): code is ReasonCode =>
+          (REASON_CODES as readonly string[]).includes(String(code)),
+        );
+      }
+    } catch {
+      codes = [];
+    }
+    return {
+      eventId: String(row["event_id"]),
+      event,
+      baseScore: Number(row["base_score"] ?? 0),
+      weightedScore: Number(row["weighted_score"] ?? 0),
+      reasonCodes: codes,
+      accession: String(row["accession"] ?? ""),
+      createdAt: String(row["created_at"] ?? ""),
+      status: String(row["status"] ?? "pending") as CandidateStatus,
+      updatedAt: String(row["updated_at"] ?? ""),
+    };
+  }
+
+  insertCandidate(input: {
+    event: SignalEvent;
+    baseScore: number;
+    weightedScore: number;
+    reasonCodes: readonly ReasonCode[];
+    accession?: string;
+    status?: CandidateStatus;
+  }): boolean {
+    const now = new Date().toISOString();
+    const result = this.db
+      .prepare(`
+        INSERT OR IGNORE INTO candidates (
+          event_id, payload, base_score, weighted_score, reason_codes, accession,
+          created_at, status, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        input.event.event_id,
+        JSON.stringify(input.event),
+        Math.round(input.baseScore),
+        Math.round(input.weightedScore),
+        JSON.stringify(input.reasonCodes),
+        input.accession ?? input.event.accession,
+        now,
+        input.status ?? "pending",
+        now,
+      );
+    return Number(result.changes) > 0;
+  }
+
+  getCandidate(eventId: string): CandidateRow | null {
+    const row = this.db.prepare("SELECT * FROM candidates WHERE event_id = ?").get(eventId);
+    return row ? this.mapCandidate(row as Row) : null;
+  }
+
+  listCandidates(status?: CandidateStatus, limit = 100): CandidateRow[] {
+    const rows = status
+      ? this.db
+          .prepare(
+            "SELECT * FROM candidates WHERE status = ? ORDER BY weighted_score DESC, created_at ASC LIMIT ?",
+          )
+          .all(status, limit)
+      : this.db
+          .prepare(
+            "SELECT * FROM candidates ORDER BY weighted_score DESC, created_at ASC LIMIT ?",
+          )
+          .all(limit);
+    return asRows<Row>(rows).map((row) => this.mapCandidate(row));
+  }
+
+  pendingCandidates(limit = 20): CandidateRow[] {
+    return this.listCandidates("pending", limit);
+  }
+
+  updateCandidateStatus(eventId: string, status: CandidateStatus): void {
+    this.db
+      .prepare("UPDATE candidates SET status = ?, updated_at = ? WHERE event_id = ?")
+      .run(status, new Date().toISOString(), eventId);
+  }
+
+  /**
+   * A hard crash between triage selection and the final decision leaves a
+   * candidate in `selected`. There is no concurrent pipeline, so any selected
+   * row found at the start of a triage cycle belongs to an interrupted run.
+   */
+  requeueSelectedCandidates(): number {
+    const result = this.db
+      .prepare("UPDATE candidates SET status = 'pending', updated_at = ? WHERE status = 'selected'")
+      .run(new Date().toISOString());
+    return Number(result.changes);
+  }
+
+  updateCandidateWeightedScore(eventId: string, weightedScore: number): void {
+    this.db
+      .prepare("UPDATE candidates SET weighted_score = ?, updated_at = ? WHERE event_id = ?")
+      .run(Math.round(weightedScore), new Date().toISOString(), eventId);
+  }
+
+  reasonCodesForEvent(eventId: string): ReasonCode[] {
+    const candidate = this.getCandidate(eventId);
+    if (candidate) return candidate.reasonCodes;
+    const signal = this.getSignal(eventId);
+    return signal?.reason_codes ?? [];
+  }
+
+  // --------------------------------------------------------------- news items
+
+  insertNewsItems(
+    eventId: string,
+    items: ReadonlyArray<{
+      title: string;
+      url: string;
+      source: string;
+      publishedAt: string;
+      relevance: number;
+      reason: string;
+    }>,
+  ): number {
+    if (items.length === 0) return 0;
+    const statement = this.db.prepare(`
+      INSERT OR IGNORE INTO news_items (
+        event_id, title, url, source, published_at, relevance, reason, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const now = new Date().toISOString();
+    return this.transaction(() => {
+      let inserted = 0;
+      for (const item of items) {
+        const result = statement.run(
+          eventId,
+          item.title,
+          item.url,
+          item.source,
+          item.publishedAt,
+          Math.round(item.relevance),
+          item.reason,
+          now,
+        );
+        inserted += Number(result.changes);
+      }
+      return inserted;
+    });
+  }
+
+  newsForEvent(eventId: string): NewsRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM news_items WHERE event_id = ? ORDER BY relevance DESC, created_at ASC")
+      .all(eventId);
+    return asRows<Row>(rows).map((row) => ({
+      eventId: String(row["event_id"]),
+      title: String(row["title"]),
+      url: String(row["url"]),
+      source: String(row["source"]),
+      publishedAt: String(row["published_at"]),
+      relevance: Number(row["relevance"] ?? 0),
+      reason: String(row["reason"] ?? ""),
+      createdAt: String(row["created_at"] ?? ""),
+    }));
+  }
+
+  // ---------------------------------------------------------- agent decisions
+
+  insertDecision(input: AgentDecisionInput): string {
+    const decisionId = randomUUID();
+    this.db
+      .prepare(`
+        INSERT INTO agent_decisions (
+          decision_id, event_id, stage, action, priority, confidence, rationale,
+          model, prompt_version, fallback, input_summary, output, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        decisionId,
+        input.eventId,
+        input.stage,
+        input.action,
+        input.priority,
+        Math.round(input.confidence),
+        input.rationale,
+        input.model,
+        input.promptVersion,
+        input.fallback ? 1 : 0,
+        JSON.stringify(input.inputSummary),
+        JSON.stringify(input.output),
+        new Date().toISOString(),
+      );
+    return decisionId;
+  }
+
+  listDecisions(
+    limit = 50,
+    filters: { action?: string; stage?: string } = {},
+  ): AgentDecisionRow[] {
+    const clauses: string[] = [];
+    const params: SqlValue[] = [];
+    if (filters.action) {
+      clauses.push("action = ?");
+      params.push(filters.action);
+    }
+    if (filters.stage) {
+      clauses.push("stage = ?");
+      params.push(filters.stage);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    params.push(limit);
+    const rows = this.db
+      .prepare(`SELECT * FROM agent_decisions ${where} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .all(...params);
+    return asRows<Row>(rows).map((row) => {
+      let inputSummary: Record<string, unknown> = {};
+      let output: Record<string, unknown> = {};
+      try {
+        inputSummary = JSON.parse(String(row["input_summary"] ?? "{}")) as Record<string, unknown>;
+      } catch {
+        inputSummary = {};
+      }
+      try {
+        output = JSON.parse(String(row["output"] ?? "{}")) as Record<string, unknown>;
+      } catch {
+        output = {};
+      }
+      return {
+        decisionId: String(row["decision_id"]),
+        eventId: String(row["event_id"]),
+        stage: String(row["stage"]) as AgentDecisionInput["stage"],
+        action: String(row["action"]),
+        priority: String(row["priority"]),
+        confidence: Number(row["confidence"] ?? 0),
+        rationale: String(row["rationale"] ?? ""),
+        model: String(row["model"] ?? ""),
+        promptVersion: String(row["prompt_version"] ?? ""),
+        fallback: Number(row["fallback"] ?? 0) === 1,
+        inputSummary,
+        output,
+        createdAt: String(row["created_at"] ?? ""),
+        ticker: String(inputSummary["ticker"] ?? ""),
+        secUrl: String(inputSummary["sec_url"] ?? ""),
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ weights
+
+  weightRows(): WeightRow[] {
+    const rows = this.db.prepare("SELECT * FROM weights ORDER BY code ASC").all();
+    return asRows<Row>(rows).map((row) => ({
+      code: String(row["code"]),
+      value: Number(row["value"] ?? 1),
+      samples: Number(row["samples"] ?? 0),
+      updatedAt: String(row["updated_at"] ?? ""),
+    }));
+  }
+
+  weightMap(): Map<string, WeightRow> {
+    return new Map(this.weightRows().map((row) => [row.code, row]));
+  }
+
+  unappliedEvals(horizon: number): EvalRow[] {
+    const rows = this.db
+      .prepare(`
+        SELECT e.* FROM evals e
+        JOIN signals s ON s.event_id = e.event_id
+        WHERE e.horizon = ?
+          AND e.excess_pct IS NOT NULL
+          AND s.status IN ('alert', 'watchlist')
+          AND NOT EXISTS (
+            SELECT 1 FROM feedback_applied f
+            WHERE f.event_id = e.event_id AND f.horizon = e.horizon
+          )
+        ORDER BY e.evaluated_at ASC
+      `)
+      .all(horizon);
+    return asRows<Row>(rows).map((row) => ({
+      eventId: String(row["event_id"]),
+      ticker: String(row["ticker"]),
+      horizon: Number(row["horizon"]),
+      entryDate: String(row["entry_date"]),
+      entryPrice: Number(row["entry_price"]),
+      returnPct: row["return_pct"] === null ? null : Number(row["return_pct"]),
+      spyReturnPct: row["spy_return_pct"] === null ? null : Number(row["spy_return_pct"]),
+      excessPct: row["excess_pct"] === null ? null : Number(row["excess_pct"]),
+      source: String(row["source"]) as "yahoo" | "synthetic",
+      evaluatedAt: String(row["evaluated_at"]),
+    }));
+  }
+
+  feedbackApplied(eventId: string, horizon: number): boolean {
+    const row = this.db
+      .prepare("SELECT 1 AS applied FROM feedback_applied WHERE event_id = ? AND horizon = ?")
+      .get(eventId, horizon);
+    return Boolean(row);
+  }
+
+  /** Mark a pair as applied without changing weights (used by the demo). */
+  markFeedbackApplied(eventId: string, horizon: number): void {
+    this.db
+      .prepare("INSERT OR IGNORE INTO feedback_applied (event_id, horizon, applied_at) VALUES (?, ?, ?)")
+      .run(eventId, horizon, new Date().toISOString());
+  }
+
+  /**
+   * Apply one evaluation to every reason code of an event, atomically.
+   * `feedback_applied` makes this idempotent: a second call for the same
+   * (event_id, horizon) pair changes nothing.
+   */
+  applyFeedbackForEvent(input: {
+    eventId: string;
+    horizon: number;
+    excessPct: number;
+    codes: readonly ReasonCode[];
+    learningRate: number;
+    min: number;
+    max: number;
+  }): FeedbackApplication {
+    return this.transaction(() => {
+      const already = this.db
+        .prepare("SELECT 1 AS applied FROM feedback_applied WHERE event_id = ? AND horizon = ?")
+        .get(input.eventId, input.horizon);
+      if (already) return { applied: false, changes: [] };
+
+      const now = new Date().toISOString();
+      const changes: WeightChange[] = [];
+      const deltaUnit = Math.max(-1, Math.min(1, input.excessPct * 10));
+      const delta = deltaUnit * input.learningRate;
+
+      for (const code of input.codes) {
+        this.db
+          .prepare("INSERT OR IGNORE INTO weights (code, value, samples, updated_at) VALUES (?, 1.0, 0, ?)")
+          .run(code, now);
+        const row = this.db.prepare("SELECT * FROM weights WHERE code = ?").get(code) as Row;
+        const oldValue = Number(row["value"] ?? 1);
+        const samples = Number(row["samples"] ?? 0) + 1;
+        const newValue = Math.round(
+          Math.max(input.min, Math.min(input.max, oldValue + delta)) * 1_000_000,
+        ) / 1_000_000;
+        this.db
+          .prepare("UPDATE weights SET value = ?, samples = ?, updated_at = ? WHERE code = ?")
+          .run(newValue, samples, now, code);
+        this.db
+          .prepare(`
+            INSERT INTO weight_history (
+              code, old_value, new_value, event_id, horizon, excess_pct, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(code, oldValue, newValue, input.eventId, input.horizon, input.excessPct, now);
+        changes.push({ code, oldValue, newValue, samples });
+      }
+
+      this.db
+        .prepare("INSERT INTO feedback_applied (event_id, horizon, applied_at) VALUES (?, ?, ?)")
+        .run(input.eventId, input.horizon, now);
+      return { applied: true, changes };
+    });
+  }
+
   // -------------------------------------------------------------------- stats
 
   stats(): DbStats {
@@ -594,6 +1134,9 @@ export class OutsidersDb {
           (SELECT COUNT(*) FROM seen_filings) AS seen_filings,
           (SELECT COUNT(DISTINCT event_id) FROM deliveries WHERE status IN ('sent', 'mock')) AS delivered_signals,
           (SELECT COUNT(*) FROM evals) AS evals,
+          (SELECT COUNT(*) FROM candidates) AS candidates,
+          (SELECT COUNT(*) FROM candidates WHERE status = 'pending') AS pending_candidates,
+          (SELECT COUNT(*) FROM agent_decisions) AS decisions,
           (SELECT MAX(generated_at) FROM signals) AS last_signal_at
       `)
       .get() as Row;
@@ -603,6 +1146,9 @@ export class OutsidersDb {
       seenFilings: Number(row["seen_filings"] ?? 0),
       deliveredSignals: Number(row["delivered_signals"] ?? 0),
       evals: Number(row["evals"] ?? 0),
+      candidates: Number(row["candidates"] ?? 0),
+      pendingCandidates: Number(row["pending_candidates"] ?? 0),
+      decisions: Number(row["decisions"] ?? 0),
       lastSignalAt: row["last_signal_at"] === null ? null : String(row["last_signal_at"]),
     };
   }

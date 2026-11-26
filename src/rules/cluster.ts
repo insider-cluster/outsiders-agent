@@ -21,6 +21,7 @@ import type {
   Enrichment,
   Priority,
   Purchase,
+  ReasonCode,
   RuleContext,
   RuleDecision,
   RuleOptions,
@@ -318,25 +319,39 @@ export function evaluatePurchase(
   }
 
   const reasons: string[] = [];
+  const reasonCodes: ReasonCode[] = [];
   if (cluster) {
     reasons.push(
       `cluster di ${count} insider in acquisto negli ultimi ${options.clusterDays} giorni`,
     );
+    reasonCodes.push("cluster");
   } else {
     reasons.push(`acquisto singolo da ${money(value)} di un insider rilevante`);
+    reasonCodes.push("single_big");
   }
-  if (first) reasons.push("primo acquisto da almeno 12 mesi");
-  if (jump && jumpPct !== null) reasons.push(`quota personale aumentata ${percent(jumpPct)}`);
+  if (first) {
+    reasons.push("primo acquisto da almeno 12 mesi");
+    reasonCodes.push("first_buy_12m");
+  }
+  if (jump && jumpPct !== null) {
+    reasons.push(`quota personale aumentata ${percent(jumpPct)}`);
+    reasonCodes.push("stake_jump");
+  }
   if (big) {
     reasons.push(
       options.bigTrade === 1_000_000
         ? "acquisto oltre 1 milione di dollari"
         : `acquisto oltre ${money(options.bigTrade)}`,
     );
+    reasonCodes.push("big_trade");
   }
-  if (top) reasons.push("compra il vertice dell'azienda");
+  if (top) {
+    reasons.push("compra il vertice dell'azienda");
+    reasonCodes.push("top_role");
+  }
   if (drop && change1m !== null) {
     reasons.push(`compra dopo un calo del titolo ${percent(change1m)} nell'ultimo mese`);
+    reasonCodes.push("price_drop");
   }
 
   const score = scoreFor(total, count, top, jump, first, drop, context.enrichment);
@@ -389,6 +404,7 @@ export function evaluatePurchase(
     trigger_value: Math.round(value * 100) / 100,
     members: buyers,
     reasons,
+    reason_codes: reasonCodes,
     score,
     priority,
     title,

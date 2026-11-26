@@ -21,6 +21,9 @@ import type { Logger } from "../logger.ts";
 import type { SignalBus } from "../bus.ts";
 import { buildSystemPrompt, buildUserPrompt } from "./prompt.ts";
 import { evaluateSignal } from "../eval/returns.ts";
+import { emptyTriageSummary, triagePending } from "./triage.ts";
+import type { TriageSummary } from "./triage.ts";
+import { applyFeedback, weightFactor, weightedScore } from "./weights.ts";
 import {
   evaluatePurchase,
   issuerKeyOf,
@@ -44,11 +47,14 @@ export interface AgentDeps {
 export interface RunSummary {
   skipped: boolean;
   purchases: number;
+  newCandidates: number;
   newSignals: number;
   duplicates: number;
   delivered: number;
   deliveryFailures: number;
   evaluated: number;
+  triaged: number;
+  feedbackApplied: number;
   errors: string[];
 }
 
@@ -69,11 +75,14 @@ function emptySummary(skipped = false): RunSummary {
   return {
     skipped,
     purchases: 0,
+    newCandidates: 0,
     newSignals: 0,
     duplicates: 0,
     delivered: 0,
     deliveryFailures: 0,
     evaluated: 0,
+    triaged: 0,
+    feedbackApplied: 0,
     errors: [],
   };
 }
@@ -186,6 +195,15 @@ export class AgentLoop {
       return { ...emptySummary(), errors: [message] };
     }
     try {
+      // Drain candidates left pending by a previous cycle before fetching new
+      // filings, so old work never starves behind a busy EDGAR batch.
+      if (this.config.agent.enabled) {
+        try {
+          await this.triagePending();
+        } catch (error) {
+          this.logger.error("initial triage drain failed", { error: messageOf(error) });
+        }
+      }
       const purchases = await this.edgar.pollLatest(20);
       return await this.processPurchases(purchases);
     } catch (error) {
@@ -211,6 +229,9 @@ export class AgentLoop {
     this.running = true;
     const summary = emptySummary();
     try {
+      // Drain candidates left pending by a previous cycle before the new batch.
+      if (this.config.agent.enabled) await this.drainTriageInto(summary);
+
       const relevant = purchases.filter(
         (purchase) => isPurchaseRecord(purchase) && purchase.issuerCik,
       );
@@ -259,6 +280,8 @@ export class AgentLoop {
       if (!options.synthetic) {
         summary.evaluated += await this.evaluateRecent();
       }
+      if (this.config.agent.enabled) await this.drainTriageInto(summary);
+      this.applyFeedbackInto(summary);
       return summary;
     } finally {
       this.running = false;
@@ -301,10 +324,62 @@ export class AgentLoop {
     if (!decision) return;
 
     const event = decision.event;
-    if (this.db.getSignal(event.event_id)) {
+    if (this.db.getSignal(event.event_id) || this.db.getCandidate(event.event_id)) {
       summary.duplicates += 1;
       return;
     }
+
+    if (!this.config.agent.enabled) {
+      await this.processLegacySignal(event, decision, summary, options);
+      return;
+    }
+
+    const codes = event.reason_codes ?? [];
+    const factor = weightFactor(codes, this.db.weightMap(), this.config.agent);
+    const weighted = weightedScore(event.score, factor);
+    const inserted = this.db.insertCandidate({
+      event,
+      baseScore: event.score,
+      weightedScore: weighted,
+      reasonCodes: codes,
+      accession: event.accession,
+      status: "pending",
+    });
+    if (!inserted) {
+      summary.duplicates += 1;
+      return;
+    }
+    summary.newCandidates += 1;
+    this.logger.info("candidate queued", {
+      event_id: event.event_id,
+      ticker: event.ticker,
+      kind: event.kind,
+      base_score: event.score,
+      weighted_score: weighted,
+      reason_codes: codes,
+    });
+  }
+
+  /**
+   * AGENT_ENABLED=false keeps the pre-agent behaviour: enrich, persist and
+   * deliver every rule hit as an alert. The candidate row is still written, so
+   * the audit trail is identical in shape.
+   */
+  private async processLegacySignal(
+    event: SignalEvent,
+    decision: RuleDecision,
+    summary: RunSummary,
+    options: ProcessOptions,
+  ): Promise<void> {
+    const codes = event.reason_codes ?? [];
+    this.db.insertCandidate({
+      event,
+      baseScore: event.score,
+      weightedScore: event.score,
+      reasonCodes: codes,
+      accession: event.accession,
+      status: "alert",
+    });
 
     const [similar, news] = await Promise.all([
       this.connectors.pinecone.findSimilar(event),
@@ -320,8 +395,9 @@ export class AgentLoop {
           })
         : null) ?? templateExplanation(event);
     event.synthetic = options.synthetic === true;
+    event.status = "alert";
 
-    if (!this.db.insertSignal(event, options.synthetic === true)) {
+    if (!this.db.insertSignal(event, options.synthetic === true, "alert")) {
       summary.duplicates += 1;
       return;
     }
@@ -355,6 +431,73 @@ export class AgentLoop {
     }
 
     summary.evaluated += await this.evaluateSignalRows(event);
+  }
+
+  private mergeTriage(summary: RunSummary, triage: TriageSummary): void {
+    summary.triaged += triage.selected;
+    summary.newSignals += triage.alerts + triage.watchlists;
+    summary.delivered += triage.delivered;
+    summary.deliveryFailures += triage.deliveryFailures;
+    summary.duplicates += triage.duplicates;
+    summary.evaluated += triage.evaluated;
+    summary.feedbackApplied += triage.feedbackApplied;
+  }
+
+  private async drainTriage(): Promise<TriageSummary> {
+    return triagePending({
+      config: this.config,
+      db: this.db,
+      connectors: this.connectors,
+      llm: this.llm,
+      bus: this.bus,
+      logger: this.logger,
+      fetchImpl: this.fetchImpl,
+      deliver: (event) => this.deliverWithRetry(event),
+    });
+  }
+
+  private async drainTriageInto(summary: RunSummary): Promise<void> {
+    try {
+      this.mergeTriage(summary, await this.drainTriage());
+    } catch (error) {
+      const message = messageOf(error);
+      summary.errors.push(`triage: ${message}`);
+      this.logger.error("triage drain failed", { error: message });
+    }
+  }
+
+  private applyFeedbackInto(summary: RunSummary): void {
+    try {
+      const feedback = applyFeedback(this.config.agent.feedbackHorizon, {
+        config: this.config,
+        db: this.db,
+        logger: this.logger,
+      });
+      summary.feedbackApplied += feedback.applied;
+    } catch (error) {
+      const message = messageOf(error);
+      summary.errors.push(`feedback: ${message}`);
+      this.logger.warn("weight feedback failed", { error: message });
+    }
+  }
+
+  /**
+   * Public entrypoint used by the demo and the manual endpoint. Serialized with
+   * the same `running` flag as a poll, so triage never overlaps ingestion.
+   */
+  async triagePending(): Promise<TriageSummary> {
+    if (!this.config.agent.enabled) return emptyTriageSummary();
+    if (this.running) {
+      this.logger.warn("triage skipped, agent loop is already running");
+      return emptyTriageSummary();
+    }
+    this.running = true;
+    try {
+      return await this.drainTriage();
+    } finally {
+      this.running = false;
+      this.lastRunAt = new Date().toISOString();
+    }
   }
 
   private async deliverWithRetry(event: SignalEvent): Promise<DeliveryResult> {

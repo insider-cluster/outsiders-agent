@@ -1,7 +1,8 @@
 # Outsiders Agent
 
-Agent autonomo che legge le comunicazioni **SEC Form 4**, riconosce gli acquisti
-coordinati degli insider, spiega il segnale e lo pubblica su Telegram. Nasce per
+Agent autonomo che legge le comunicazioni **SEC Form 4**, trasforma gli acquisti
+degli insider in candidati, li sottopone a triage, cerca notizie, decide se
+alertare o mettere in watchlist e pubblica solo gli alert su Telegram. Nasce per
 **Hacksgiving 2026** e gira su uno **Sprite** di Fly.io.
 
 Il repository funziona subito in **modalità mock**: nessuna credenziale, nessuna
@@ -17,9 +18,21 @@ Outsiders è un prodotto di intelligence su dati pubblici SEC. L'agent:
    altri codici;
 3. applica le regole di cluster e di singolo grande acquisto già usate dal
    correlator del progetto;
-4. spiega il segnale con un modello opzionale, arricchito da notizie;
-5. consegna su Telegram con deduplica e split a 4096 caratteri;
-6. misura il rendimento a 1, 5, 20 e 60 giorni di Borsa rispetto a SPY.
+4. salva ogni evento come **candidato** e fa un triage: il modello, o un ranking
+   deterministico, sceglie quali approfondire;
+5. genera query di ricerca, usa Exa e filtra le notizie pertinenti;
+6. decide **alert**, **watchlist** o **silenzio** con una guardia di confidenza e
+   un fallback deterministico;
+7. consegna solo gli alert su Telegram, con deduplica e split a 4096 caratteri;
+8. misura il rendimento a 1, 5, 20 e 60 giorni rispetto a SPY e usa il risultato
+   a 20 giorni per aggiornare, in modo trasparente e idempotente, i pesi delle
+   motivazioni.
+
+Le regole deterministiche continuano a decidere **se** un evento esiste. Il
+livello agentico decide cosa approfondire, quali notizie usare, cosa alertare e
+come aggiornare i pesi. Ogni output del modello è JSON validato con Zod; se il
+modello manca o sbaglia, entra il fallback deterministico. Il dettaglio è in
+[`docs/10-agente-decisionale.md`](docs/10-agente-decisionale.md).
 
 La status page è volutamente minima e read-only. La decisione di consegnare su
 Telegram invece di costruire una PWA è documentata in
@@ -31,8 +44,9 @@ Requisiti: Node 24 o superiore. Nessuna chiave, nessun database esterno.
 
 ```bash
 npm install
-npm run demo     # crea due segnali finti e stampa il payload Telegram
-npm run dev      # status page + API su http://localhost:3000
+npm run demo       # due segnali finti e payload Telegram
+npm run demo:agent # cinque candidati, triage, notizie, decisioni e pesi
+npm run dev        # status page + API su http://localhost:3000
 ```
 
 In un altro terminale:
@@ -40,10 +54,12 @@ In un altro terminale:
 ```bash
 curl http://localhost:3000/healthz
 curl http://localhost:3000/api/signals
+curl "http://localhost:3000/api/decisions?stage=final"
+curl http://localhost:3000/api/weights
 ```
 
-La status page mostra i due segnali, lo stato dei connettori e si aggiorna in
-tempo reale via SSE su `/api/events`.
+La status page mostra i segnali, le decisioni dell'agente, lo stato dei
+connettori e si aggiorna in tempo reale via SSE su `/api/events`.
 
 Verifica completa, con typecheck, test, build, avvio su una porta libera e curl:
 
@@ -60,39 +76,56 @@ SEC EDGAR
 edgar/client.ts ──▶ edgar/form4.ts
                            │
                            ▼
-                    rules/cluster.ts ─────────▶ SQLite (node:sqlite)
-                           │                         │
-                           ▼                         │
-                    agent/loop.ts ◀──────────────────┘
-                     │       │       │
-          Pinecone   │   Exa │       │ Telegram
-          (memoria)  │ (news)│       │ (consegna)
-                     ▼       ▼       ▼
-                 agent/llm.ts    connectors/telegram.ts
-                     │
-                     ▼
-              eval/returns.ts ──▶ evals (1/5/20/60 giorni vs SPY)
-                     │
-                     ▼
-              Hono / SSE / status page
+                    rules/cluster.ts ─────────▶ candidates (pending)
+                                                        │
+                                                        ▼
+                                                  agent/triage.ts
+                                                   │    │     │
+                                     agent/news.ts  │    │  agent/decision.ts
+                                      (Exa + LLM)   │    │     (LLM/fallback)
+                                                   ▼    ▼     ▼
+                                              news_items  signals
+                                                           │
+                              ┌────────────────────────────┼───────────────┐
+                              ▼                            ▼               ▼
+                        Telegram (alert)            watchlist         silence
+                              │                            │
+                              └────────────┬───────────────┘
+                                           ▼
+                                    eval/returns.ts
+                                           │
+                                           ▼
+                                   agent/weights.ts
+                                           │
+                                           ▼
+                                    Hono / SSE / status page
 ```
 
 Tutto vive in un solo processo Node: server HTTP, scheduler e agent loop. SQLite
-su filesystem persistente dello Sprite conserva segnali, transazioni viste,
-consegne e valutazioni tra un risveglio e l'altro.
+su filesystem persistente dello Sprite conserva candidati, segnali, notizie,
+decisioni, transazioni viste, consegne, valutazioni e pesi tra un risveglio e
+l'altro.
 
 ## Flusso di un segnale
 
 1. Il poller EDGAR scarica i Form 4 nuovi.
 2. Il parser produce record normalizzati di acquisto (`P`) e vendita (`S`).
 3. Le regole calcolano cluster e grandi acquisti, con `event_id` deterministico.
-4. Lo stato di correlazione sopprime i duplicati e ammette una ripubblicazione
-   quando si aggiunge un insider o dopo la scadenza.
-5. Pinecone cerca segnali simili, Exa cerca notizie, il modello scrive una
-   spiegazione breve. Ogni passaggio è opzionale.
-6. Il segnale viene salvato, pubblicato sulla status page e consegnato su
-   Telegram.
-7. La valutazione confronta il titolo con SPY a 1, 5, 20 e 60 giorni di Borsa.
+4. Il candidato viene salvato in `candidates` con `base_score`, `weighted_score`,
+   `reason_codes` e stato `pending`. Lo stato di correlazione non viene ancora
+   toccato.
+5. Il triage sceglie fino a `AGENT_TRIAGE_TOP_K` candidati. Gli altri passano a
+   `rejected` e non vengono riproposti con lo stesso `event_id`.
+6. Per ogni selezionato l'agente genera fino a tre query, cerca notizie con Exa,
+   le filtra e salva quelle pertinenti in `news_items`.
+7. La decisione finale produce `alert`, `watchlist` o `silence`. Un alert viene
+   inserito in `signals`, consegnato su Telegram e valutato; una watchlist viene
+   salvata e valutata come controfattuale ma non consegnata; un silence registra
+   solo la decisione.
+8. Ogni esito terminale aggiorna `correlation_state`, così la deduplica
+   deterministica resta valida.
+9. Le valutazioni a 20 giorni alimentano `weights` e `weight_history`. I pesi
+   cambiano il ranking futuro dei candidati, non la detection.
 
 ## Regole
 
@@ -120,9 +153,12 @@ il calcolo dello score, è in [`docs/03-segnali-sec.md`](docs/03-segnali-sec.md)
 |---|---|---|
 | GET | `/` | status page read-only |
 | GET | `/healthz` | stato, contatori, connettori, scheduler |
-| GET | `/api/signals?limit=50&ticker=ACMR` | segnali pubblicati |
+| GET | `/api/signals?limit=50&ticker=ACMR` | segnali pubblicati (alert e watchlist) |
 | GET | `/api/signals/:id` | segnale e valutazioni |
-| GET | `/api/events` | stream SSE dei nuovi segnali |
+| GET | `/api/decisions?limit=50&action=alert&stage=final` | audit delle decisioni |
+| GET | `/api/weights` | pesi delle motivazioni, campioni e aggiornamento |
+| POST | `/api/feedback/apply` | applica il feedback dei rendimenti, body `{"horizon":20}` opzionale |
+| GET | `/api/events` | stream SSE dei nuovi alert |
 
 Le risposte non contengono token, URL di gateway o variabili d'ambiente.
 
@@ -147,6 +183,18 @@ non serve.
 | `TELEGRAM_GATEWAY_URL` | vuoto | endpoint `sendMessage` via gateway |
 | `TELEGRAM_CHAT_ID` | vuoto | canale o chat di destinazione |
 | `PRICE_API_URL` | Yahoo chart | base API prezzi pubblica |
+| `AGENT_ENABLED` | `true` | triage e decisione; `false` ripristina il legacy |
+| `AGENT_TRIAGE_TOP_K` | `5` | candidati approfonditi per ciclo |
+| `AGENT_TRIAGE_MAX_CANDIDATES` | `20` | candidati passati al modello |
+| `AGENT_MIN_SCORE` | `45` | soglia del fallback di triage |
+| `AGENT_ALERT_MIN_CONFIDENCE` | `65` | sotto soglia un alert diventa watchlist |
+| `AGENT_WATCHLIST_MIN_CONFIDENCE` | `40` | sotto soglia tutto diventa silence |
+| `AGENT_FEEDBACK_ENABLED` | `true` | apprendimento dai rendimenti |
+| `AGENT_FEEDBACK_HORIZON` | `20` | orizzonte del feedback |
+| `AGENT_FEEDBACK_MIN_SAMPLES` | 1 mock / 5 reale | campioni minimi per cambiare il ranking |
+| `AGENT_LEARNING_RATE` | `0.05` | ampiezza dell'aggiornamento |
+| `AGENT_WEIGHT_MIN` | `0.5` | clamp inferiore |
+| `AGENT_WEIGHT_MAX` | `2.0` | clamp superiore |
 
 La validazione è fatta con Zod all'avvio. Se manca un valore obbligatorio il
 processo termina subito con un messaggio che indica la variabile e il rimedio.
@@ -160,8 +208,9 @@ processo termina subito con un messaggio che indica la variabile e il rimedio.
 | `npm start` | esegue il build compilato |
 | `npm test` | test con `node:test`, nessuna rete |
 | `npm run typecheck` | TypeScript strict, nessun emit |
-| `npm run smoke` | typecheck, test, build, boot e curl |
+| `npm run smoke` | typecheck, test, build, demo:agent, boot e curl |
 | `npm run demo` | due segnali finti e payload Telegram |
+| `npm run demo:agent` | cinque candidati, triage, notizie, decisioni e pesi |
 
 ## Struttura
 
@@ -173,7 +222,7 @@ src/
   db.ts               node:sqlite: signals, purchases, deliveries, evals
   edgar/              client EDGAR e parser Form 4
   rules/              tipi e regole cluster/singolo
-  agent/              loop, modello, prompt
+  agent/              loop, triage, notizie, decisione, pesi, modello
   connectors/         Pinecone, Exa, Telegram
   eval/               rendimenti a 1/5/20/60 giorni
   mock/               fixture deterministiche del demo
@@ -186,10 +235,12 @@ docs/                 documentazione italiana
 ## Stato e limiti
 
 Il progetto è uno scaffold funzionante, non un prodotto completo. In mock mode
-tutto il percorso gira davvero, dalla regola alla consegna simulata. In reale
-restano da verificare i path esatti del connettore Pinecone, il polling EDGAR su
-un periodo lungo e le valutazioni quando i giorni di Borsa sono sufficienti.
-L'elenco puntuale è in [`docs/07-roadmap.md`](docs/07-roadmap.md).
+tutto il percorso gira davvero, dalla regola alla consegna simulata, passando da
+triage, notizie, decisione e pesi. In reale restano da verificare i path esatti
+del connettore Pinecone, il polling EDGAR su un periodo lungo e le valutazioni
+quando i giorni di Borsa sono sufficienti. I pesi sono euristici e possono
+soffrire di overfitting con pochi campioni. L'elenco puntuale è in
+[`docs/07-roadmap.md`](docs/07-roadmap.md).
 
 Nessun consiglio finanziario: i segnali descrivono dati pubblici SEC.
 
@@ -204,6 +255,7 @@ Nessun consiglio finanziario: i segnali descrivono dati pubblici SEC.
 - [Roadmap](docs/07-roadmap.md)
 - [Sicurezza e riservatezza](docs/08-sicurezza-e-riservatezza.md)
 - [Demo script](docs/09-demo-script.md)
+- [Agente decisionale](docs/10-agente-decisionale.md)
 
 ## Licenza
 

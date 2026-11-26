@@ -18,40 +18,41 @@ La URL dello Sprite va sostituita a `<sprite-url>`.
 
 ### 0:00 - 0:08 · Apertura
 
-Schermo: status page con i due segnali.
+Schermo: status page con i segnali e la sezione **Agent decisions**.
 
 Voce:
 
-> Questo è Outsiders Agent. Legge i Form 4 della SEC, trova gli acquisti
-> coordinati degli insider e li spiega su Telegram. Gira su uno Sprite e usa il
-> connettore Pinecone.
+> Questo è Outsiders Agent. Legge i Form 4 della SEC, trasforma gli acquisti
+> insider in candidati, fa triage, cerca notizie con Exa e decide se alertare,
+> mettere in watchlist o tacere. Gira su uno Sprite e usa i connettori Sprites.
 
 ### 0:08 - 0:25 · Cosa si vede
 
-Schermo: scorri due card. Evidenzia priorità, numero di insider, totale e link
-SEC.
+Schermo: scorri due card e la tabella delle decisioni. Evidenzia azione, priorità,
+confidenza, motivazione e link SEC.
 
 Voce:
 
 > Ogni segnale ha una priorità, il numero di insider, il totale investito e i
-> motivi. Questo è un cluster da tre insider, questo è un singolo acquisto da
-> 1,2 milioni del CFO. Il punteggio è una misura della forza, non un consiglio.
+> motivi. La sezione Agent decisions mostra cosa ha scelto l'agente e perché.
+> Il punteggio è una misura della forza, non un consiglio.
 
-### 0:25 - 0:42 · Il payload Telegram
+### 0:25 - 0:42 · Triage e decisione
 
 Terminale:
 
 ```bash
-node dist/src/demo.js
+node dist/src/demo-agent.js
 ```
 
-Schermo: mostra l'intestazione del payload, non tutto il testo.
+Schermo: mostra i cinque candidati, il triage 4+1 e le quattro decisioni finali
+con un alert, una watchlist e un silence.
 
 Voce:
 
-> In modalità mock non serve nessuna credenziale. Il demo crea due segnali
-> synthetic e stampa esattamente il payload che andrebbe su Telegram, con split a
-> 4096 caratteri e deduplica.
+> In modalità mock non serve nessuna credenziale. Cinque candidati, quattro
+> selezionati, uno scartato. Solo l'alert viene consegnato; la watchlist resta
+> monitorata e il silence non produce segnale.
 
 ### 0:42 - 0:58 · Il canale vero
 
@@ -105,13 +106,16 @@ Voce:
 
 ```bash
 cd /home/sprite/outsiders-agent
+node dist/src/demo-agent.js
 node dist/src/demo.js
 curl -s "https://<sprite-url>/healthz"
 curl -s "https://<sprite-url>/api/signals?limit=2"
+curl -s "https://<sprite-url>/api/decisions?stage=final"
+curl -s "https://<sprite-url>/api/weights"
 ```
 
-Evita `npm run demo` in registrazione: rifà il build e aggiunge secondi morti.
-Se devi usarlo, taglia quella parte.
+Evita `npm run demo:agent` e `npm run demo` in registrazione: rifanno il build e
+aggiungono secondi morti. Se devi usarli, taglia quella parte.
 
 ## Cosa non mostrare
 
@@ -139,9 +143,10 @@ Se Pinecone è lento, non aprire la dashboard in diretta: usa lo screenshot.
 
 Per un social o per il form:
 
-> Outsiders Agent legge i Form 4 SEC, trova cluster di acquisti insider e li
-> spiega su Telegram. Gira su uno Sprite, usa Pinecone per la memoria dei segnali
-> simili e misura i rendimenti contro SPY. Demo in mock senza credenziali.
+> Outsiders Agent legge i Form 4 SEC, trasforma gli acquisti insider in
+> candidati, fa triage, filtra notizie con Exa e decide se alertare, mettere in
+> watchlist o tacere. Solo gli alert arrivano su Telegram; i pesi si aggiornano
+> con i rendimenti. Demo in mock senza credenziali.
 
 ## Dopo la registrazione
 

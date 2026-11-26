@@ -13,6 +13,7 @@ cleanup() {
   fi
   rm -f .tmp/smoke.db .tmp/smoke.db-wal .tmp/smoke.db-shm
 }
+
 trap cleanup EXIT
 
 echo "==> typecheck"
@@ -23,6 +24,10 @@ npm test
 
 echo "==> build"
 npm run build
+
+echo "==> demo:agent"
+npm run demo:agent > .tmp/smoke-demo-agent.log 2>&1
+grep -q "Secondo giro" .tmp/smoke-demo-agent.log
 
 PORT="$(node -e '
 const net = require("node:net");
@@ -58,11 +63,18 @@ fi
 
 curl -fsS "http://127.0.0.1:${PORT}/" > /dev/null
 curl -fsS "http://127.0.0.1:${PORT}/api/signals?limit=10" > .tmp/smoke-signals.json
+curl -fsS "http://127.0.0.1:${PORT}/api/decisions?stage=final&limit=10" > .tmp/smoke-decisions.json
+curl -fsS "http://127.0.0.1:${PORT}/api/weights" > .tmp/smoke-weights.json
+curl -fsS -X POST -H "Content-Type: application/json" -d '{}' \
+  "http://127.0.0.1:${PORT}/api/feedback/apply" > .tmp/smoke-feedback.json
 
 node -e '
 const fs = require("node:fs");
 const health = JSON.parse(fs.readFileSync(".tmp/smoke-health.json", "utf8"));
 const body = JSON.parse(fs.readFileSync(".tmp/smoke-signals.json", "utf8"));
+const decisions = JSON.parse(fs.readFileSync(".tmp/smoke-decisions.json", "utf8"));
+const weights = JSON.parse(fs.readFileSync(".tmp/smoke-weights.json", "utf8"));
+const feedback = JSON.parse(fs.readFileSync(".tmp/smoke-feedback.json", "utf8"));
 if (health.status !== "ok") throw new Error("healthz status is not ok");
 if (health.mock_mode !== true) throw new Error("expected MOCK_MODE=true");
 if (!Array.isArray(body.signals) || body.signals.length < 2) {
@@ -70,7 +82,21 @@ if (!Array.isArray(body.signals) || body.signals.length < 2) {
 }
 const ids = new Set(body.signals.map((signal) => signal.event_id));
 if (ids.size !== body.signals.length) throw new Error("duplicate signal ids in seed");
-console.log(`healthz ok, mock_mode=true, signals=${body.signals.length}`);
+if (!Array.isArray(decisions.decisions) || decisions.decisions.length < 1) {
+  throw new Error("expected at least one final agent decision");
+}
+if (!decisions.decisions.some((decision) => decision.action === "alert")) {
+  throw new Error("expected an alert decision in the mock seed");
+}
+if (!Array.isArray(weights.weights) || weights.weights.length !== 7) {
+  throw new Error(`expected 7 reason weights, got ${weights.weights?.length ?? "none"}`);
+}
+if (feedback.horizon !== 20) throw new Error("feedback endpoint returned the wrong horizon");
+console.log(
+  `healthz ok, mock_mode=true, signals=${body.signals.length}, ` +
+  `decisions=${decisions.decisions.length}, weights=${weights.weights.length}, ` +
+  `feedback_applied=${feedback.applied}`
+);
 '
 
 kill "${SERVER_PID}" 2>/dev/null || true

@@ -15,7 +15,8 @@
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "smoke": "bash scripts/smoke.sh",
-    "demo": "bash scripts/demo.sh"
+    "demo": "bash scripts/demo.sh",
+    "demo:agent": "bash scripts/demo-agent.sh"
   },
   "dependencies": {
     "fast-xml-parser": "^5.12.1",

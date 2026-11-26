@@ -115,9 +115,18 @@ Per un test locale fuori dallo Sprite è supportata anche `EXA_API_KEY`, che
 invia l'header `x-api-key` a `https://api.exa.ai/search`. Non usarla sullo
 Sprite: vanificherebbe il vantaggio del connettore.
 
-La ricerca è una query breve con ticker, nome emittente e "insider buying SEC
-Form 4". I risultati vengono scartati se mancano titolo o URL. Un errore o un
-timeout non blocca il segnale.
+La ricerca non è più una singola query fissa. Per ogni candidato selezionato
+l'agente chiede al modello fino a tre query (fallback: template con ticker,
+emittente e `insider buying` / `SEC Form 4`) e le esegue con
+`ExaNews.searchQueries()`. Ogni query ha un timeout indipendente, i risultati
+sono deduplicati per URL e un errore restituisce una lista vuota senza fermare
+la pipeline. In mock mode il connettore restituisce fixture deterministiche
+`news.example.invalid`, così il demo funziona senza rete.
+
+I risultati passano poi al filtro notizie: il modello vede solo indice, titolo,
+snippet, fonte e data, non può inventare URL, e al massimo tre risultati
+diventano `news_items`. In fallback il filtro usa un match keyword tra
+titolo/snippet e ticker, emittente, nomi degli insider.
 
 ## Ollama
 
@@ -160,6 +169,26 @@ dovrebbe stare in un connettore, non nell'ambiente.
 
 Se il modello è lento, risponde con un errore o restituisce testo vuoto, il loop
 usa la spiegazione template. Il segnale non viene mai perso per colpa dell'LLM.
+
+### JSON per triage e decisione
+
+Lo stesso client espone `completeJson()`: estrae il JSON anche da un blocco
+fenced, lo valida con uno schema Zod e fa **un solo** tentativo di riparazione.
+Se anche il secondo tentativo è invalido, il chiamante usa il fallback
+deterministico. Le chiamate hanno timeout espliciti (15-20 secondi) e un limite
+di token per risposta.
+
+Ruoli del modello:
+
+- triage: scegliere quali candidati approfondire;
+- query planning: proporre fino a tre query di ricerca;
+- news filter: scegliere solo indici di risultati già forniti;
+- decisione finale: proporre alert/watchlist/silence con confidenza e
+  motivazione.
+
+In mock mode il client restituisce fixture deterministiche e il flusso completo
+gira senza credenziali. Il modello non calcola mai punteggi, totali, date o URL:
+quelli restano responsabilità del codice.
 
 ## Telegram
 

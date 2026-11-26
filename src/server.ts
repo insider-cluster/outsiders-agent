@@ -19,6 +19,7 @@ import type { AgentLoop } from "./agent/loop.ts";
 import type { LlmClient } from "./agent/llm.ts";
 import type { Logger } from "./logger.ts";
 import type { SignalEvent } from "./rules/types.ts";
+import { applyFeedback } from "./agent/weights.ts";
 
 export const SERVICE_NAME = "outsiders-agent";
 export const SERVICE_VERSION = "0.1.0";
@@ -123,6 +124,75 @@ export function createApp(deps: AppDeps): Hono {
     return c.json({
       signal,
       evals: db.evalsForEvent(id),
+    });
+  });
+
+  app.get("/api/decisions", (c) => {
+    const limit = clampLimit(c.req.query("limit"));
+    const action = c.req.query("action")?.trim();
+    const stage = c.req.query("stage")?.trim();
+    if (stage && !["triage", "news", "final"].includes(stage)) {
+      return c.json({ error: "invalid_stage" }, 400);
+    }
+    const decisions = db.listDecisions(limit, {
+      ...(action ? { action } : {}),
+      ...(stage ? { stage } : {}),
+    });
+    return c.json({
+      decisions,
+      count: decisions.length,
+      generated_at: new Date().toISOString(),
+    });
+  });
+
+  app.get("/api/weights", (c) => {
+    const weights = db.weightRows();
+    return c.json({
+      weights: weights.map((row) => ({
+        code: row.code,
+        value: row.value,
+        samples: row.samples,
+        updated_at: row.updatedAt,
+      })),
+      count: weights.length,
+      min_samples: config.agent.feedbackMinSamples,
+      learning_rate: config.agent.learningRate,
+      min: config.agent.weightMin,
+      max: config.agent.weightMax,
+      horizon: config.agent.feedbackHorizon,
+      generated_at: new Date().toISOString(),
+    });
+  });
+
+  app.post("/api/feedback/apply", async (c) => {
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = (await c.req.json()) as unknown;
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      body = {};
+    }
+    const requested = body["horizon"];
+    const horizon =
+      typeof requested === "number" && Number.isInteger(requested) ? requested : config.agent.feedbackHorizon;
+    if (horizon < 1 || horizon > 365) {
+      return c.json({ error: "invalid_horizon" }, 400);
+    }
+    const result = applyFeedback(horizon, { config, db, logger });
+    return c.json({
+      applied: result.applied,
+      updated_codes: result.updatedCodes,
+      horizon: result.horizon,
+      disabled: result.disabled,
+      weights: result.weights.map((row) => ({
+        code: row.code,
+        value: row.value,
+        samples: row.samples,
+        updated_at: row.updatedAt,
+      })),
+      generated_at: new Date().toISOString(),
     });
   });
 

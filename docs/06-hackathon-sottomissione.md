@@ -16,6 +16,25 @@ Il vincolo sui connettori è soddisfatto da Pinecone o Exa, purché configurati 
 visibili nella demo. Telegram è il canale di consegna, non sostituisce il
 connettore.
 
+## Perché il livello agentico è un differenziatore
+
+La maggior parte dei progetti che leggono Form 4 si ferma a una regola e a un
+messaggio. Outsiders ha un livello decisionale esplicito e verificabile:
+
+- le regole producono **candidati**, non pubblicazioni automatiche;
+- un triage sceglie cosa approfondire e scarta il resto in modo persistente;
+- Exa viene usato con query pianificate e un filtro notizie che non inventa URL;
+- la decisione finale è **alert**, **watchlist** o **silenzio**, con una guardia
+  di confidenza e un fallback deterministico;
+- i rendimenti realizzati aggiornano pesi trasparenti, con storico, clamp e
+  idempotenza;
+- ogni stage è registrato in `agent_decisions` e visibile nella status page.
+
+Questo mostra un agent che non si limita a chiamare un modello: usa il modello
+per il giudizio, mantiene i numeri nel codice e sa cosa fare quando il modello
+manca. In mock mode l'intero flusso è riproducibile senza credenziali con
+`npm run demo:agent`.
+
 ## Scadenza
 
 La scadenza ufficiale è **domenica 29 novembre 2026 alle 23:59 PST**. In Italia:
@@ -59,11 +78,13 @@ La demo può essere:
 Un video è consigliato perché la URL dello Sprite può richiedere autenticazione
 e perché il canale Telegram può non essere raggiungibile dai giudici. Mostra:
 
-1. la status page con i due segnali mock;
-2. il comando `npm run demo` e il payload Telegram;
-3. il canale Telegram reale con un messaggio;
-4. `/healthz` con i connettori `ready`;
-5. la sezione connettori del dashboard Fly.io, senza mostrare chiavi.
+1. la status page con i segnali mock e la sezione **Agent decisions**;
+2. il comando `npm run demo:agent`: cinque candidati, triage, notizie,
+   decisioni e pesi prima/dopo;
+3. il comando `npm run demo` e il payload Telegram;
+4. il canale Telegram reale con un messaggio;
+5. `/healthz` con i connettori `ready`, `/api/decisions` e `/api/weights`;
+6. la sezione connettori del dashboard Fly.io, senza mostrare chiavi.
 
 La sceneggiatura è in [`09-demo-script.md`](09-demo-script.md).
 
@@ -71,10 +92,11 @@ La sceneggiatura è in [`09-demo-script.md`](09-demo-script.md).
 
 Una o due frasi, per esempio:
 
-> Outsiders Agent legge i Form 4 della SEC, riconosce cluster di acquisti e
-> singole operazioni rilevanti, spiega il segnale con un modello e lo pubblica
-> su Telegram. Gira su uno Sprite, usa il connettore Pinecone per la memoria dei
-> segnali simili e misura i rendimenti a 1, 5, 20 e 60 giorni contro SPY.
+> Outsiders Agent legge i Form 4 della SEC, trasforma gli acquisti insider in
+> candidati, li sottopone a triage, cerca e filtra notizie con Exa, poi decide se
+> alertare, mettere in watchlist o tacere. Solo gli alert arrivano su Telegram.
+> Gira su uno Sprite, usa i connettori Pinecone ed Exa e aggiorna i pesi delle
+> motivazioni con i rendimenti realizzati rispetto a SPY.
 
 Adatta la frase ai connettori che mostri davvero.
 
@@ -86,9 +108,13 @@ Adatta la frase ai connettori che mostri davvero.
 - [ ] `npm test` passa.
 - [ ] `bash scripts/smoke.sh` passa.
 - [ ] `npm run demo` stampa due segnali.
+- [ ] `npm run demo:agent` mostra 4 selezionati, 1 scartato, 1 alert, 1 watchlist
+      e 1 silence, pesi prima/dopo e secondo giro senza duplicati.
 - [ ] `/healthz` risponde con `status: ok`.
 - [ ] `/api/signals` contiene almeno due segnali in mock.
-- [ ] La status page si apre da mobile.
+- [ ] `/api/decisions?stage=final` contiene la decisione dell'agente.
+- [ ] `/api/weights` espone i sette reason code.
+- [ ] La status page si apre da mobile e mostra le decisioni.
 - [ ] Il canale Telegram riceve un messaggio reale, se configurato.
 - [ ] Il segnale ha link SEC, priorità, motivi e disclaimer.
 - [ ] Il messaggio lungo viene diviso correttamente.
@@ -129,17 +155,19 @@ Adatta la frase ai connettori che mostri davvero.
 
 Versione italiana:
 
-> Ho costruito Outsiders Agent per Hacksgiving: legge i Form 4 SEC, trova
-> cluster di acquisti insider, spiega il segnale e lo manda su Telegram. Gira su
-> uno Sprite e usa il connettore Pinecone per ricordare i segnali simili. Demo e
-> codice nel thread. @flydotio #Hacksgiving
+> Ho costruito Outsiders Agent per Hacksgiving: legge i Form 4 SEC, trasforma
+> gli acquisti insider in candidati, fa triage, filtra notizie con Exa e decide
+> se alertare, mettere in watchlist o tacere. Gli alert arrivano su Telegram; i
+> pesi si aggiornano con i rendimenti. Gira su uno Sprite. Demo e codice nel
+> thread. @flydotio #Hacksgiving
 
 Versione inglese:
 
-> I built Outsiders Agent for Hacksgiving: it reads SEC Form 4 filings, detects
-> insider buying clusters, explains the signal, and posts it to Telegram. Runs on
-> a Sprite and uses the Pinecone connector for similar-signal memory. Demo and
-> code in the thread. @flydotio #Hacksgiving
+> I built Outsiders Agent for Hacksgiving: it reads SEC Form 4 filings, turns
+> insider buying into candidates, triages them, filters news with Exa, and
+> decides whether to alert, watchlist or stay silent. Only alerts go to
+> Telegram; weights learn from realized returns. Runs on a Sprite. Demo and code
+> in the thread. @flydotio #Hacksgiving
 
 Allega il video o la URL della status page. Non taggare persone che non
 c'entrano.
@@ -175,6 +203,7 @@ La pagina non pubblica una griglia dettagliata. Per massimizzare le probabilità
 
 - mostra un agent che fa qualcosa di reale, non solo un mock;
 - rendi evidente il connettore Sprites;
+- mostra la catena candidato → triage → notizie → decisione → rendimento;
 - spiega in modo chiaro perché il segnale è utile;
 - cura la demo, brevissima e senza attese;
 - mantieni il codice leggibile e riproducibile;

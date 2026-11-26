@@ -26,23 +26,26 @@ Due requisiti guidano l'architettura:
                     │ edgar/form4.ts                      │
                     │      │                              │
                     │      ▼                              │
-                    │ rules/cluster.ts ──▶ SQLite         │
-                    │      │                 │            │
-                    │      ▼                 │            │
-                    │ agent/loop.ts ◀────────┘            │
-                    │   │      │       │                  │
-                    │   │      │       └──▶ Telegram      │
-                    │   │      └──────────▶ Exa           │
-                    │   └─────────────────▶ Pinecone      │
-                    │      │                              │
-                    │      ▼                              │
-                    │ agent/llm.ts                        │
-                    │      │                              │
-                    │      ▼                              │
-                    │ eval/returns.ts ──▶ SQLite          │
-                    │      │                              │
-                    │      ▼                              │
-                    │ Hono: /, /healthz, /api/*, SSE      │
+                    │ rules/cluster.ts ──▶ candidates        │
+                    │      │                    │             │
+                    │      ▼                    ▼             │
+                    │ agent/loop.ts ──▶ agent/triage.ts       │
+                    │   │       │            │                │
+                    │   │       │            ▼                │
+                    │   │       │      agent/news.ts          │
+                    │   │       │       (Exa + LLM)           │
+                    │   │       │            │                │
+                    │   │       │            ▼                │
+                    │   │       │      agent/decision.ts      │
+                    │   │       │            │                │
+                    │   │       └──▶ Telegram (solo alert)    │
+                    │   └──────────────▶ Pinecone             │
+                    │      │                                  │
+                    │      ▼                                  │
+                    │ eval/returns.ts ──▶ agent/weights.ts    │
+                    │      │                                  │
+                    │      ▼                                  │
+                    │ Hono: /, /healthz, /api/*, SSE          │
                     └─────────────────────────────────────┘
                                       │
                                       ▼
@@ -61,11 +64,16 @@ Due requisiti guidano l'architettura:
 | `edgar/form4.ts` | parsing XML Form 4 e normalizzazione |
 | `rules/cluster.ts` | regole deterministiche, score, `event_id` |
 | `agent/loop.ts` | pipeline, retry, scheduler, valutazioni |
-| `agent/llm.ts` | client OpenAI-compatible e Ollama, opzionale |
+| `agent/triage.ts` | triage dei candidati e orchestrazione della decisione |
+| `agent/news.ts` | query planning, filtro notizie e fallback keyword |
+| `agent/decision.ts` | alert/watchlist/silence, guardia di confidenza |
+| `agent/weights.ts` | pesi dei reason code e feedback dei rendimenti |
+| `agent/llm.ts` | client OpenAI-compatible, Ollama e mock, JSON validato |
 | `agent/prompt.ts` | prompt di sistema e utente |
 | `connectors/*` | capacità esterne con stato `ready`, `mock`, `disabled` |
 | `eval/returns.ts` | rendimenti a 1, 5, 20, 60 giorni contro SPY |
-| `mock/seed.ts` | due scenari fittizi per il demo |
+| `mock/seed.ts` | due scenari fittizi per `npm run demo` |
+| `demo-agent.ts` | demo offline del flusso decisionale |
 
 ## Ciclo di vita
 
@@ -75,8 +83,9 @@ Due requisiti guidano l'architettura:
 3. Si costruiscono i connettori. Ognuno registra una riga di log con il motivo
    per cui è attivo o disattivato.
 4. In mock mode, se il database è vuoto, `seedDemo()` inserisce le fixture e
-   passa dal loop reale. In questo modo `/api/signals` è popolato prima che la
-   porta HTTP sia aperta.
+   passa dal loop reale: candidati, triage con mock LLM, notizie, decisione,
+   consegna simulata. In questo modo `/api/signals` e `/api/decisions` sono
+   popolati prima che la porta HTTP sia aperta.
 5. Si avvia il server su `0.0.0.0:PORT`.
 6. In modalità reale parte lo scheduler EDGAR. In mock mode resta spento.
 7. Su `SIGINT` o `SIGTERM` si fermano scheduler e server, poi si chiude SQLite.
@@ -91,6 +100,12 @@ Due requisiti guidano l'architettura:
 | `deliveries` | stato per chunk Telegram, così un retry riprende |
 | `evals` | rendimento per orizzonte e evento |
 | `correlation_state` | ultimo conteggio, scadenza e ultimo evento per chiave |
+| `candidates` | candidati persistenti con score e stato di triage |
+| `news_items` | notizie selezionate, dedupe per evento e URL |
+| `agent_decisions` | audit per stage: triage, news, final |
+| `weights` | peso, campioni e aggiornamento per reason code |
+| `weight_history` | storico di ogni aggiornamento del peso |
+| `feedback_applied` | coppie `(event_id, horizon)` già applicate |
 
 `purchases` non era nell'elenco minimo della traccia, ma è indispensabile per
 riprodurre la semantica del correlator: un cluster si calcola su tutte le
@@ -105,9 +120,13 @@ L'agent può essere riavviato in qualsiasi momento. Le protezioni sono:
 
 - **accession viste**: un documento già processato non viene rianalizzato;
 - **`event_id` deterministico**: lo stesso cluster produce lo stesso hash;
-- **`INSERT OR IGNORE`** su `signals`: un retry non crea doppioni;
-- **stato di correlazione**: un cluster uguale non viene ripubblicato;
-- **consegna per chunk**: Telegram riparte dal primo frammento non inviato.
+- **`INSERT OR IGNORE`** su `candidates` e `signals`: un retry non crea doppioni;
+- **stato del candidato**: `rejected`, `alert`, `watchlist` e `silence` sono
+  terminali e lo stesso `event_id` non viene riproposto;
+- **stato di correlazione**: aggiornato solo alla decisione terminale;
+- **consegna per chunk**: Telegram riparte dal primo frammento non inviato;
+- **`feedback_applied`**: la stessa coppia `(event_id, horizon)` non aggiorna i
+  pesi due volte.
 
 L'`event_id` del cluster è calcolato da membri ordinati, ticker e finestra. Non
 dipende dal totale, dall'accession o dall'ora di esecuzione. Il singolo acquisto
@@ -156,7 +175,8 @@ testo dinamico viene inserito con `textContent`, non con `innerHTML`.
 |---|---|---|
 | Rete | nessuna | EDGAR, prezzi, connettori attivi |
 | Dati | due scenari deterministici | Form 4 correnti |
-| LLM | disabilitato | se c'è un connettore o una base URL |
+| LLM | fixture deterministiche, nessuna rete | se c'è un connettore o una base URL |
+| Triage/decisione | mock LLM o fallback | LLM con fallback deterministico |
 | Telegram | consegna simulata | Bot API o gateway |
 | Pinecone/Exa | no-op | solo con connection id |
 | Valutazioni | serie sintetica | Yahoo Finance |
