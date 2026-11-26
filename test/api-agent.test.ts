@@ -47,8 +47,7 @@ function decision(eventId: string, action: string, stage: "triage" | "final") {
   } as const;
 }
 
-test("GET /api/decisions filters by stage and action", async () => {
-  const { app, db } = setup();
+test("GET /api/decisions filters by stage and action", async () => {  const { app, db } = setup();
   try {
     const event = makeSignal();
     db.insertDecision(decision(event.event_id, "selected", "triage"));
@@ -153,6 +152,20 @@ test("POST /api/feedback/apply rejects an out-of-range horizon", async () => {
       body: JSON.stringify({ horizon: 999 }),
     });
     assert.equal(response.status, 400);
+  } finally {
+    db.close();
+  }
+});
+
+test("GET /favicon.svg serves the SVG icon", async () => {
+  const { app, db } = setup();
+  try {
+    const response = await app.request("/favicon.svg");
+    assert.equal(response.status, 200);
+    assert.ok(response.headers.get("content-type")?.includes("image/svg+xml"));
+    const body = await response.text();
+    assert.ok(body.includes("<svg"));
+    assert.ok(body.includes("#f2b35d"));
   } finally {
     db.close();
   }

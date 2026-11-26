@@ -26,11 +26,21 @@ export const SERVICE_VERSION = "0.1.0";
 
 const FALLBACK_HTML = `<!doctype html><html lang="it"><meta charset="utf-8"><title>Outsiders</title><body><h1>Outsiders</h1><p>Status page non trovata nel build. Esegui npm run build.</p></body></html>`;
 
+const FALLBACK_FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#07110f"/><rect x="8" y="8" width="48" height="48" rx="14" fill="#f2b35d"/><circle cx="32" cy="33" r="12.5" fill="none" stroke="#07110f" stroke-width="8"/></svg>`;
+
 function loadIndexHtml(): string {
   try {
     return readFileSync(new URL("./web/index.html", import.meta.url), "utf8");
   } catch {
     return FALLBACK_HTML;
+  }
+}
+
+function loadFavicon(): string {
+  try {
+    return readFileSync(new URL("./web/favicon.svg", import.meta.url), "utf8");
+  } catch {
+    return FALLBACK_FAVICON;
   }
 }
 
@@ -59,6 +69,7 @@ export function createApp(deps: AppDeps): Hono {
   const { config, db, bus, connectors, llm, loop, logger } = deps;
   const startedAt = deps.startedAt ?? Date.now();
   const indexHtml = loadIndexHtml();
+  const favicon = loadFavicon();
   const app = new Hono();
 
   app.use("*", async (c, next) => {
@@ -76,6 +87,14 @@ export function createApp(deps: AppDeps): Hono {
     c.header("Cache-Control", "no-store");
     return c.html(indexHtml);
   });
+
+  app.get("/favicon.svg", (c) => {
+    c.header("Content-Type", "image/svg+xml; charset=utf-8");
+    c.header("Cache-Control", "public, max-age=86400");
+    return c.body(favicon);
+  });
+
+  app.get("/favicon.ico", (c) => c.redirect("/favicon.svg", 302));
 
   app.get("/healthz", (c) => {
     const stats = db.stats();

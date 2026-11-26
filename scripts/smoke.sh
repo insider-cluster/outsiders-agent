@@ -62,6 +62,7 @@ if [[ "${READY}" -ne 1 ]]; then
 fi
 
 curl -fsS "http://127.0.0.1:${PORT}/" > /dev/null
+curl -fsS "http://127.0.0.1:${PORT}/favicon.svg" > .tmp/smoke-favicon.svg
 curl -fsS "http://127.0.0.1:${PORT}/api/signals?limit=10" > .tmp/smoke-signals.json
 curl -fsS "http://127.0.0.1:${PORT}/api/decisions?stage=final&limit=10" > .tmp/smoke-decisions.json
 curl -fsS "http://127.0.0.1:${PORT}/api/weights" > .tmp/smoke-weights.json
@@ -75,8 +76,10 @@ const body = JSON.parse(fs.readFileSync(".tmp/smoke-signals.json", "utf8"));
 const decisions = JSON.parse(fs.readFileSync(".tmp/smoke-decisions.json", "utf8"));
 const weights = JSON.parse(fs.readFileSync(".tmp/smoke-weights.json", "utf8"));
 const feedback = JSON.parse(fs.readFileSync(".tmp/smoke-feedback.json", "utf8"));
+const favicon = fs.readFileSync(".tmp/smoke-favicon.svg", "utf8");
 if (health.status !== "ok") throw new Error("healthz status is not ok");
 if (health.mock_mode !== true) throw new Error("expected MOCK_MODE=true");
+if (!favicon.includes("<svg")) throw new Error("favicon.svg is not an SVG");
 if (!Array.isArray(body.signals) || body.signals.length < 2) {
   throw new Error(`expected at least 2 seeded signals, got ${body.signals?.length ?? "none"}`);
 }
