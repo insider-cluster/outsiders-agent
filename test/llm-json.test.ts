@@ -80,3 +80,30 @@ test("completeJson rejects schema mismatches and falls back after repair", async
   assert.equal(result.value, null);
   assert.equal(result.error, "schema_mismatch");
 });
+
+test("OpenCode Go requests carry the x-opencode-session header", async () => {
+  let captured: Record<string, string> = {};
+  const fetchImpl = (async (_input: unknown, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    captured = Object.fromEntries(headers.entries());
+    return completion('{"ok":true}');
+  }) as unknown as typeof fetch;
+  const config = loadConfig({
+    MOCK_MODE: "false",
+    SEC_USER_AGENT: "Test Agent test@example.com",
+    LLM_PROVIDER: "openai",
+    LLM_BASE_URL: "https://opencode.ai/zen/go/v1",
+    LLM_API_KEY: "test-key",
+    LLM_MODEL: "deepseek-v4.1-flash",
+    LLM_SESSION_ID: "test-session",
+  });
+  const llm = createLlm(config, createLogger("error"), fetchImpl);
+  const result = await llm.completeJson(
+    { system: "test", user: "rispondi" },
+    schema,
+    { timeoutMs: 1_000 },
+  );
+  assert.equal(result.value?.ok, true);
+  assert.equal(captured["x-opencode-session"], "test-session");
+  assert.equal(captured["authorization"], "Bearer test-key");
+});

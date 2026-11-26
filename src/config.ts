@@ -34,6 +34,7 @@ export interface LlmConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  sessionId: string;
   enabled: boolean;
 }
 
@@ -147,6 +148,7 @@ const schema = z
     LLM_BASE_URL: z.string().default(""),
     LLM_API_KEY: z.string().default(""),
     LLM_MODEL: z.string().default("gpt-4.1-mini"),
+    LLM_SESSION_ID: z.string().default("outsiders-agent"),
 
     TELEGRAM_GATEWAY_URL: z.string().default(""),
     TELEGRAM_BOT_TOKEN: z.string().default(""),
@@ -235,6 +237,7 @@ function buildConfig(env: Parsed): AppConfig {
       baseUrl: llmBaseUrl,
       apiKey: env.LLM_API_KEY,
       model: env.LLM_MODEL,
+      sessionId: env.LLM_SESSION_ID,
       enabled:
         !env.MOCK_MODE && env.LLM_PROVIDER !== "disabled" && llmBaseUrl.length > 0,
     },

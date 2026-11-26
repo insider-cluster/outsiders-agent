@@ -274,6 +274,9 @@ class HttpClientLlm implements LlmClient {
   ): Promise<string | null> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+    if (this.config.baseUrl.includes("opencode.ai") && this.config.sessionId) {
+      headers["x-opencode-session"] = this.config.sessionId;
+    }
     const messages = [
       { role: "system", content: request.system },
       { role: "user", content: request.user },

@@ -164,8 +164,20 @@ LLM_API_KEY=<chiave>
 LLM_MODEL=gpt-4.1-mini
 ```
 
-Questa seconda opzione è pensata per test locali. Su uno Sprite la chiave
-dovrebbe stare in un connettore, non nell'ambiente.
+Per **OpenCode Go** usa l'endpoint OpenAI-compatible e un modello Chat
+Completions:
+
+```env
+LLM_PROVIDER=openai
+LLM_BASE_URL=https://opencode.ai/zen/go/v1
+LLM_API_KEY=<OPENCODE_API_KEY>
+LLM_MODEL=deepseek-v4.1-flash
+LLM_SESSION_ID=outsiders-agent
+```
+
+Il client aggiunge automaticamente `x-opencode-session` quando la base URL
+contiene `opencode.ai`: l'API Go lo richiede per il routing e la cache. Il token
+OpenCode non va committato; su Fly va impostato con `fly secrets set`.
 
 Se il modello è lento, risponde con un errore o restituisce testo vuoto, il loop
 usa la spiegazione template. Il segnale non viene mai perso per colpa dell'LLM.
