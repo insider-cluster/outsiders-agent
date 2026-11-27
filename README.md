@@ -187,6 +187,7 @@ non serve.
 | `TELEGRAM_BOT_TOKEN` | vuoto | alternativa al gateway |
 | `TELEGRAM_GATEWAY_URL` | vuoto | endpoint `sendMessage` via gateway |
 | `TELEGRAM_CHAT_ID` | vuoto | canale o chat di destinazione |
+| `TELEGRAM_ALLOWED_CHAT_IDS` | vuoto | allowlist comandi; vuoto = solo `TELEGRAM_CHAT_ID` |
 | `PRICE_API_URL` | Yahoo chart | base API prezzi pubblica |
 | `AGENT_ENABLED` | `true` | triage e decisione; `false` ripristina il legacy |
 | `AGENT_TRIAGE_TOP_K` | `5` | candidati approfonditi per ciclo |
@@ -231,7 +232,7 @@ src/
   edgar/              client EDGAR e parser Form 4
   rules/              tipi e regole cluster/singolo
   agent/              loop, triage, notizie, decisione, pesi, modello
-  connectors/         Pinecone, Exa, Telegram
+  connectors/         Pinecone, Exa, Telegram, comandi Telegram
   eval/               rendimenti a 1/5/20/60 giorni
   mock/               fixture deterministiche del demo
   web/                status page senza framework
@@ -267,6 +268,7 @@ Nessun consiglio finanziario: i segnali descrivono dati pubblici SEC.
 - [Demo script](docs/09-demo-script.md)
 - [Agente decisionale](docs/10-agente-decisionale.md)
 - [Database Supabase](docs/11-supabase.md)
+- [Comandi Telegram](docs/12-comandi-telegram.md)
 
 ## Licenza
 

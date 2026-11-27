@@ -20,6 +20,7 @@ primary_region = 'fra'
   PINECONE_INDEX = "outsiders-signals"
   PINECONE_HOST = "outsiders-signals-xw1uicg.svc.aped-4627-b74a.pinecone.io"
   TELEGRAM_CHAT_ID = "153167292"
+  TELEGRAM_ALLOWED_CHAT_IDS = "153167292"
 
 [http_service]
   internal_port = 3000

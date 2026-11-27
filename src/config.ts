@@ -27,6 +27,7 @@ export interface TelegramConfig {
   botToken: string;
   chatId: string;
   gatewayUrl: string;
+  allowedChatIds?: string[];
 }
 
 export interface LlmConfig {
@@ -157,6 +158,7 @@ const schema = z
     TELEGRAM_GATEWAY_URL: z.string().default(""),
     TELEGRAM_BOT_TOKEN: z.string().default(""),
     TELEGRAM_CHAT_ID: z.string().default(""),
+    TELEGRAM_ALLOWED_CHAT_IDS: z.string().default(""),
 
     PRICE_API_URL: z.string().url().default("https://query1.finance.yahoo.com/v8/finance/chart"),
   })
@@ -236,6 +238,9 @@ function buildConfig(env: Parsed): AppConfig {
       botToken: env.TELEGRAM_BOT_TOKEN,
       chatId: env.TELEGRAM_CHAT_ID,
       gatewayUrl: trimSlash(env.TELEGRAM_GATEWAY_URL),
+      allowedChatIds: env.TELEGRAM_ALLOWED_CHAT_IDS.split(",")
+        .map((value) => value.trim())
+        .filter(Boolean),
     },
     llm: {
       provider: env.LLM_PROVIDER,

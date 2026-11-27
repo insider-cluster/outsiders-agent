@@ -303,6 +303,17 @@ Il testo include sempre il link alla comunicazione SEC e il disclaimer. Un
 errore Telegram viene ritentato tre volte con backoff; dopo l'ultimo tentativo il
 segnale resta nel database e nella status page.
 
+### Comandi
+
+Il bot legge i comandi con long polling e risponde solo alle chat autorizzate.
+All'avvio registra il menu `/` con `setMyCommands`. Comandi disponibili:
+`/help`, `/status`, `/signals`, `/watchlist`, `/decisions`, `/candidates`,
+`/weights`, `/config`, `/ping`.
+
+La allowlist è `TELEGRAM_ALLOWED_CHAT_IDS` (comma-separated). Se è vuota vale
+solo `TELEGRAM_CHAT_ID`. I comandi sono read-only e non modificano soglie o
+configurazione. Dettagli in [`12-comandi-telegram.md`](12-comandi-telegram.md).
+
 ## Variabili e stati
 
 | Variabile | Effetto |

@@ -12,6 +12,7 @@ import { createLogger } from "./logger.ts";
 import { SignalBus } from "./bus.ts";
 import { createDatabase } from "./db-factory.ts";
 import { createConnectors } from "./connectors/base.ts";
+import { TelegramCommands } from "./connectors/telegram-commands.ts";
 import { createLlm } from "./agent/llm.ts";
 import { AgentLoop } from "./agent/loop.ts";
 import { SecClient } from "./edgar/client.ts";
@@ -60,6 +61,15 @@ async function main(): Promise<void> {
     logger,
     edgar,
   });
+  const telegramCommands = new TelegramCommands({
+    config,
+    db,
+    llm,
+    connectors,
+    scheduler: () => loop.schedulerStatus(),
+    logger,
+    startedAt: Date.now(),
+  });
 
   if (config.mockMode && (await db.signalCount()) === 0) {
     try {
@@ -94,6 +104,7 @@ async function main(): Promise<void> {
   });
 
   loop.start();
+  await telegramCommands.start();
 
   let shuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
@@ -101,6 +112,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     logger.info("shutting down", { signal });
     loop.stop();
+    telegramCommands.stop();
     try {
       await server.close();
     } finally {
