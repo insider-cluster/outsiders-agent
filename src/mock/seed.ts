@@ -10,7 +10,7 @@
  * through the real agent pipeline, including formatting and mock delivery.
  */
 
-import type { OutsidersDb } from "../db.ts";
+import type { AgentDb } from "../db-interface.ts";
 import type { Logger } from "../logger.ts";
 import type { AgentLoop, RunSummary } from "../agent/loop.ts";
 import type { Purchase, SignalEvent } from "../rules/types.ts";
@@ -142,7 +142,7 @@ export function demoDataset(now = new Date()): DemoDataset {
 }
 
 export interface SeedOptions {
-  db: OutsidersDb;
+  db: AgentDb;
   loop: AgentLoop;
   logger: Logger;
   now?: Date;
@@ -161,18 +161,18 @@ export interface SeedResult {
 export async function seedDemo(options: SeedOptions): Promise<SeedResult> {
   const { db, loop, logger } = options;
   const dataset = demoDataset(options.now ?? new Date());
-  db.insertPurchases(dataset.all);
+  await db.insertPurchases(dataset.all);
   const summary = await loop.processPurchases([dataset.latestCluster, dataset.single], {
     synthetic: true,
   });
-  db.markSeenFilings(
+  await db.markSeenFilings(
     dataset.all.map((purchase) => ({
       accession: purchase.accession,
       formType: "4",
       filed: purchase.filed,
     })),
   );
-  const signals = db.listSignals(10);
+  const signals = await db.listSignals(10);
   logger.info("demo data ready", {
     signals: signals.length,
     new_signals: summary.newSignals,

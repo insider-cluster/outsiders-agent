@@ -7,7 +7,7 @@
  */
 
 import type { AppConfig } from "../config.ts";
-import type { OutsidersDb } from "../db.ts";
+import type { AgentDb } from "../db-interface.ts";
 import type { FetchLike } from "../http.ts";
 import type { Logger } from "../logger.ts";
 import { ExaNews } from "./exa.ts";
@@ -35,7 +35,7 @@ export interface ConnectorSet {
 
 export interface ConnectorFactoryOptions {
   config: AppConfig;
-  db: OutsidersDb;
+  db: AgentDb;
   logger: Logger;
   fetchImpl?: FetchLike;
 }

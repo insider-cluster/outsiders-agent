@@ -13,7 +13,8 @@
 import { z } from "zod";
 
 import type { AppConfig } from "../config.ts";
-import type { OutsidersDb, CandidateRow, AgentDecisionInput } from "../db.ts";
+import type { AgentDb } from "../db-interface.ts";
+import type { CandidateRow, AgentDecisionInput } from "../db.ts";
 import type { ConnectorSet } from "../connectors/base.ts";
 import type { DeliveryResult } from "../connectors/telegram.ts";
 import type { LlmClient } from "./llm.ts";
@@ -65,7 +66,7 @@ export type TriageOutput = z.infer<typeof triageSchema>;
 
 export interface TriageDeps {
   config: AppConfig;
-  db: OutsidersDb;
+  db: AgentDb;
   connectors: ConnectorSet;
   llm: LlmClient;
   bus: SignalBus;
@@ -171,15 +172,15 @@ function compactCandidate(candidate: CandidateRow): TriagePromptCandidate {
   };
 }
 
-function recordDecision(
-  db: OutsidersDb,
+async function recordDecision(
+  db: AgentDb,
   input: Omit<AgentDecisionInput, "inputSummary" | "output"> & {
     event: SignalEvent;
     inputSummary: Record<string, unknown>;
     output: Record<string, unknown>;
   },
-): void {
-  db.insertDecision({
+): Promise<void> {
+  await db.insertDecision({
     eventId: input.eventId,
     stage: input.stage,
     action: input.action,
@@ -316,8 +317,8 @@ export async function runTriage(
   for (const entry of selected) {
     const candidate = byId.get(entry.candidateId);
     if (!candidate) continue;
-    db.updateCandidateStatus(candidate.eventId, "selected");
-    recordDecision(db, {
+    await db.updateCandidateStatus(candidate.eventId, "selected");
+    await recordDecision(db, {
       eventId: candidate.eventId,
       event: candidate.event,
       stage: "triage",
@@ -346,9 +347,9 @@ export async function runTriage(
   for (const entry of rejected) {
     const candidate = byId.get(entry.candidateId);
     if (!candidate) continue;
-    db.updateCandidateStatus(candidate.eventId, "rejected");
-    applyState(db, candidate.event, config.rules.expireDays);
-    recordDecision(db, {
+    await db.updateCandidateStatus(candidate.eventId, "rejected");
+    await applyState(db, candidate.event, config.rules.expireDays);
+    await recordDecision(db, {
       eventId: candidate.eventId,
       event: candidate.event,
       stage: "triage",
@@ -413,9 +414,9 @@ function correlationStateFor(
   };
 }
 
-function applyState(db: OutsidersDb, event: SignalEvent, expireDays: number): void {
+async function applyState(db: AgentDb, event: SignalEvent, expireDays: number): Promise<void> {
   const state = correlationStateFor(event, expireDays);
-  db.upsertState({
+  await db.upsertState({
     key: state.key,
     issuerKey: state.issuerKey,
     lastCount: state.lastCount,
@@ -465,7 +466,7 @@ async function evaluateEvent(event: SignalEvent, deps: TriageDeps): Promise<numb
       fetchImpl: deps.fetchImpl,
     });
     if (rows.length === 0) return 0;
-    deps.db.upsertEvals(rows);
+    await deps.db.upsertEvals(rows);
     return rows.length;
   } catch (error) {
     deps.logger.warn("return evaluation failed", {
@@ -510,7 +511,7 @@ async function processSelected(
   const newsSelection = await selectRelevant(event, results, deps);
   outcome.newsSelected = newsSelection.selected;
   outcome.newsDropped = newsSelection.dropped;
-  const insertedNews = db.insertNewsItems(
+  const insertedNews = await db.insertNewsItems(
     candidate.eventId,
     newsSelection.selected.map((item) => ({
       title: item.title,
@@ -522,7 +523,7 @@ async function processSelected(
     })),
   );
 
-  recordDecision(db, {
+  await recordDecision(db, {
     eventId: candidate.eventId,
     event,
     stage: "news",
@@ -560,7 +561,7 @@ async function processSelected(
     },
   });
 
-  const weights = db.weightMap();
+  const weights = await db.weightMap();
   const decision = await decide(
     {
       event,
@@ -581,7 +582,7 @@ async function processSelected(
     await enrichEvent(event, newsSelection.selected, deps);
   }
 
-  recordDecision(db, {
+  await recordDecision(db, {
     eventId: candidate.eventId,
     event,
     stage: "final",
@@ -622,12 +623,12 @@ async function processSelected(
   });
 
   if (decision.action === "alert" || decision.action === "watchlist") {
-    const inserted = db.insertSignal(event, false, decision.action);
+    const inserted = await db.insertSignal(event, false, decision.action);
     if (!inserted) {
       summary.duplicates += 1;
     }
-    db.updateCandidateStatus(candidate.eventId, decision.action);
-    applyState(db, event, config.rules.expireDays);
+    await db.updateCandidateStatus(candidate.eventId, decision.action);
+    await applyState(db, event, config.rules.expireDays);
     if (decision.action === "alert") {
       summary.alerts += 1;
       deps.bus.publish(event);
@@ -660,8 +661,8 @@ async function processSelected(
     return;
   }
 
-  db.updateCandidateStatus(candidate.eventId, "silence");
-  applyState(db, event, config.rules.expireDays);
+  await db.updateCandidateStatus(candidate.eventId, "silence");
+  await applyState(db, event, config.rules.expireDays);
   summary.silences += 1;
   logger.info("candidate silenced", {
     event_id: candidate.eventId,
@@ -680,14 +681,14 @@ export async function triagePending(deps: TriageDeps): Promise<TriageSummary> {
   const summary = emptyTriageSummary();
   if (!deps.config.agent.enabled) return summary;
 
-  const requeued = deps.db.requeueSelectedCandidates();
+  const requeued = await deps.db.requeueSelectedCandidates();
   if (requeued > 0) {
     deps.logger.warn("requeued selected candidates left by a previous run", { count: requeued });
   }
-  refreshPendingCandidateScores(deps);
-  const candidates = deps.db.pendingCandidates(deps.config.agent.triageMaxCandidates);
+  await refreshPendingCandidateScores(deps);
+  const candidates = await deps.db.pendingCandidates(deps.config.agent.triageMaxCandidates);
   if (candidates.length === 0) {
-    const feedback = applyFeedback(deps.config.agent.feedbackHorizon, deps);
+    const feedback = await applyFeedback(deps.config.agent.feedbackHorizon, deps);
     summary.feedbackApplied = feedback.applied;
     return summary;
   }
@@ -727,9 +728,9 @@ export async function triagePending(deps: TriageDeps): Promise<TriageSummary> {
         event_id: candidate.eventId,
         error: message,
       });
-      deps.db.updateCandidateStatus(candidate.eventId, "rejected");
-      applyState(deps.db, candidate.event, deps.config.rules.expireDays);
-      recordDecision(deps.db, {
+      await deps.db.updateCandidateStatus(candidate.eventId, "rejected");
+      await applyState(deps.db, candidate.event, deps.config.rules.expireDays);
+      await recordDecision(deps.db, {
         eventId: candidate.eventId,
         event: candidate.event,
         stage: "final",
@@ -746,14 +747,17 @@ export async function triagePending(deps: TriageDeps): Promise<TriageSummary> {
     }
   }
 
-  const feedback: FeedbackResult = applyFeedback(deps.config.agent.feedbackHorizon, deps);
+  const feedback: FeedbackResult = await applyFeedback(deps.config.agent.feedbackHorizon, deps);
   summary.feedbackApplied = feedback.applied;
   return summary;
 }
 
 /** Exposed for tests and the demo: current score of a pending candidate. */
-export function currentCandidateScore(candidate: CandidateRow, deps: TriageDeps): number {
-  return scoreForCandidate(candidate, deps.db.weightMap(), deps.config.agent);
+export async function currentCandidateScore(
+  candidate: CandidateRow,
+  deps: TriageDeps,
+): Promise<number> {
+  return scoreForCandidate(candidate, await deps.db.weightMap(), deps.config.agent);
 }
 
 /** Re-exported for convenience in demos and tests. */

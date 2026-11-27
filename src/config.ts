@@ -62,6 +62,7 @@ export interface AppConfig {
   mockMode: boolean;
   port: number;
   dbPath: string;
+  databaseUrl: string;
   logLevel: "debug" | "info" | "warn" | "error";
   secUserAgent: string;
   edgarMaxRps: number;
@@ -106,6 +107,7 @@ const schema = z
     MOCK_MODE: envBoolean(true),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     DB_PATH: z.string().min(1).default("./data/outsiders.db"),
+    DATABASE_URL: z.string().default(""),
     LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
 
     SEC_USER_AGENT: z.string().default(""),
@@ -199,6 +201,7 @@ function buildConfig(env: Parsed): AppConfig {
     mockMode: env.MOCK_MODE,
     port: env.PORT,
     dbPath: env.DB_PATH,
+    databaseUrl: env.DATABASE_URL,
     logLevel: env.LOG_LEVEL,
     secUserAgent: env.SEC_USER_AGENT,
     edgarMaxRps: env.EDGAR_MAX_RPS,

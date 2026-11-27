@@ -1,0 +1,1113 @@
+/**
+ * Supabase Postgres backend.
+ *
+ * The production database is a Postgres schema (`outsiders_agent`) accessed by
+ * a dedicated login role. SQLite remains the mock/test backend, so the
+ * deterministic demo still runs offline with node:sqlite.
+ *
+ * The queries intentionally mirror db.ts. `?` placeholders are translated to
+ * `$1..$n`; `INSERT ... ON CONFLICT DO NOTHING` is valid in both engines.
+ */
+
+import { createHash, randomUUID } from "node:crypto";
+import { Pool, type PoolClient, type QueryResultRow } from "pg";
+
+import type {
+  AgentDecisionInput,
+  AgentDecisionRow,
+  CandidateRow,
+  DbStats,
+  DeliveryInput,
+  EvalRow,
+  FeedbackApplication,
+  NewsRow,
+  WeightChange,
+  WeightRow,
+} from "./db.ts";
+import type { AgentDb } from "./db-interface.ts";
+import type { Logger } from "./logger.ts";
+import { REASON_CODES } from "./rules/types.ts";
+import type {
+  CandidateStatus,
+  CorrelationState,
+  Purchase,
+  ReasonCode,
+  SignalEvent,
+} from "./rules/types.ts";
+
+type Row = QueryResultRow;
+type SqlValue = string | number | bigint | null | Uint8Array;
+
+function toPg(sql: string): string {
+  let index = 0;
+  return sql.replace(/\?/g, () => `$${++index}`);
+}
+
+function str(value: unknown): string {
+  return value === null || value === undefined ? "" : String(value);
+}
+
+function num(value: unknown): number {
+  return value === null || value === undefined ? 0 : Number(value);
+}
+
+function nullableNum(value: unknown): number | null {
+  return value === null || value === undefined ? null : Number(value);
+}
+
+function purchaseId(purchase: Purchase): string {
+  return createHash("sha1")
+    .update(
+      [
+        purchase.accession,
+        purchase.ownerCik,
+        purchase.tradeDate,
+        purchase.code,
+        purchase.shares,
+        purchase.price,
+        purchase.sharesAfter,
+      ].join("|"),
+      "utf8",
+    )
+    .digest("hex")
+    .slice(0, 32);
+}
+
+const PG_SCHEMA = `
+CREATE TABLE IF NOT EXISTS purchases (
+  id TEXT PRIMARY KEY,
+  accession TEXT NOT NULL,
+  filed TEXT NOT NULL,
+  issuer_cik TEXT NOT NULL,
+  issuer_name TEXT NOT NULL,
+  ticker TEXT NOT NULL,
+  owner_cik TEXT NOT NULL,
+  owner_name TEXT NOT NULL,
+  role TEXT NOT NULL,
+  officer_title TEXT NOT NULL,
+  is_director INTEGER NOT NULL,
+  is_officer INTEGER NOT NULL,
+  is_ten_percent INTEGER NOT NULL,
+  trade_date TEXT NOT NULL,
+  code TEXT NOT NULL,
+  shares DOUBLE PRECISION NOT NULL,
+  price DOUBLE PRECISION NOT NULL,
+  acquired_disposed TEXT NOT NULL,
+  shares_after DOUBLE PRECISION NOT NULL,
+  plan_10b5_1 INTEGER NOT NULL,
+  market TEXT NOT NULL,
+  value DOUBLE PRECISION NOT NULL,
+  stake_change_pct DOUBLE PRECISION,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_purchases_issuer_window
+  ON purchases (issuer_cik, trade_date, code);
+CREATE INDEX IF NOT EXISTS idx_purchases_owner
+  ON purchases (owner_cik, issuer_cik, trade_date);
+
+CREATE TABLE IF NOT EXISTS signals (
+  event_id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  ticker TEXT NOT NULL,
+  issuer_cik TEXT NOT NULL,
+  issuer_name TEXT NOT NULL,
+  window_days INTEGER NOT NULL,
+  insider_count INTEGER NOT NULL,
+  total_value DOUBLE PRECISION NOT NULL,
+  score INTEGER NOT NULL,
+  priority TEXT NOT NULL,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  generated_at TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  synthetic INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'alert',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_signals_generated ON signals (generated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_signals_ticker ON signals (ticker, generated_at DESC);
+
+CREATE TABLE IF NOT EXISTS seen_filings (
+  accession TEXT PRIMARY KEY,
+  form_type TEXT NOT NULL,
+  filed TEXT NOT NULL,
+  processed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS deliveries (
+  event_id TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  chunk_index INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  message_id TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (event_id, channel, chunk_index)
+);
+CREATE INDEX IF NOT EXISTS idx_deliveries_status ON deliveries (status, channel);
+
+CREATE TABLE IF NOT EXISTS evals (
+  event_id TEXT NOT NULL,
+  ticker TEXT NOT NULL,
+  horizon INTEGER NOT NULL,
+  entry_date TEXT NOT NULL,
+  entry_price DOUBLE PRECISION NOT NULL,
+  return_pct DOUBLE PRECISION,
+  spy_return_pct DOUBLE PRECISION,
+  excess_pct DOUBLE PRECISION,
+  source TEXT NOT NULL,
+  evaluated_at TEXT NOT NULL,
+  PRIMARY KEY (event_id, horizon)
+);
+
+CREATE TABLE IF NOT EXISTS correlation_state (
+  state_key TEXT PRIMARY KEY,
+  issuer_key TEXT NOT NULL,
+  last_count INTEGER NOT NULL,
+  last_total DOUBLE PRECISION NOT NULL,
+  last_event_id TEXT NOT NULL,
+  last_published_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS candidates (
+  event_id TEXT PRIMARY KEY,
+  payload TEXT NOT NULL,
+  base_score INTEGER NOT NULL,
+  weighted_score INTEGER NOT NULL,
+  reason_codes TEXT NOT NULL,
+  accession TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_candidates_status
+  ON candidates (status, weighted_score DESC, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS news_items (
+  event_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  source TEXT NOT NULL,
+  published_at TEXT NOT NULL,
+  relevance INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (event_id, url)
+);
+CREATE INDEX IF NOT EXISTS idx_news_event ON news_items (event_id, relevance DESC);
+
+CREATE TABLE IF NOT EXISTS agent_decisions (
+  decision_id TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  action TEXT NOT NULL,
+  priority TEXT NOT NULL,
+  confidence INTEGER NOT NULL,
+  rationale TEXT NOT NULL,
+  model TEXT NOT NULL,
+  prompt_version TEXT NOT NULL,
+  fallback INTEGER NOT NULL,
+  input_summary TEXT NOT NULL,
+  output TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_decisions_created ON agent_decisions (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_decisions_action ON agent_decisions (action, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_decisions_event ON agent_decisions (event_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS weights (
+  code TEXT PRIMARY KEY,
+  value DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+  samples INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS weight_history (
+  id BIGSERIAL PRIMARY KEY,
+  code TEXT NOT NULL,
+  old_value DOUBLE PRECISION NOT NULL,
+  new_value DOUBLE PRECISION NOT NULL,
+  event_id TEXT NOT NULL,
+  horizon INTEGER NOT NULL,
+  excess_pct DOUBLE PRECISION NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_weight_history_code ON weight_history (code, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS feedback_applied (
+  event_id TEXT NOT NULL,
+  horizon INTEGER NOT NULL,
+  applied_at TEXT NOT NULL,
+  PRIMARY KEY (event_id, horizon)
+);
+`;
+
+class PgQueryable {
+  private readonly client: Pool | PoolClient;
+
+  constructor(client: Pool | PoolClient) {
+    this.client = client;
+  }
+
+  async all<T extends Row>(sql: string, params: readonly SqlValue[] = []): Promise<T[]> {
+    const result = await this.client.query<T>(toPg(sql), [...params]);
+    return result.rows;
+  }
+
+  async get<T extends Row>(
+    sql: string,
+    params: readonly SqlValue[] = [],
+  ): Promise<T | undefined> {
+    const rows = await this.all<T>(sql, params);
+    return rows[0];
+  }
+
+  async run(sql: string, params: readonly SqlValue[] = []): Promise<number> {
+    const result = await this.client.query(toPg(sql), [...params]);
+    return result.rowCount ?? 0;
+  }
+}
+
+export class PostgresDb implements AgentDb {
+  private readonly pool: Pool;
+  private readonly runner: PgQueryable;
+
+  private constructor(connectionString: string) {
+    this.pool = new Pool({
+      connectionString,
+      max: 5,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000,
+      application_name: "outsiders-agent",
+      options: "-c search_path=outsiders_agent,public",
+      ssl: { rejectUnauthorized: false },
+    });
+    this.runner = new PgQueryable(this.pool);
+  }
+
+  static async open(connectionString: string, logger: Logger): Promise<PostgresDb> {
+    const db = new PostgresDb(connectionString);
+    try {
+      await db.pool.query(PG_SCHEMA);
+      await db.pool.query(
+        "ALTER TABLE signals ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'alert'",
+      );
+      await db.ensureDefaultWeights();
+      logger.info("Supabase Postgres ready", { backend: "postgres", schema: "outsiders_agent" });
+      return db;
+    } catch (error) {
+      await db.pool.end().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async ensureDefaultWeights(): Promise<void> {
+    const now = new Date().toISOString();
+    for (const code of REASON_CODES) {
+      await this.runner.run(
+        "INSERT INTO weights (code, value, samples, updated_at) VALUES (?, 1.0, 0, ?) ON CONFLICT (code) DO NOTHING",
+        [code, now],
+      );
+    }
+  }
+
+  private async transaction<T>(work: (tx: PgQueryable) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await work(new PgQueryable(client));
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async ping(): Promise<boolean> {
+    try {
+      await this.runner.get("SELECT 1 AS ok");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
+
+  // ---------------------------------------------------------------- purchases
+
+  async insertPurchases(purchases: readonly Purchase[]): Promise<number> {
+    if (purchases.length === 0) return 0;
+    const now = new Date().toISOString();
+    return this.transaction(async (tx) => {
+      let inserted = 0;
+      for (const purchase of purchases) {
+        inserted += await tx.run(
+          `
+          INSERT INTO purchases (
+            id, accession, filed, issuer_cik, issuer_name, ticker, owner_cik, owner_name,
+            role, officer_title, is_director, is_officer, is_ten_percent, trade_date,
+            code, shares, price, acquired_disposed, shares_after, plan_10b5_1, market,
+            value, stake_change_pct, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (id) DO NOTHING
+        `,
+          [
+            purchaseId(purchase),
+            purchase.accession,
+            purchase.filed,
+            purchase.issuerCik,
+            purchase.issuerName,
+            purchase.ticker,
+            purchase.ownerCik,
+            purchase.ownerName,
+            purchase.role,
+            purchase.officerTitle,
+            purchase.isDirector ? 1 : 0,
+            purchase.isOfficer ? 1 : 0,
+            purchase.isTenPercent ? 1 : 0,
+            purchase.tradeDate,
+            purchase.code,
+            purchase.shares,
+            purchase.price,
+            purchase.acquiredDisposed,
+            purchase.sharesAfter,
+            purchase.plan10b5_1 ? 1 : 0,
+            purchase.market,
+            purchase.value,
+            purchase.stakeChangePct,
+            now,
+          ],
+        );
+      }
+      return inserted;
+    });
+  }
+
+  private mapPurchase(row: Row): Purchase {
+    return {
+      accession: str(row["accession"]),
+      filed: str(row["filed"]),
+      issuerCik: str(row["issuer_cik"]),
+      issuerName: str(row["issuer_name"]),
+      ticker: str(row["ticker"]),
+      ownerCik: str(row["owner_cik"]),
+      ownerName: str(row["owner_name"]),
+      role: str(row["role"]),
+      officerTitle: str(row["officer_title"]),
+      isDirector: num(row["is_director"]) === 1,
+      isOfficer: num(row["is_officer"]) === 1,
+      isTenPercent: num(row["is_ten_percent"]) === 1,
+      tradeDate: str(row["trade_date"]),
+      code: str(row["code"]),
+      shares: num(row["shares"]),
+      price: num(row["price"]),
+      acquiredDisposed: str(row["acquired_disposed"]),
+      sharesAfter: num(row["shares_after"]),
+      plan10b5_1: num(row["plan_10b5_1"]) === 1,
+      market: str(row["market"]) || "US",
+      value: num(row["value"]),
+      stakeChangePct: nullableNum(row["stake_change_pct"]),
+    };
+  }
+
+  async allPurchasesForIssuer(issuerCik: string): Promise<Purchase[]> {
+    const rows = await this.runner.all(
+      "SELECT * FROM purchases WHERE issuer_cik = ? ORDER BY trade_date ASC, accession ASC",
+      [issuerCik],
+    );
+    return rows.map((row) => this.mapPurchase(row));
+  }
+
+  async purchasesForOwner(ownerCik: string, issuerCik: string): Promise<Purchase[]> {
+    const rows = await this.runner.all(
+      "SELECT * FROM purchases WHERE owner_cik = ? AND issuer_cik = ? ORDER BY trade_date ASC",
+      [ownerCik, issuerCik],
+    );
+    return rows.map((row) => this.mapPurchase(row));
+  }
+
+  // ------------------------------------------------------------------ signals
+
+  async insertSignal(
+    event: SignalEvent,
+    synthetic = false,
+    status: "alert" | "watchlist" = "alert",
+  ): Promise<boolean> {
+    const inserted = await this.runner.run(
+      `
+      INSERT INTO signals (
+        event_id, kind, ticker, issuer_cik, issuer_name, window_days, insider_count,
+        total_value, score, priority, title, summary, generated_at, payload, synthetic,
+        status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (event_id) DO NOTHING
+    `,
+      [
+        event.event_id,
+        event.kind,
+        event.ticker,
+        event.issuer_cik,
+        event.issuer_name,
+        event.window_days,
+        event.insider_count,
+        event.total_value,
+        event.score,
+        event.priority,
+        event.title,
+        event.summary,
+        event.generated_at,
+        JSON.stringify({ ...event, status }),
+        synthetic ? 1 : 0,
+        status,
+        new Date().toISOString(),
+      ],
+    );
+    return inserted > 0;
+  }
+
+  async updateSignalPayload(event: SignalEvent): Promise<void> {
+    await this.runner.run(
+      "UPDATE signals SET payload = ?, summary = ?, score = ?, priority = ? WHERE event_id = ?",
+      [JSON.stringify(event), event.summary, event.score, event.priority, event.event_id],
+    );
+  }
+
+  private async deliveredEventIds(): Promise<Set<string>> {
+    const rows = await this.runner.all(
+      "SELECT DISTINCT event_id FROM deliveries WHERE channel = 'telegram' AND status IN ('sent', 'mock')",
+    );
+    return new Set(rows.map((row) => str(row["event_id"])));
+  }
+
+  private mapSignal(row: Row, delivered: Set<string>): SignalEvent {
+    const event = JSON.parse(str(row["payload"])) as SignalEvent;
+    const status = str(row["status"] || "alert");
+    event.status = status === "watchlist" ? "watchlist" : "alert";
+    event.delivered = delivered.has(event.event_id);
+    return event;
+  }
+
+  async listSignals(
+    limit = 50,
+    filters: { ticker?: string; kind?: string } = {},
+  ): Promise<SignalEvent[]> {
+    const clauses: string[] = [];
+    const params: SqlValue[] = [];
+    if (filters.ticker) {
+      clauses.push("UPPER(ticker) = UPPER(?)");
+      params.push(filters.ticker);
+    }
+    if (filters.kind) {
+      clauses.push("kind = ?");
+      params.push(filters.kind);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    params.push(limit);
+    const rows = await this.runner.all(
+      `SELECT payload, status FROM signals ${where} ORDER BY generated_at DESC LIMIT ?`,
+      params,
+    );
+    const delivered = await this.deliveredEventIds();
+    return rows.map((row) => this.mapSignal(row, delivered));
+  }
+
+  async getSignal(eventId: string): Promise<SignalEvent | null> {
+    const row = await this.runner.get(
+      "SELECT payload, status FROM signals WHERE event_id = ?",
+      [eventId],
+    );
+    if (!row) return null;
+    return this.mapSignal(row, await this.deliveredEventIds());
+  }
+
+  async signalCount(): Promise<number> {
+    const row = await this.runner.get("SELECT COUNT(*) AS count FROM signals");
+    return num(row?.["count"]);
+  }
+
+  async signalsNeedingEval(limit = 25): Promise<SignalEvent[]> {
+    const rows = await this.runner.all(
+      `
+      SELECT s.payload FROM signals s
+      LEFT JOIN evals e ON e.event_id = s.event_id
+      GROUP BY s.event_id, s.payload
+      HAVING COUNT(e.horizon) < 4
+      ORDER BY MIN(s.generated_at) ASC
+      LIMIT ?
+    `,
+      [limit],
+    );
+    return rows.map((row) => JSON.parse(str(row["payload"])) as SignalEvent);
+  }
+
+  // --------------------------------------------------------------- seen files
+
+  async markSeenFilings(
+    filings: ReadonlyArray<{ accession: string; formType?: string; filed?: string }>,
+  ): Promise<number> {
+    if (filings.length === 0) return 0;
+    const now = new Date().toISOString();
+    return this.transaction(async (tx) => {
+      let inserted = 0;
+      for (const filing of filings) {
+        if (!filing.accession) continue;
+        inserted += await tx.run(
+          `INSERT INTO seen_filings (accession, form_type, filed, processed_at)
+           VALUES (?, ?, ?, ?) ON CONFLICT (accession) DO NOTHING`,
+          [filing.accession, filing.formType ?? "4", filing.filed ?? "", now],
+        );
+      }
+      return inserted;
+    });
+  }
+
+  async hasSeenFiling(accession: string): Promise<boolean> {
+    const row = await this.runner.get(
+      "SELECT 1 AS seen FROM seen_filings WHERE accession = ?",
+      [accession],
+    );
+    return Boolean(row);
+  }
+
+  // --------------------------------------------------------------- deliveries
+
+  async recordDelivery(input: DeliveryInput): Promise<void> {
+    await this.runner.run(
+      `
+      INSERT INTO deliveries (
+        event_id, channel, chunk_index, status, message_id, attempts, last_error, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+      ON CONFLICT (event_id, channel, chunk_index) DO UPDATE SET
+        status = excluded.status,
+        message_id = COALESCE(excluded.message_id, deliveries.message_id),
+        attempts = deliveries.attempts + 1,
+        last_error = excluded.last_error,
+        updated_at = excluded.updated_at
+    `,
+      [
+        input.eventId,
+        input.channel,
+        input.chunkIndex,
+        input.status,
+        input.messageId ?? null,
+        input.error ?? null,
+        new Date().toISOString(),
+      ],
+    );
+  }
+
+  async deliveredChunks(eventId: string, channel = "telegram"): Promise<number[]> {
+    const rows = await this.runner.all(
+      "SELECT chunk_index FROM deliveries WHERE event_id = ? AND channel = ? AND status IN ('sent', 'mock') ORDER BY chunk_index",
+      [eventId, channel],
+    );
+    return rows.map((row) => num(row["chunk_index"]));
+  }
+
+  // -------------------------------------------------------------------- evals
+
+  async upsertEvals(rows: readonly EvalRow[]): Promise<number> {
+    if (rows.length === 0) return 0;
+    return this.transaction(async (tx) => {
+      let written = 0;
+      for (const row of rows) {
+        await tx.run(
+          `
+          INSERT INTO evals (
+            event_id, ticker, horizon, entry_date, entry_price, return_pct, spy_return_pct,
+            excess_pct, source, evaluated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (event_id, horizon) DO UPDATE SET
+            ticker = excluded.ticker,
+            entry_date = excluded.entry_date,
+            entry_price = excluded.entry_price,
+            return_pct = excluded.return_pct,
+            spy_return_pct = excluded.spy_return_pct,
+            excess_pct = excluded.excess_pct,
+            source = excluded.source,
+            evaluated_at = excluded.evaluated_at
+        `,
+          [
+            row.eventId,
+            row.ticker,
+            row.horizon,
+            row.entryDate,
+            row.entryPrice,
+            row.returnPct,
+            row.spyReturnPct,
+            row.excessPct,
+            row.source,
+            row.evaluatedAt,
+          ],
+        );
+        written += 1;
+      }
+      return written;
+    });
+  }
+
+  async evalsForEvent(eventId: string): Promise<EvalRow[]> {
+    const rows = await this.runner.all(
+      "SELECT * FROM evals WHERE event_id = ? ORDER BY horizon ASC",
+      [eventId],
+    );
+    return rows.map((row) => ({
+      eventId: str(row["event_id"]),
+      ticker: str(row["ticker"]),
+      horizon: num(row["horizon"]),
+      entryDate: str(row["entry_date"]),
+      entryPrice: num(row["entry_price"]),
+      returnPct: nullableNum(row["return_pct"]),
+      spyReturnPct: nullableNum(row["spy_return_pct"]),
+      excessPct: nullableNum(row["excess_pct"]),
+      source: str(row["source"]) as "yahoo" | "synthetic",
+      evaluatedAt: str(row["evaluated_at"]),
+    }));
+  }
+
+  // ---------------------------------------------------------- correlation state
+
+  async getState(key: string): Promise<CorrelationState | null> {
+    const row = await this.runner.get("SELECT * FROM correlation_state WHERE state_key = ?", [key]);
+    if (!row) return null;
+    return {
+      key: str(row["state_key"]),
+      lastCount: num(row["last_count"]),
+      lastTotal: num(row["last_total"]),
+      lastEventId: str(row["last_event_id"]),
+      expiresAt: str(row["expires_at"]),
+    };
+  }
+
+  async upsertState(input: {
+    key: string;
+    issuerKey: string;
+    lastCount: number;
+    lastTotal: number;
+    lastEventId: string;
+    expiresAt: string;
+  }): Promise<void> {
+    const now = new Date().toISOString();
+    await this.runner.run(
+      `
+      INSERT INTO correlation_state (
+        state_key, issuer_key, last_count, last_total, last_event_id,
+        last_published_at, expires_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (state_key) DO UPDATE SET
+        last_count = excluded.last_count,
+        last_total = excluded.last_total,
+        last_event_id = excluded.last_event_id,
+        last_published_at = excluded.last_published_at,
+        expires_at = excluded.expires_at,
+        updated_at = excluded.updated_at
+    `,
+      [
+        input.key,
+        input.issuerKey,
+        input.lastCount,
+        input.lastTotal,
+        input.lastEventId,
+        now,
+        input.expiresAt,
+        now,
+      ],
+    );
+  }
+
+  // --------------------------------------------------------------- candidates
+
+  private mapCandidate(row: Row): CandidateRow {
+    const event = JSON.parse(str(row["payload"])) as SignalEvent;
+    let codes: ReasonCode[] = [];
+    try {
+      const parsed = JSON.parse(str(row["reason_codes"] || "[]")) as unknown;
+      if (Array.isArray(parsed)) {
+        codes = parsed.filter((code): code is ReasonCode =>
+          (REASON_CODES as readonly string[]).includes(String(code)),
+        );
+      }
+    } catch {
+      codes = [];
+    }
+    return {
+      eventId: str(row["event_id"]),
+      event,
+      baseScore: num(row["base_score"]),
+      weightedScore: num(row["weighted_score"]),
+      reasonCodes: codes,
+      accession: str(row["accession"]),
+      createdAt: str(row["created_at"]),
+      status: str(row["status"] || "pending") as CandidateStatus,
+      updatedAt: str(row["updated_at"]),
+    };
+  }
+
+  async insertCandidate(input: {
+    event: SignalEvent;
+    baseScore: number;
+    weightedScore: number;
+    reasonCodes: readonly ReasonCode[];
+    accession?: string;
+    status?: CandidateStatus;
+  }): Promise<boolean> {
+    const now = new Date().toISOString();
+    const inserted = await this.runner.run(
+      `
+      INSERT INTO candidates (
+        event_id, payload, base_score, weighted_score, reason_codes, accession,
+        created_at, status, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (event_id) DO NOTHING
+    `,
+      [
+        input.event.event_id,
+        JSON.stringify(input.event),
+        Math.round(input.baseScore),
+        Math.round(input.weightedScore),
+        JSON.stringify(input.reasonCodes),
+        input.accession ?? input.event.accession,
+        now,
+        input.status ?? "pending",
+        now,
+      ],
+    );
+    return inserted > 0;
+  }
+
+  async getCandidate(eventId: string): Promise<CandidateRow | null> {
+    const row = await this.runner.get("SELECT * FROM candidates WHERE event_id = ?", [eventId]);
+    return row ? this.mapCandidate(row) : null;
+  }
+
+  async listCandidates(status?: CandidateStatus, limit = 100): Promise<CandidateRow[]> {
+    const rows = status
+      ? await this.runner.all(
+          "SELECT * FROM candidates WHERE status = ? ORDER BY weighted_score DESC, created_at ASC LIMIT ?",
+          [status, limit],
+        )
+      : await this.runner.all(
+          "SELECT * FROM candidates ORDER BY weighted_score DESC, created_at ASC LIMIT ?",
+          [limit],
+        );
+    return rows.map((row) => this.mapCandidate(row));
+  }
+
+  async pendingCandidates(limit = 20): Promise<CandidateRow[]> {
+    return this.listCandidates("pending", limit);
+  }
+
+  async requeueSelectedCandidates(): Promise<number> {
+    return this.runner.run(
+      "UPDATE candidates SET status = 'pending', updated_at = ? WHERE status = 'selected'",
+      [new Date().toISOString()],
+    );
+  }
+
+  async updateCandidateStatus(eventId: string, status: CandidateStatus): Promise<void> {
+    await this.runner.run(
+      "UPDATE candidates SET status = ?, updated_at = ? WHERE event_id = ?",
+      [status, new Date().toISOString(), eventId],
+    );
+  }
+
+  async updateCandidateWeightedScore(eventId: string, weightedScore: number): Promise<void> {
+    await this.runner.run(
+      "UPDATE candidates SET weighted_score = ?, updated_at = ? WHERE event_id = ?",
+      [Math.round(weightedScore), new Date().toISOString(), eventId],
+    );
+  }
+
+  async reasonCodesForEvent(eventId: string): Promise<ReasonCode[]> {
+    const candidate = await this.getCandidate(eventId);
+    if (candidate) return candidate.reasonCodes;
+    const signal = await this.getSignal(eventId);
+    return signal?.reason_codes ?? [];
+  }
+
+  // --------------------------------------------------------------- news items
+
+  async insertNewsItems(
+    eventId: string,
+    items: ReadonlyArray<{
+      title: string;
+      url: string;
+      source: string;
+      publishedAt: string;
+      relevance: number;
+      reason: string;
+    }>,
+  ): Promise<number> {
+    if (items.length === 0) return 0;
+    const now = new Date().toISOString();
+    return this.transaction(async (tx) => {
+      let inserted = 0;
+      for (const item of items) {
+        inserted += await tx.run(
+          `INSERT INTO news_items (
+            event_id, title, url, source, published_at, relevance, reason, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (event_id, url) DO NOTHING`,
+          [
+            eventId,
+            item.title,
+            item.url,
+            item.source,
+            item.publishedAt,
+            Math.round(item.relevance),
+            item.reason,
+            now,
+          ],
+        );
+      }
+      return inserted;
+    });
+  }
+
+  async newsForEvent(eventId: string): Promise<NewsRow[]> {
+    const rows = await this.runner.all(
+      "SELECT * FROM news_items WHERE event_id = ? ORDER BY relevance DESC, created_at ASC",
+      [eventId],
+    );
+    return rows.map((row) => ({
+      eventId: str(row["event_id"]),
+      title: str(row["title"]),
+      url: str(row["url"]),
+      source: str(row["source"]),
+      publishedAt: str(row["published_at"]),
+      relevance: num(row["relevance"]),
+      reason: str(row["reason"]),
+      createdAt: str(row["created_at"]),
+    }));
+  }
+
+  // ---------------------------------------------------------- agent decisions
+
+  async insertDecision(input: AgentDecisionInput): Promise<string> {
+    const decisionId = randomUUID();
+    await this.runner.run(
+      `
+      INSERT INTO agent_decisions (
+        decision_id, event_id, stage, action, priority, confidence, rationale,
+        model, prompt_version, fallback, input_summary, output, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `,
+      [
+        decisionId,
+        input.eventId,
+        input.stage,
+        input.action,
+        input.priority,
+        Math.round(input.confidence),
+        input.rationale,
+        input.model,
+        input.promptVersion,
+        input.fallback ? 1 : 0,
+        JSON.stringify(input.inputSummary),
+        JSON.stringify(input.output),
+        new Date().toISOString(),
+      ],
+    );
+    return decisionId;
+  }
+
+  async listDecisions(
+    limit = 50,
+    filters: { action?: string; stage?: string } = {},
+  ): Promise<AgentDecisionRow[]> {
+    const clauses: string[] = [];
+    const params: SqlValue[] = [];
+    if (filters.action) {
+      clauses.push("action = ?");
+      params.push(filters.action);
+    }
+    if (filters.stage) {
+      clauses.push("stage = ?");
+      params.push(filters.stage);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    params.push(limit);
+    const rows = await this.runner.all(
+      `SELECT * FROM agent_decisions ${where} ORDER BY created_at DESC, decision_id DESC LIMIT ?`,
+      params,
+    );
+    return rows.map((row) => {
+      let inputSummary: Record<string, unknown> = {};
+      let output: Record<string, unknown> = {};
+      try {
+        inputSummary = JSON.parse(str(row["input_summary"] || "{}")) as Record<string, unknown>;
+      } catch {
+        inputSummary = {};
+      }
+      try {
+        output = JSON.parse(str(row["output"] || "{}")) as Record<string, unknown>;
+      } catch {
+        output = {};
+      }
+      return {
+        decisionId: str(row["decision_id"]),
+        eventId: str(row["event_id"]),
+        stage: str(row["stage"]) as AgentDecisionInput["stage"],
+        action: str(row["action"]),
+        priority: str(row["priority"]),
+        confidence: num(row["confidence"]),
+        rationale: str(row["rationale"]),
+        model: str(row["model"]),
+        promptVersion: str(row["prompt_version"]),
+        fallback: num(row["fallback"]) === 1,
+        inputSummary,
+        output,
+        createdAt: str(row["created_at"]),
+        ticker: str(inputSummary["ticker"]),
+        secUrl: str(inputSummary["sec_url"]),
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ weights
+
+  async weightRows(): Promise<WeightRow[]> {
+    const rows = await this.runner.all("SELECT * FROM weights ORDER BY code ASC");
+    return rows.map((row) => ({
+      code: str(row["code"]),
+      value: num(row["value"]),
+      samples: num(row["samples"]),
+      updatedAt: str(row["updated_at"]),
+    }));
+  }
+
+  async weightMap(): Promise<Map<string, WeightRow>> {
+    return new Map((await this.weightRows()).map((row) => [row.code, row]));
+  }
+
+  async unappliedEvals(horizon: number): Promise<EvalRow[]> {
+    const rows = await this.runner.all(
+      `
+      SELECT e.* FROM evals e
+      JOIN signals s ON s.event_id = e.event_id
+      WHERE e.horizon = ?
+        AND e.excess_pct IS NOT NULL
+        AND s.status IN ('alert', 'watchlist')
+        AND NOT EXISTS (
+          SELECT 1 FROM feedback_applied f
+          WHERE f.event_id = e.event_id AND f.horizon = e.horizon
+        )
+      ORDER BY e.evaluated_at ASC
+    `,
+      [horizon],
+    );
+    return rows.map((row) => ({
+      eventId: str(row["event_id"]),
+      ticker: str(row["ticker"]),
+      horizon: num(row["horizon"]),
+      entryDate: str(row["entry_date"]),
+      entryPrice: num(row["entry_price"]),
+      returnPct: nullableNum(row["return_pct"]),
+      spyReturnPct: nullableNum(row["spy_return_pct"]),
+      excessPct: nullableNum(row["excess_pct"]),
+      source: str(row["source"]) as "yahoo" | "synthetic",
+      evaluatedAt: str(row["evaluated_at"]),
+    }));
+  }
+
+  async feedbackApplied(eventId: string, horizon: number): Promise<boolean> {
+    const row = await this.runner.get(
+      "SELECT 1 AS applied FROM feedback_applied WHERE event_id = ? AND horizon = ?",
+      [eventId, horizon],
+    );
+    return Boolean(row);
+  }
+
+  async markFeedbackApplied(eventId: string, horizon: number): Promise<void> {
+    await this.runner.run(
+      "INSERT INTO feedback_applied (event_id, horizon, applied_at) VALUES (?, ?, ?) ON CONFLICT (event_id, horizon) DO NOTHING",
+      [eventId, horizon, new Date().toISOString()],
+    );
+  }
+
+  async applyFeedbackForEvent(input: {
+    eventId: string;
+    horizon: number;
+    excessPct: number;
+    codes: readonly ReasonCode[];
+    learningRate: number;
+    min: number;
+    max: number;
+  }): Promise<FeedbackApplication> {
+    return this.transaction(async (tx) => {
+      const applied = await tx.run(
+        "INSERT INTO feedback_applied (event_id, horizon, applied_at) VALUES (?, ?, ?) ON CONFLICT (event_id, horizon) DO NOTHING",
+        [input.eventId, input.horizon, new Date().toISOString()],
+      );
+      if (applied === 0) return { applied: false, changes: [] };
+
+      const now = new Date().toISOString();
+      const changes: WeightChange[] = [];
+      const deltaUnit = Math.max(-1, Math.min(1, input.excessPct * 10));
+      const delta = deltaUnit * input.learningRate;
+
+      for (const code of input.codes) {
+        await tx.run(
+          "INSERT INTO weights (code, value, samples, updated_at) VALUES (?, 1.0, 0, ?) ON CONFLICT (code) DO NOTHING",
+          [code, now],
+        );
+        const row = await tx.get("SELECT * FROM weights WHERE code = ? FOR UPDATE", [code]);
+        const oldValue = num(row?.["value"] ?? 1);
+        const samples = num(row?.["samples"]) + 1;
+        const newValue =
+          Math.round(Math.max(input.min, Math.min(input.max, oldValue + delta)) * 1_000_000) /
+          1_000_000;
+        await tx.run("UPDATE weights SET value = ?, samples = ?, updated_at = ? WHERE code = ?", [
+          newValue,
+          samples,
+          now,
+          code,
+        ]);
+        await tx.run(
+          `INSERT INTO weight_history (
+            code, old_value, new_value, event_id, horizon, excess_pct, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [code, oldValue, newValue, input.eventId, input.horizon, input.excessPct, now],
+        );
+        changes.push({ code, oldValue, newValue, samples });
+      }
+      return { applied: true, changes };
+    });
+  }
+
+  // -------------------------------------------------------------------- stats
+
+  async stats(): Promise<DbStats> {
+    const row = await this.runner.get(`
+      SELECT
+        (SELECT COUNT(*) FROM signals) AS signals,
+        (SELECT COUNT(*) FROM purchases) AS purchases,
+        (SELECT COUNT(*) FROM seen_filings) AS seen_filings,
+        (SELECT COUNT(DISTINCT event_id) FROM deliveries WHERE status IN ('sent', 'mock')) AS delivered_signals,
+        (SELECT COUNT(*) FROM evals) AS evals,
+        (SELECT COUNT(*) FROM candidates) AS candidates,
+        (SELECT COUNT(*) FROM candidates WHERE status = 'pending') AS pending_candidates,
+        (SELECT COUNT(*) FROM agent_decisions) AS decisions,
+        (SELECT MAX(generated_at) FROM signals) AS last_signal_at
+    `);
+    return {
+      signals: num(row?.["signals"]),
+      purchases: num(row?.["purchases"]),
+      seenFilings: num(row?.["seen_filings"]),
+      deliveredSignals: num(row?.["delivered_signals"]),
+      evals: num(row?.["evals"]),
+      candidates: num(row?.["candidates"]),
+      pendingCandidates: num(row?.["pending_candidates"]),
+      decisions: num(row?.["decisions"]),
+      lastSignalAt: row?.["last_signal_at"] === null ? null : str(row?.["last_signal_at"]),
+    };
+  }
+}

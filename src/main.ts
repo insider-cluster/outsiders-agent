@@ -9,8 +9,8 @@
 
 import { ConfigError, loadConfig } from "./config.ts";
 import { createLogger } from "./logger.ts";
-import { OutsidersDb } from "./db.ts";
 import { SignalBus } from "./bus.ts";
+import { createDatabase } from "./db-factory.ts";
 import { createConnectors } from "./connectors/base.ts";
 import { createLlm } from "./agent/llm.ts";
 import { AgentLoop } from "./agent/loop.ts";
@@ -38,7 +38,7 @@ async function main(): Promise<void> {
     port: config.port,
   });
 
-  const db = new OutsidersDb(config.dbPath);
+  const db = await createDatabase(config, logger);
   const bus = new SignalBus();
   const connectors = createConnectors({ config, db, logger });
   const llm = createLlm(config, logger);
@@ -61,7 +61,7 @@ async function main(): Promise<void> {
     edgar,
   });
 
-  if (config.mockMode && db.signalCount() === 0) {
+  if (config.mockMode && (await db.signalCount()) === 0) {
     try {
       const seeded = await seedDemo({ db, loop, logger });
       logger.info("mock database seeded", {
@@ -104,7 +104,7 @@ async function main(): Promise<void> {
     try {
       await server.close();
     } finally {
-      db.close();
+      await db.close();
     }
   };
 

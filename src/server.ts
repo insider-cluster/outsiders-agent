@@ -12,7 +12,7 @@ import { Readable } from "node:stream";
 import { Hono } from "hono";
 
 import type { AppConfig } from "./config.ts";
-import type { OutsidersDb } from "./db.ts";
+import type { AgentDb } from "./db-interface.ts";
 import type { ConnectorSet } from "./connectors/base.ts";
 import type { SignalBus } from "./bus.ts";
 import type { AgentLoop } from "./agent/loop.ts";
@@ -46,7 +46,7 @@ function loadFavicon(): string {
 
 export interface AppDeps {
   config: AppConfig;
-  db: OutsidersDb;
+  db: AgentDb;
   bus: SignalBus;
   connectors: ConnectorSet;
   llm: LlmClient;
@@ -102,8 +102,8 @@ export function createApp(deps: AppDeps): Hono {
     return c.body(favicon);
   });
 
-  app.get("/healthz", (c) => {
-    const stats = db.stats();
+  app.get("/healthz", async (c) => {
+    const stats = await db.stats();
     return c.json({
       status: "ok",
       service: SERVICE_NAME,
@@ -124,11 +124,11 @@ export function createApp(deps: AppDeps): Hono {
     });
   });
 
-  app.get("/api/signals", (c) => {
+  app.get("/api/signals", async (c) => {
     const limit = clampLimit(c.req.query("limit"));
     const ticker = c.req.query("ticker")?.trim();
     const kind = c.req.query("kind")?.trim();
-    const signals = db.listSignals(limit, {
+    const signals = await db.listSignals(limit, {
       ...(ticker ? { ticker } : {}),
       ...(kind ? { kind } : {}),
     });
@@ -139,27 +139,27 @@ export function createApp(deps: AppDeps): Hono {
     });
   });
 
-  app.get("/api/signals/:id", (c) => {
+  app.get("/api/signals/:id", async (c) => {
     const id = c.req.param("id");
     if (!/^[a-f0-9]{32}$/.test(id)) {
       return c.json({ error: "invalid_signal_id" }, 400);
     }
-    const signal = db.getSignal(id);
+    const signal = await db.getSignal(id);
     if (!signal) return c.json({ error: "signal_not_found" }, 404);
     return c.json({
       signal,
-      evals: db.evalsForEvent(id),
+      evals: await db.evalsForEvent(id),
     });
   });
 
-  app.get("/api/decisions", (c) => {
+  app.get("/api/decisions", async (c) => {
     const limit = clampLimit(c.req.query("limit"));
     const action = c.req.query("action")?.trim();
     const stage = c.req.query("stage")?.trim();
     if (stage && !["triage", "news", "final"].includes(stage)) {
       return c.json({ error: "invalid_stage" }, 400);
     }
-    const decisions = db.listDecisions(limit, {
+    const decisions = await db.listDecisions(limit, {
       ...(action ? { action } : {}),
       ...(stage ? { stage } : {}),
     });
@@ -170,8 +170,8 @@ export function createApp(deps: AppDeps): Hono {
     });
   });
 
-  app.get("/api/weights", (c) => {
-    const weights = db.weightRows();
+  app.get("/api/weights", async (c) => {
+    const weights = await db.weightRows();
     return c.json({
       weights: weights.map((row) => ({
         code: row.code,
@@ -205,7 +205,7 @@ export function createApp(deps: AppDeps): Hono {
     if (horizon < 1 || horizon > 365) {
       return c.json({ error: "invalid_horizon" }, 400);
     }
-    const result = applyFeedback(horizon, { config, db, logger });
+    const result = await applyFeedback(horizon, { config, db, logger });
     return c.json({
       applied: result.applied,
       updated_codes: result.updatedCodes,
@@ -226,7 +226,7 @@ export function createApp(deps: AppDeps): Hono {
     let heartbeat: NodeJS.Timeout | null = null;
     let closed = false;
     const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
+      async start(controller) {
         const send = (event: string, data: unknown): void => {
           if (closed) return;
           try {
@@ -240,7 +240,7 @@ export function createApp(deps: AppDeps): Hono {
         send("hello", {
           service: SERVICE_NAME,
           mock_mode: config.mockMode,
-          signals: db.signalCount(),
+          signals: await db.signalCount(),
         });
         unsubscribe = bus.subscribe((signal: SignalEvent) => send("signal", signal));
         heartbeat = setInterval(() => {

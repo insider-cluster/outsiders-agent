@@ -17,14 +17,15 @@
  */
 
 import type { AppConfig } from "../config.ts";
-import type { FeedbackApplication, OutsidersDb, WeightRow } from "../db.ts";
+import type { FeedbackApplication, WeightRow } from "../db.ts";
+import type { AgentDb } from "../db-interface.ts";
 import type { Logger } from "../logger.ts";
 import type { CandidateRow } from "../db.ts";
 import type { ReasonCode } from "../rules/types.ts";
 
 export interface WeightDeps {
   config: AppConfig;
-  db: OutsidersDb;
+  db: AgentDb;
   logger: Logger;
 }
 
@@ -80,14 +81,14 @@ export function scoreForCandidate(
  * Recompute pending candidates with the current weights so a weight update
  * affects the next triage ranking, not only new candidates.
  */
-export function refreshPendingCandidateScores(deps: WeightDeps): number {
-  const weights = deps.db.weightMap();
-  const pending = deps.db.pendingCandidates(1_000);
+export async function refreshPendingCandidateScores(deps: WeightDeps): Promise<number> {
+  const weights = await deps.db.weightMap();
+  const pending = await deps.db.pendingCandidates(1_000);
   let updated = 0;
   for (const candidate of pending) {
     const next = scoreForCandidate(candidate, weights, deps.config.agent);
     if (next !== candidate.weightedScore) {
-      deps.db.updateCandidateWeightedScore(candidate.eventId, next);
+      await deps.db.updateCandidateWeightedScore(candidate.eventId, next);
       updated += 1;
     }
   }
@@ -101,7 +102,7 @@ export function refreshPendingCandidateScores(deps: WeightDeps): number {
  * Apply every not-yet-applied evaluation at `horizon` for alert and watchlist
  * signals. Idempotent thanks to `feedback_applied (event_id, horizon)`.
  */
-export function applyFeedback(horizon: number, deps: WeightDeps): FeedbackResult {
+export async function applyFeedback(horizon: number, deps: WeightDeps): Promise<FeedbackResult> {
   const base: FeedbackResult = {
     applied: 0,
     updatedCodes: 0,
@@ -111,15 +112,15 @@ export function applyFeedback(horizon: number, deps: WeightDeps): FeedbackResult
     weights: [],
   };
   if (!deps.config.agent.feedbackEnabled) {
-    base.weights = deps.db.weightRows();
+    base.weights = await deps.db.weightRows();
     return base;
   }
 
-  const rows = deps.db.unappliedEvals(horizon);
+  const rows = await deps.db.unappliedEvals(horizon);
   const touched = new Set<string>();
   for (const row of rows) {
-    const codes = deps.db.reasonCodesForEvent(row.eventId);
-    const result = deps.db.applyFeedbackForEvent({
+    const codes = await deps.db.reasonCodesForEvent(row.eventId);
+    const result = await deps.db.applyFeedbackForEvent({
       eventId: row.eventId,
       horizon,
       excessPct: row.excessPct ?? 0,
@@ -133,7 +134,7 @@ export function applyFeedback(horizon: number, deps: WeightDeps): FeedbackResult
     base.changes.push(...result.changes);
   }
   base.updatedCodes = touched.size;
-  base.weights = deps.db.weightRows();
+  base.weights = await deps.db.weightRows();
   if (base.applied > 0) {
     deps.logger.info("weights updated from realized returns", {
       horizon,

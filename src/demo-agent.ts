@@ -322,7 +322,7 @@ export async function runAgentDemo(options: AgentDemoOptions = {}): Promise<Agen
     ...config,
     agent: { ...config.agent, feedbackEnabled: true },
   };
-  const feedback = applyFeedback(horizon, {
+  const feedback = await applyFeedback(horizon, {
     config: feedbackConfig,
     db,
     logger,

@@ -104,7 +104,8 @@ edgar/client.ts ──▶ edgar/form4.ts
 Tutto vive in un solo processo Node: server HTTP, scheduler e agent loop. SQLite
 su filesystem persistente dello Sprite conserva candidati, segnali, notizie,
 decisioni, transazioni viste, consegne, valutazioni e pesi tra un risveglio e
-l'altro.
+l'altro. In produzione il database può essere Supabase Postgres: il backend
+viene scelto da `DATABASE_URL` quando `MOCK_MODE=false`.
 
 ## Flusso di un segnale
 
@@ -172,6 +173,7 @@ non serve.
 | `MOCK_MODE` | `true` | nessuna rete, fixture locali |
 | `PORT` | `3000` | porta HTTP |
 | `DB_PATH` | `./data/outsiders.db` | SQLite; `:memory:` nei test |
+| `DATABASE_URL` | vuoto | Postgres/Supabase; usato con `MOCK_MODE=false` |
 | `SEC_USER_AGENT` | vuoto | obbligatorio fuori mock, nome e email reali |
 | `EDGAR_MAX_RPS` | `8` | massimo 10, limite SEC |
 | `POLL_INTERVAL_SECONDS` | `120` | scheduler reale |
@@ -223,6 +225,9 @@ src/
   config.ts           env validato con Zod, mock di default
   server.ts           Hono, health, API, SSE, adapter node:http
   db.ts               node:sqlite: signals, purchases, deliveries, evals
+  db-pg.ts            backend Supabase Postgres
+  db-factory.ts       scelta SQLite/Postgres
+  db-interface.ts     contratto comune AgentDb
   edgar/              client EDGAR e parser Form 4
   rules/              tipi e regole cluster/singolo
   agent/              loop, triage, notizie, decisione, pesi, modello
@@ -240,7 +245,8 @@ docs/                 documentazione italiana
 
 Il progetto è uno scaffold funzionante, non un prodotto completo. In mock mode
 tutto il percorso gira davvero, dalla regola alla consegna simulata, passando da
-triage, notizie, decisione e pesi. In reale restano da verificare i path esatti
+triage, notizie, decisione e pesi. In produzione il database può essere Supabase
+Postgres, mentre mock e test usano SQLite. Restano da verificare i path esatti
 del connettore Pinecone, il polling EDGAR su un periodo lungo e le valutazioni
 quando i giorni di Borsa sono sufficienti. I pesi sono euristici e possono
 soffrire di overfitting con pochi campioni. L'elenco puntuale è in
@@ -260,6 +266,7 @@ Nessun consiglio finanziario: i segnali descrivono dati pubblici SEC.
 - [Sicurezza e riservatezza](docs/08-sicurezza-e-riservatezza.md)
 - [Demo script](docs/09-demo-script.md)
 - [Agente decisionale](docs/10-agente-decisionale.md)
+- [Database Supabase](docs/11-supabase.md)
 
 ## Licenza
 

@@ -9,7 +9,7 @@
 
 import type { Connector, ConnectorStatus } from "./base.ts";
 import type { AppConfig } from "../config.ts";
-import type { OutsidersDb } from "../db.ts";
+import type { AgentDb } from "../db-interface.ts";
 import type { FetchLike } from "../http.ts";
 import { truncate } from "../http.ts";
 import type { Logger } from "../logger.ts";
@@ -118,7 +118,7 @@ export interface DeliveryResult {
 
 export interface TelegramOptions {
   config: AppConfig["telegram"];
-  db: OutsidersDb;
+  db: AgentDb;
   mockMode: boolean;
   logger: Logger;
   fetchImpl?: FetchLike;
@@ -134,7 +134,7 @@ class TelegramError extends Error {
 export class TelegramChannel implements Connector {
   readonly name = "telegram";
   private readonly config: TelegramOptions["config"];
-  private readonly db: OutsidersDb;
+  private readonly db: AgentDb;
   private readonly mockMode: boolean;
   private readonly logger: Logger;
   private readonly fetchImpl: FetchLike;
@@ -207,12 +207,12 @@ export class TelegramChannel implements Connector {
     const state = this.status();
     const text = formatEvent(event);
     const chunks = splitMessage(text);
-    const alreadySent = new Set(this.db.deliveredChunks(event.event_id, "telegram"));
+    const alreadySent = new Set(await this.db.deliveredChunks(event.event_id, "telegram"));
     const messageIds: string[] = [];
     let sent = 0;
 
     if (state.status === "disabled") {
-      this.db.recordDelivery({
+      await this.db.recordDelivery({
         eventId: event.event_id,
         channel: "telegram",
         chunkIndex: 0,
@@ -234,7 +234,7 @@ export class TelegramChannel implements Connector {
       const chunk = chunks[index] ?? "";
       try {
         if (state.status === "mock") {
-          this.db.recordDelivery({
+          await this.db.recordDelivery({
             eventId: event.event_id,
             channel: "telegram",
             chunkIndex: index,
@@ -242,7 +242,7 @@ export class TelegramChannel implements Connector {
           });
         } else {
           const messageId = await this.sendChunk(chunk);
-          this.db.recordDelivery({
+          await this.db.recordDelivery({
             eventId: event.event_id,
             channel: "telegram",
             chunkIndex: index,
@@ -257,7 +257,7 @@ export class TelegramChannel implements Connector {
         sent += 1;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        this.db.recordDelivery({
+        await this.db.recordDelivery({
           eventId: event.event_id,
           channel: "telegram",
           chunkIndex: index,

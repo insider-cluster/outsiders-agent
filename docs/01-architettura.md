@@ -60,6 +60,8 @@ Due requisiti guidano l'architettura:
 | `config.ts` | lettura e validazione dell'ambiente con Zod |
 | `server.ts` | app Hono, API JSON, status page, SSE, adapter `node:http` |
 | `db.ts` | schema e query SQLite con `node:sqlite` |
+| `db-pg.ts` | schema e query Supabase Postgres con `pg` |
+| `db-factory.ts` | scelta del backend SQLite/Postgres |
 | `edgar/client.ts` | feed Atom, indice giornaliero, rate limit, retry |
 | `edgar/form4.ts` | parsing XML Form 4 e normalizzazione |
 | `rules/cluster.ts` | regole deterministiche, score, `event_id` |
@@ -110,6 +112,10 @@ Due requisiti guidano l'architettura:
 `purchases` non era nell'elenco minimo della traccia, ma è indispensabile per
 riprodurre la semantica del correlator: un cluster si calcola su tutte le
 operazioni della finestra, non solo sul batch appena scaricato.
+
+In produzione lo stesso schema vive su Supabase Postgres (`src/db-pg.ts`), con
+`DATABASE_URL`; mock e test restano su SQLite. Il dettaglio è in
+[`11-supabase.md`](11-supabase.md).
 
 Gli indici coprono le query reali: emittente e data per la finestra, owner per il
 "primo acquisto da 12 mesi", data di generazione per la lista segnali.

@@ -1,0 +1,124 @@
+/**
+ * Database contract shared by the SQLite mock/test backend and the Supabase
+ * Postgres production backend.
+ *
+ * Methods are `Awaitable` so the synchronous SQLite implementation can satisfy
+ * the same interface without forcing every test to become async. Production
+ * code always awaits, which also works for the SQLite values.
+ */
+
+import type {
+  AgentDecisionInput,
+  AgentDecisionRow,
+  CandidateRow,
+  DbStats,
+  DeliveryInput,
+  EvalRow,
+  FeedbackApplication,
+  NewsRow,
+  WeightRow,
+} from "./db.ts";
+import type {
+  CandidateStatus,
+  CorrelationState,
+  Purchase,
+  ReasonCode,
+  SignalEvent,
+} from "./rules/types.ts";
+
+export type Awaitable<T> = T | Promise<T>;
+
+export interface AgentDb {
+  insertPurchases(purchases: readonly Purchase[]): Awaitable<number>;
+  allPurchasesForIssuer(issuerCik: string): Awaitable<Purchase[]>;
+  purchasesForOwner(ownerCik: string, issuerCik: string): Awaitable<Purchase[]>;
+
+  insertSignal(
+    event: SignalEvent,
+    synthetic?: boolean,
+    status?: "alert" | "watchlist",
+  ): Awaitable<boolean>;
+  updateSignalPayload(event: SignalEvent): Awaitable<void>;
+  listSignals(
+    limit?: number,
+    filters?: { ticker?: string; kind?: string },
+  ): Awaitable<SignalEvent[]>;
+  getSignal(eventId: string): Awaitable<SignalEvent | null>;
+  signalCount(): Awaitable<number>;
+  signalsNeedingEval(limit?: number): Awaitable<SignalEvent[]>;
+
+  markSeenFilings(
+    filings: ReadonlyArray<{ accession: string; formType?: string; filed?: string }>,
+  ): Awaitable<number>;
+  hasSeenFiling(accession: string): Awaitable<boolean>;
+
+  recordDelivery(input: DeliveryInput): Awaitable<void>;
+  deliveredChunks(eventId: string, channel?: string): Awaitable<number[]>;
+
+  upsertEvals(rows: readonly EvalRow[]): Awaitable<number>;
+  evalsForEvent(eventId: string): Awaitable<EvalRow[]>;
+
+  getState(key: string): Awaitable<CorrelationState | null>;
+  upsertState(input: {
+    key: string;
+    issuerKey: string;
+    lastCount: number;
+    lastTotal: number;
+    lastEventId: string;
+    expiresAt: string;
+  }): Awaitable<void>;
+
+  insertCandidate(input: {
+    event: SignalEvent;
+    baseScore: number;
+    weightedScore: number;
+    reasonCodes: readonly ReasonCode[];
+    accession?: string;
+    status?: CandidateStatus;
+  }): Awaitable<boolean>;
+  getCandidate(eventId: string): Awaitable<CandidateRow | null>;
+  listCandidates(status?: CandidateStatus, limit?: number): Awaitable<CandidateRow[]>;
+  pendingCandidates(limit?: number): Awaitable<CandidateRow[]>;
+  requeueSelectedCandidates(): Awaitable<number>;
+  updateCandidateStatus(eventId: string, status: CandidateStatus): Awaitable<void>;
+  updateCandidateWeightedScore(eventId: string, weightedScore: number): Awaitable<void>;
+  reasonCodesForEvent(eventId: string): Awaitable<ReasonCode[]>;
+
+  insertNewsItems(
+    eventId: string,
+    items: ReadonlyArray<{
+      title: string;
+      url: string;
+      source: string;
+      publishedAt: string;
+      relevance: number;
+      reason: string;
+    }>,
+  ): Awaitable<number>;
+  newsForEvent(eventId: string): Awaitable<NewsRow[]>;
+
+  insertDecision(input: AgentDecisionInput): Awaitable<string>;
+  listDecisions(
+    limit?: number,
+    filters?: { action?: string; stage?: string },
+  ): Awaitable<AgentDecisionRow[]>;
+
+  weightRows(): Awaitable<WeightRow[]>;
+  weightMap(): Awaitable<Map<string, WeightRow>>;
+  unappliedEvals(horizon: number): Awaitable<EvalRow[]>;
+  feedbackApplied(eventId: string, horizon: number): Awaitable<boolean>;
+  markFeedbackApplied(eventId: string, horizon: number): Awaitable<void>;
+  applyFeedbackForEvent(input: {
+    eventId: string;
+    horizon: number;
+    excessPct: number;
+    codes: readonly ReasonCode[];
+    learningRate: number;
+    min: number;
+    max: number;
+  }): Awaitable<FeedbackApplication>;
+
+  stats(): Awaitable<DbStats>;
+  ping(): Awaitable<boolean>;
+  close(): Awaitable<void>;
+}

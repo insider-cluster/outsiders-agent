@@ -63,12 +63,12 @@ function deps(config: AppConfig, db: OutsidersDb) {
   return { config, db, logger: createLogger("error") };
 }
 
-test("positive feedback raises a weight and records the sample", () => {
+test("positive feedback raises a weight and records the sample", async () => {
   const config = mockConfig();
   const db = new OutsidersDb(":memory:");
   try {
     seed(db, 1, "cluster", 0.08);
-    const result = applyFeedback(HORIZON, deps(config, db));
+    const result = await applyFeedback(HORIZON, deps(config, db));
     assert.equal(result.applied, 1);
     assert.equal(result.updatedCodes, 1);
     const row = db.weightRows().find((item) => item.code === "cluster");
@@ -80,12 +80,12 @@ test("positive feedback raises a weight and records the sample", () => {
   }
 });
 
-test("negative feedback lowers a weight and watchlist evaluations count", () => {
+test("negative feedback lowers a weight and watchlist evaluations count", async () => {
   const config = mockConfig();
   const db = new OutsidersDb(":memory:");
   try {
     seed(db, 2, "single_big", -0.06, "watchlist");
-    const result = applyFeedback(HORIZON, deps(config, db));
+    const result = await applyFeedback(HORIZON, deps(config, db));
     assert.equal(result.applied, 1);
     const row = db.weightRows().find((item) => item.code === "single_big");
     assert.ok(row);
@@ -96,13 +96,13 @@ test("negative feedback lowers a weight and watchlist evaluations count", () => 
   }
 });
 
-test("feedback is idempotent for the same event and horizon", () => {
+test("feedback is idempotent for the same event and horizon", async () => {
   const config = mockConfig();
   const db = new OutsidersDb(":memory:");
   try {
     seed(db, 3, "top_role", 0.08);
-    const first = applyFeedback(HORIZON, deps(config, db));
-    const second = applyFeedback(HORIZON, deps(config, db));
+    const first = await applyFeedback(HORIZON, deps(config, db));
+    const second = await applyFeedback(HORIZON, deps(config, db));
     assert.equal(first.applied, 1);
     assert.equal(second.applied, 0);
     const row = db.weightRows().find((item) => item.code === "top_role");
@@ -114,13 +114,13 @@ test("feedback is idempotent for the same event and horizon", () => {
   }
 });
 
-test("weights are clamped between AGENT_WEIGHT_MIN and AGENT_WEIGHT_MAX", () => {
+test("weights are clamped between AGENT_WEIGHT_MIN and AGENT_WEIGHT_MAX", async () => {
   const config = mockConfig({ AGENT_WEIGHT_MAX: "1.01" });
   const db = new OutsidersDb(":memory:");
   try {
     seed(db, 4, "big_trade", 0.08);
     seed(db, 5, "big_trade", 0.08);
-    applyFeedback(HORIZON, deps(config, db));
+    await applyFeedback(HORIZON, deps(config, db));
     const row = db.weightRows().find((item) => item.code === "big_trade");
     assert.ok(row);
     assert.equal(row.value, 1.01);
@@ -130,13 +130,13 @@ test("weights are clamped between AGENT_WEIGHT_MIN and AGENT_WEIGHT_MAX", () => 
   }
 });
 
-test("below the minimum sample a weight is recorded but the factor stays 1.0", () => {
+test("below the minimum sample a weight is recorded but the factor stays 1.0", async () => {
   const config = mockConfig({ AGENT_FEEDBACK_MIN_SAMPLES: "5" });
   const db = new OutsidersDb(":memory:");
   try {
     for (let index = 1; index <= 4; index += 1) {
       seed(db, 10 + index, "cluster", 0.08);
-      applyFeedback(HORIZON, deps(config, db));
+      await applyFeedback(HORIZON, deps(config, db));
     }
     let row = db.weightRows().find((item) => item.code === "cluster");
     assert.ok(row);
@@ -144,7 +144,7 @@ test("below the minimum sample a weight is recorded but the factor stays 1.0", (
     assert.equal(weightFactor(["cluster"], db.weightMap(), config.agent), 1);
 
     seed(db, 20, "cluster", 0.08);
-    applyFeedback(HORIZON, deps(config, db));
+    await applyFeedback(HORIZON, deps(config, db));
     row = db.weightRows().find((item) => item.code === "cluster");
     assert.ok(row);
     assert.equal(row.samples, 5);
@@ -154,12 +154,12 @@ test("below the minimum sample a weight is recorded but the factor stays 1.0", (
   }
 });
 
-test("silence signals never feed the weights", () => {
+test("silence signals never feed the weights", async () => {
   const config = mockConfig();
   const db = new OutsidersDb(":memory:");
   try {
     seed(db, 30, "price_drop", 0.08, "silence");
-    const result = applyFeedback(HORIZON, deps(config, db));
+    const result = await applyFeedback(HORIZON, deps(config, db));
     assert.equal(result.applied, 0);
     const row = db.weightRows().find((item) => item.code === "price_drop");
     assert.ok(row);

@@ -11,7 +11,7 @@
  */
 
 import type { AppConfig } from "../config.ts";
-import type { OutsidersDb } from "../db.ts";
+import type { AgentDb } from "../db-interface.ts";
 import type { ConnectorSet } from "../connectors/base.ts";
 import type { DeliveryResult } from "../connectors/telegram.ts";
 import type { LlmClient } from "./llm.ts";
@@ -35,7 +35,7 @@ import type { Purchase, RuleDecision, SignalEvent } from "../rules/types.ts";
 
 export interface AgentDeps {
   config: AppConfig;
-  db: OutsidersDb;
+  db: AgentDb;
   connectors: ConnectorSet;
   llm: LlmClient;
   bus: SignalBus;
@@ -109,7 +109,7 @@ function sleep(ms: number): Promise<void> {
 
 export class AgentLoop {
   private readonly config: AppConfig;
-  private readonly db: OutsidersDb;
+  private readonly db: AgentDb;
   private readonly connectors: ConnectorSet;
   private readonly llm: LlmClient;
   private readonly bus: SignalBus;
@@ -248,11 +248,11 @@ export class AgentLoop {
         const first = group[0];
         if (!first) continue;
         const accession = first.accession;
-        if (this.db.hasSeenFiling(accession || groupKey)) {
+        if (await this.db.hasSeenFiling(accession || groupKey)) {
           summary.duplicates += group.length;
           continue;
         }
-        this.db.insertPurchases(group);
+        await this.db.insertPurchases(group);
         const ordered = [...group].sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
         for (const purchase of ordered) {
           try {
@@ -267,11 +267,11 @@ export class AgentLoop {
           }
         }
         if (accession) {
-          this.db.markSeenFilings([
+          await this.db.markSeenFilings([
             { accession, formType: "4", filed: first.filed },
           ]);
         } else {
-          this.db.markSeenFilings([
+          await this.db.markSeenFilings([
             { accession: groupKey, formType: "4", filed: first.filed },
           ]);
         }
@@ -281,7 +281,7 @@ export class AgentLoop {
         summary.evaluated += await this.evaluateRecent();
       }
       if (this.config.agent.enabled) await this.drainTriageInto(summary);
-      this.applyFeedbackInto(summary);
+      await this.applyFeedbackInto(summary);
       return summary;
     } finally {
       this.running = false;
@@ -289,7 +289,10 @@ export class AgentLoop {
     }
   }
 
-  private decide(purchase: Purchase, history: readonly Purchase[]): RuleDecision | null {
+  private async decide(
+    purchase: Purchase,
+    history: readonly Purchase[],
+  ): Promise<RuleDecision | null> {
     const issuerKey = issuerKeyOf(purchase);
     const previous = previousBuyDate(
       history,
@@ -297,13 +300,13 @@ export class AgentLoop {
       purchase.issuerCik,
       purchase.tradeDate,
     );
-    const clusterState = this.db.getState(`cluster:${issuerKey}`);
+    const clusterState = await this.db.getState(`cluster:${issuerKey}`);
     let decision = evaluatePurchase(purchase, history, this.config.rules, {
       state: clusterState,
       previousBuyDate: previous,
     });
     if (decision?.event.kind === "single_usa") {
-      const singleState = this.db.getState(decision.stateKey);
+      const singleState = await this.db.getState(decision.stateKey);
       if (singleState) {
         decision = evaluatePurchase(purchase, history, this.config.rules, {
           state: singleState,
@@ -319,12 +322,12 @@ export class AgentLoop {
     summary: RunSummary,
     options: ProcessOptions,
   ): Promise<void> {
-    const history = this.db.allPurchasesForIssuer(purchase.issuerCik);
-    const decision = this.decide(purchase, history);
+    const history = await this.db.allPurchasesForIssuer(purchase.issuerCik);
+    const decision = await this.decide(purchase, history);
     if (!decision) return;
 
     const event = decision.event;
-    if (this.db.getSignal(event.event_id) || this.db.getCandidate(event.event_id)) {
+    if ((await this.db.getSignal(event.event_id)) || (await this.db.getCandidate(event.event_id))) {
       summary.duplicates += 1;
       return;
     }
@@ -335,9 +338,9 @@ export class AgentLoop {
     }
 
     const codes = event.reason_codes ?? [];
-    const factor = weightFactor(codes, this.db.weightMap(), this.config.agent);
+    const factor = weightFactor(codes, await this.db.weightMap(), this.config.agent);
     const weighted = weightedScore(event.score, factor);
-    const inserted = this.db.insertCandidate({
+    const inserted = await this.db.insertCandidate({
       event,
       baseScore: event.score,
       weightedScore: weighted,
@@ -372,7 +375,7 @@ export class AgentLoop {
     options: ProcessOptions,
   ): Promise<void> {
     const codes = event.reason_codes ?? [];
-    this.db.insertCandidate({
+    await this.db.insertCandidate({
       event,
       baseScore: event.score,
       weightedScore: event.score,
@@ -397,12 +400,12 @@ export class AgentLoop {
     event.synthetic = options.synthetic === true;
     event.status = "alert";
 
-    if (!this.db.insertSignal(event, options.synthetic === true, "alert")) {
+    if (!(await this.db.insertSignal(event, options.synthetic === true, "alert"))) {
       summary.duplicates += 1;
       return;
     }
 
-    this.db.upsertState({
+    await this.db.upsertState({
       key: decision.stateKey,
       issuerKey: decision.issuerKey,
       lastCount: decision.count,
@@ -466,9 +469,9 @@ export class AgentLoop {
     }
   }
 
-  private applyFeedbackInto(summary: RunSummary): void {
+  private async applyFeedbackInto(summary: RunSummary): Promise<void> {
     try {
-      const feedback = applyFeedback(this.config.agent.feedbackHorizon, {
+      const feedback = await applyFeedback(this.config.agent.feedbackHorizon, {
         config: this.config,
         db: this.db,
         logger: this.logger,
@@ -533,7 +536,7 @@ export class AgentLoop {
         fetchImpl: this.fetchImpl,
       });
       if (rows.length === 0) return 0;
-      this.db.upsertEvals(rows);
+      await this.db.upsertEvals(rows);
       return rows.length;
     } catch (error) {
       this.logger.warn("return evaluation failed", {
@@ -546,7 +549,7 @@ export class AgentLoop {
 
   async evaluateRecent(limit = 10): Promise<number> {
     let written = 0;
-    for (const event of this.db.signalsNeedingEval(limit)) {
+    for (const event of await this.db.signalsNeedingEval(limit)) {
       written += await this.evaluateSignalRows(event);
     }
     return written;
