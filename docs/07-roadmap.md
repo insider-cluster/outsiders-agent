@@ -82,9 +82,23 @@ input non fidato.
 
 ### Calo del titolo
 
-La regola `DROP_PCT` esiste e assegna punti, ma il dato `change1m` non viene
-ancora popolato. Serve un arricchimento prezzi, riusando lo stesso client di
-`eval/returns.ts` o un connettore dedicato. Finché manca, il motivo non compare.
+La regola `DROP_PCT` ora riceve `change1m` da Yahoo Finance
+(`src/market/prices.ts`): variazione percentuale tra l'ultima chiusura e quella
+di circa 21 sedute prima, in punti percentuali (per esempio `-18.4`).
+
+L'arricchimento è conservativo:
+
+- timeout per richiesta (`PRICE_TIMEOUT_MS`, default 8s) e nessuna eccezione
+  propagata: se il prezzo non arriva, il segnale esiste lo stesso senza il
+  motivo del calo;
+- la chiamata parte solo per gli acquisti che superano già le regole, non per
+  ogni filing;
+- cache per ticker (`PRICE_CACHE_TTL_SECONDS`) e breaker dopo 5 errori
+  consecutivi con pausa di 5 minuti;
+- disattivabile con `PRICE_ENRICH_ENABLED=false`.
+
+Resta da fare: `marketCap` (il chart endpoint non lo espone) e una cache
+persistente condivisa tra poll e backfill.
 
 ### Valutazioni
 
@@ -164,7 +178,7 @@ utenti, retention o una richiesta esplicita.
 |---|---|---|
 | 1 | Verifica reale su Sprite | un Form 4 reale genera un segnale e un messaggio Telegram |
 | 2 | Connettore Pinecone | query e upsert funzionano con l'indice reale |
-| 3 | Arricchimento prezzi | `change1m` popolato, regola calo visibile |
+| 3 | Arricchimento prezzi (fatto) | `change1m` da Yahoo, regola calo visibile |
 | 4 | Recupero EDGAR | cursore persistente e backfill di 5 giorni |
 | 5 | Valutazioni reali | quattro orizzonti salvati dopo 60 giorni di Borsa |
 | 6 | Migrazioni SQLite | `user_version` e test di upgrade |

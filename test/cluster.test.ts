@@ -281,6 +281,31 @@ test("big trade without top role, first purchase or stake jump is ignored", () =
   assert.equal(decision, null);
 });
 
+test("a one-month price drop adds the drop reason and score", () => {
+  const only = purchase({
+    value: 1_100_000,
+    shares: 30_000,
+    sharesAfter: 130_000,
+    role: "Director",
+    isOfficer: false,
+  });
+  const baseline = evaluatePurchase(only, [only], OPTIONS, recentContext);
+  const dropped = evaluatePurchase(only, [only], OPTIONS, {
+    ...recentContext,
+    enrichment: { change1m: -20.5 },
+  });
+  const mild = evaluatePurchase(only, [only], OPTIONS, {
+    ...recentContext,
+    enrichment: { change1m: -5 },
+  });
+
+  assert.ok(baseline && dropped && mild);
+  assert.ok(!(baseline.event.reasons ?? []).some((reason) => reason.includes("calo")));
+  assert.ok((dropped.event.reasons ?? []).some((reason) => reason.includes("calo")));
+  assert.ok(dropped.event.score > baseline.event.score);
+  assert.equal(mild.event.score, baseline.event.score);
+});
+
 test("a stake jump makes a big trade significant", () => {
   const only = purchase({
     value: 1_100_000,

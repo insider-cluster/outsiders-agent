@@ -31,7 +31,9 @@ import {
   previousBuyDate,
 } from "../rules/cluster.ts";
 import { isPurchaseRecord } from "../edgar/form4.ts";
-import type { Purchase, RuleDecision, SignalEvent } from "../rules/types.ts";
+import type { Enrichment, Purchase, RuleDecision, SignalEvent } from "../rules/types.ts";
+import { PriceEnricher } from "../market/prices.ts";
+import type { PriceSnapshot } from "../market/prices.ts";
 
 export interface AgentDeps {
   config: AppConfig;
@@ -116,10 +118,13 @@ export class AgentLoop {
   private readonly logger: Logger;
   private readonly edgar: SecClient | null;
   private readonly fetchImpl: FetchLike;
+  private readonly prices: PriceEnricher;
 
   private running = false;
   private timer: NodeJS.Timeout | null = null;
   private lastRunAt: string | null = null;
+  private lastPollAt: string | null = null;
+  private lastSummary: RunSummary | null = null;
   private lastError: string | null = null;
   private polls = 0;
 
@@ -132,6 +137,18 @@ export class AgentLoop {
     this.logger = deps.logger.child("agent");
     this.edgar = deps.edgar ?? null;
     this.fetchImpl = deps.fetchImpl ?? fetch;
+    this.prices = new PriceEnricher({
+      priceApiUrl: this.config.mockMode || !this.config.prices.enabled ? "" : this.config.priceApiUrl,
+      logger: this.logger,
+      fetchImpl: this.fetchImpl,
+      timeoutMs: this.config.prices.timeoutMs,
+      cacheTtlMs: this.config.prices.cacheTtlSeconds * 1000,
+      lookbackDays: this.config.prices.lookbackDays,
+    });
+  }
+
+  priceStatus(): PriceSnapshot {
+    return this.prices.snapshot();
   }
 
   schedulerStatus(): SchedulerStatus {
@@ -304,20 +321,41 @@ export class AgentLoop {
       purchase.tradeDate,
     );
     const clusterState = await this.db.getState(`cluster:${issuerKey}`);
-    let decision = evaluatePurchase(purchase, history, this.config.rules, {
-      state: clusterState,
-      previousBuyDate: previous,
-    });
-    if (decision?.event.kind === "single_usa") {
-      const singleState = await this.db.getState(decision.stateKey);
-      if (singleState) {
-        decision = evaluatePurchase(purchase, history, this.config.rules, {
-          state: singleState,
-          previousBuyDate: previous,
-        });
+
+    const evaluate = async (enrichment: Enrichment | null): Promise<RuleDecision | null> => {
+      let decision = evaluatePurchase(purchase, history, this.config.rules, {
+        state: clusterState,
+        previousBuyDate: previous,
+        enrichment,
+      });
+      if (decision?.event.kind === "single_usa") {
+        const singleState = await this.db.getState(decision.stateKey);
+        if (singleState) {
+          decision = evaluatePurchase(purchase, history, this.config.rules, {
+            state: singleState,
+            previousBuyDate: previous,
+            enrichment,
+          });
+        }
       }
-    }
-    return decision;
+      return decision;
+    };
+
+    // Enrichment only moves the score and the reason codes, never whether a
+    // signal exists, so the price call is skipped for non-qualifying purchases.
+    const base = await evaluate(null);
+    if (!base) return null;
+    const enrichment = await this.priceEnrichment(purchase);
+    if (!enrichment) return base;
+    return (await evaluate(enrichment)) ?? base;
+  }
+
+  /** One-month price change for the ticker, or null when unavailable in time. */
+  private async priceEnrichment(purchase: Purchase): Promise<Enrichment | null> {
+    if (!this.prices.enabled) return null;
+    if ((purchase.market || "US").toUpperCase() !== "US") return null;
+    if (!purchase.ticker) return null;
+    return this.prices.forTicker(purchase.ticker);
   }
 
   private async processPurchase(

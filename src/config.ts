@@ -70,11 +70,21 @@ export interface AppConfig {
   pollIntervalSeconds: number;
   rules: RulesConfig;
   agent: AgentConfig;
+  admin: AdminConfig;
+  jobs: AgentJobConfig;
   telegram: TelegramConfig;
   llm: LlmConfig;
   pinecone: ConnectorConfig & { indexName: string; apiKey: string; host: string };
   exa: ConnectorConfig & { apiKey: string };
   priceApiUrl: string;
+  prices: PriceConfig;
+}
+
+export interface PriceConfig {
+  enabled: boolean;
+  timeoutMs: number;
+  cacheTtlSeconds: number;
+  lookbackDays: number;
 }
 
 export class ConfigError extends Error {
@@ -159,8 +169,14 @@ const schema = z
     TELEGRAM_BOT_TOKEN: z.string().default(""),
     TELEGRAM_CHAT_ID: z.string().default(""),
     TELEGRAM_ALLOWED_CHAT_IDS: z.string().default(""),
+    TELEGRAM_WEBHOOK_SECRET: z.string().default(""),
+    TELEGRAM_WEBHOOK_URL: z.string().default(""),
 
     PRICE_API_URL: z.string().url().default("https://query1.finance.yahoo.com/v8/finance/chart"),
+    PRICE_ENRICH_ENABLED: envBoolean(true),
+    PRICE_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(8_000),
+    PRICE_CACHE_TTL_SECONDS: z.coerce.number().int().min(10).max(86_400).default(900),
+    PRICE_LOOKBACK_DAYS: z.coerce.number().int().min(10).max(366).default(45),
   })
   .superRefine((env, ctx) => {
     if (!env.MOCK_MODE && !env.SEC_USER_AGENT.includes("@")) {
@@ -264,6 +280,12 @@ function buildConfig(env: Parsed): AppConfig {
       apiKey: env.EXA_API_KEY,
     },
     priceApiUrl: trimSlash(env.PRICE_API_URL),
+    prices: {
+      enabled: env.PRICE_ENRICH_ENABLED,
+      timeoutMs: env.PRICE_TIMEOUT_MS,
+      cacheTtlSeconds: env.PRICE_CACHE_TTL_SECONDS,
+      lookbackDays: env.PRICE_LOOKBACK_DAYS,
+    },
   };
 }
 
