@@ -21,3 +21,6 @@ data/
 .vscode/
 *.log
 coverage/
+
+# Sprite CLI metadata
+.sprite
