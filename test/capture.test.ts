@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { loadConfig } from "../src/config.ts";
+import { OutsidersDb } from "../src/db.ts";
+import { createLogger } from "../src/logger.ts";
+import { SignalBus } from "../src/bus.ts";
+import { createConnectors } from "../src/connectors/base.ts";
+import { createLlm } from "../src/agent/llm.ts";
+import { AgentLoop } from "../src/agent/loop.ts";
+import { parseForm4 } from "../src/edgar/form4.ts";
+import type { SecClient } from "../src/edgar/client.ts";
+import type { Purchase } from "../src/rules/types.ts";
+
+function purchase(accession: string, day: string): Purchase {
+  const xml = readFileSync(new URL("./fixtures/purchase.xml", import.meta.url), "utf8");
+  const row = parseForm4(xml, { accession, filed: day })[0];
+  if (!row) throw new Error("fixture did not parse");
+  return {
+    ...row,
+    accession,
+    filed: day,
+    tradeDate: day,
+    shares: 100_000,
+    price: 20,
+    value: 2_000_000,
+    sharesAfter: 151_000,
+    stakeChangePct: 196,
+  };
+}
+
+function setup() {
+  const config = loadConfig({
+    MOCK_MODE: "false",
+    SEC_USER_AGENT: "Outsiders Test test@example.com",
+    DB_PATH: ":memory:",
+    LOG_LEVEL: "error",
+    TELEGRAM_BOT_TOKEN: "",
+    TELEGRAM_CHAT_ID: "",
+  });
+  const logger = createLogger("error");
+  const db = new OutsidersDb(":memory:");
+  const bus = new SignalBus();
+  const connectors = createConnectors({ config, db, logger });
+  const llm = createLlm(config, logger);
+  const calls: string[] = [];
+  const fakeEdgar = {
+    async captureDay(day: Date) {
+      const stamp = day.toISOString().slice(0, 10);
+      calls.push(stamp);
+      const row = purchase(`acc-${stamp}`, stamp);
+      return {
+        day: stamp,
+        index_rows: 3,
+        form4_filings: 2,
+        documents: 2,
+        filings: [
+          {
+            form: "4",
+            accession: row.accession,
+            cik: row.issuerCik,
+            filed: stamp,
+            href: "",
+          },
+        ],
+        purchases: [row],
+      };
+    },
+  } as unknown as SecClient;
+  const loop = new AgentLoop({ config, db, connectors, llm, bus, logger, edgar: fakeEdgar });
+  return { loop, db, calls };
+}
+
+test("backfill replays an inclusive date range without sending Telegram", async () => {
+  const { loop, db, calls } = setup();
+  try {
+    const progress: number[] = [];
+    const result = await loop.runBackfill(
+      {
+        from: "2026-11-20",
+        to: "2026-11-21",
+        maxDocumentsPerDay: 10,
+      },
+      {
+        onProgress: (item) => progress.push(item.completedDays),
+      },
+    );
+
+    assert.deepEqual(calls, ["2026-11-20", "2026-11-21"]);
+    assert.equal(result.days.length, 2);
+    assert.equal(result.totals.purchases, 2);
+    assert.equal(result.totals.newCandidates, 1);
+    assert.equal(result.totals.newSignals, 1);
+    assert.equal(result.totals.delivered, 0);
+    assert.ok(progress.includes(1));
+    assert.ok(progress.includes(2));
+    assert.equal(db.deliveryRows().filter((row) => row.status === "skipped").length, 1);
+  } finally {
+    db.close();
+  }
+});
+
+test("backfill rejects a malformed range", async () => {
+  const { loop, db } = setup();
+  try {
+    await assert.rejects(
+      () => loop.runBackfill({ from: "2026-11-21", to: "2026-11-20", maxDocumentsPerDay: 10 }),
+      /intervallo date non valido/,
+    );
+  } finally {
+    db.close();
+  }
+});

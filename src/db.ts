@@ -33,6 +33,11 @@ function asRows<T>(value: unknown): T[] {
   return value as T[];
 }
 
+/** Escape LIKE metacharacters with `!` so user input stays literal. */
+function likePattern(value: string): string {
+  return `%${value.replace(/[!%_]/g, "!$&")}%`;
+}
+
 function purchaseId(purchase: Purchase): string {
   return createHash("sha1")
     .update(
@@ -83,6 +88,29 @@ export interface DbStats {
   pendingCandidates: number;
   decisions: number;
   lastSignalAt: string | null;
+}
+
+export interface DeliveryRow {
+  eventId: string;
+  channel: string;
+  chunkIndex: number;
+  status: "sent" | "mock" | "failed" | "skipped";
+  messageId: string | null;
+  attempts: number;
+  lastError: string | null;
+  updatedAt: string;
+}
+
+export interface AdminCounts {
+  candidates: Record<string, number>;
+  decisions: Record<string, number>;
+  deliveries: Record<string, number>;
+  signals: Record<string, number>;
+  purchases: number;
+  purchasesLast7d: number;
+  lastPurchaseTradeDate: string | null;
+  lastCandidateAt: string | null;
+  lastDecisionAt: string | null;
 }
 
 export interface CandidateRow {
@@ -477,6 +505,35 @@ export class OutsidersDb {
     return asRows<Row>(rows).map((row) => this.mapPurchase(row));
   }
 
+  recentPurchases(limit = 20): Purchase[] {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM purchases ORDER BY trade_date DESC, filed DESC, created_at DESC LIMIT ?",
+      )
+      .all(limit);
+    return asRows<Row>(rows).map((row) => this.mapPurchase(row));
+  }
+
+  searchPurchases(query: string, limit = 100): Purchase[] {
+    const term = query.trim();
+    if (!term) return this.recentPurchases(limit);
+    const pattern = likePattern(term);
+    const rows = this.db
+      .prepare(`
+        SELECT * FROM purchases
+        WHERE ticker LIKE ? ESCAPE '!'
+           OR issuer_name LIKE ? ESCAPE '!'
+           OR owner_name LIKE ? ESCAPE '!'
+           OR role LIKE ? ESCAPE '!'
+           OR officer_title LIKE ? ESCAPE '!'
+           OR accession LIKE ? ESCAPE '!'
+        ORDER BY trade_date DESC, filed DESC, created_at DESC
+        LIMIT ?
+      `)
+      .all(pattern, pattern, pattern, pattern, pattern, pattern, limit);
+    return asRows<Row>(rows).map((row) => this.mapPurchase(row));
+  }
+
   // ------------------------------------------------------------------ signals
 
   insertSignal(
@@ -649,6 +706,22 @@ export class OutsidersDb {
       )
       .all(eventId, channel);
     return asRows<Row>(rows).map((row) => Number(row["chunk_index"]));
+  }
+
+  deliveryRows(limit = 200): DeliveryRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM deliveries ORDER BY updated_at DESC LIMIT ?")
+      .all(limit);
+    return asRows<Row>(rows).map((row) => ({
+      eventId: String(row["event_id"]),
+      channel: String(row["channel"]),
+      chunkIndex: Number(row["chunk_index"]),
+      status: String(row["status"]) as DeliveryRow["status"],
+      messageId: row["message_id"] === null ? null : String(row["message_id"]),
+      attempts: Number(row["attempts"] ?? 0),
+      lastError: row["last_error"] === null ? null : String(row["last_error"]),
+      updatedAt: String(row["updated_at"] ?? ""),
+    }));
   }
 
   // -------------------------------------------------------------------- evals
@@ -1123,7 +1196,78 @@ export class OutsidersDb {
     });
   }
 
+  forgetSeenFilings(accessions: readonly string[]): number {
+    const unique = [...new Set(accessions.filter(Boolean))];
+    if (unique.length === 0) return 0;
+    return this.transaction(() => {
+      let removed = 0;
+      for (let offset = 0; offset < unique.length; offset += 500) {
+        const batch = unique.slice(offset, offset + 500);
+        const placeholders = batch.map(() => "?").join(", ");
+        const result = this.db
+          .prepare(`DELETE FROM seen_filings WHERE accession IN (${placeholders})`)
+          .run(...batch);
+        removed += Number(result.changes);
+      }
+      return removed;
+    });
+  }
+
   // -------------------------------------------------------------------- stats
+
+  adminCounts(): AdminCounts {
+    const candidates = this.db
+      .prepare("SELECT status, COUNT(*) AS count FROM candidates GROUP BY status")
+      .all();
+    const decisions = this.db
+      .prepare("SELECT stage, action, COUNT(*) AS count FROM agent_decisions GROUP BY stage, action")
+      .all();
+    const deliveries = this.db
+      .prepare("SELECT status, COUNT(*) AS count FROM deliveries GROUP BY status")
+      .all();
+    const signals = this.db
+      .prepare("SELECT status, COUNT(*) AS count FROM signals GROUP BY status")
+      .all();
+    const purchases = this.db
+      .prepare(`
+        SELECT
+          COUNT(*) AS total,
+          SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS last_7d,
+          MAX(trade_date) AS last_trade_date
+        FROM purchases
+      `)
+      .get(new Date(Date.now() - 7 * 86_400_000).toISOString()) as Row;
+    const lastCandidate = this.db
+      .prepare("SELECT MAX(created_at) AS last_at FROM candidates")
+      .get() as Row;
+    const lastDecision = this.db
+      .prepare("SELECT MAX(created_at) AS last_at FROM agent_decisions")
+      .get() as Row;
+
+    const countMap = (rows: unknown, key: string[]): Record<string, number> => {
+      const map: Record<string, number> = {};
+      for (const row of asRows<Row>(rows)) {
+        const name = key.map((part) => String(row[part] ?? "")).join(":");
+        map[name] = Number(row["count"] ?? 0);
+      }
+      return map;
+    };
+
+    return {
+      candidates: countMap(candidates, ["status"]),
+      decisions: countMap(decisions, ["stage", "action"]),
+      deliveries: countMap(deliveries, ["status"]),
+      signals: countMap(signals, ["status"]),
+      purchases: Number(purchases["total"] ?? 0),
+      purchasesLast7d: Number(purchases["last_7d"] ?? 0),
+      lastPurchaseTradeDate:
+        purchases["last_trade_date"] === null ? null : String(purchases["last_trade_date"]),
+      lastCandidateAt:
+        lastCandidate["last_at"] === null ? null : String(lastCandidate["last_at"]),
+      lastDecisionAt:
+        lastDecision["last_at"] === null ? null : String(lastDecision["last_at"]),
+    };
+  }
 
   stats(): DbStats {
     const row = this.db

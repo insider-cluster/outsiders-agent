@@ -101,6 +101,7 @@ async function main(): Promise<void> {
     health: "/healthz",
     signals: "/api/signals",
     stream: "/api/events",
+    admin: config.admin.password ? "/admin" : "disabled (ADMIN_PASSWORD not set)",
   });
 
   loop.start();

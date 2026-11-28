@@ -8,11 +8,13 @@
  */
 
 import type {
+  AdminCounts,
   AgentDecisionInput,
   AgentDecisionRow,
   CandidateRow,
   DbStats,
   DeliveryInput,
+  DeliveryRow,
   EvalRow,
   FeedbackApplication,
   NewsRow,
@@ -32,6 +34,8 @@ export interface AgentDb {
   insertPurchases(purchases: readonly Purchase[]): Awaitable<number>;
   allPurchasesForIssuer(issuerCik: string): Awaitable<Purchase[]>;
   purchasesForOwner(ownerCik: string, issuerCik: string): Awaitable<Purchase[]>;
+  recentPurchases(limit?: number): Awaitable<Purchase[]>;
+  searchPurchases(query: string, limit?: number): Awaitable<Purchase[]>;
 
   insertSignal(
     event: SignalEvent,
@@ -54,6 +58,7 @@ export interface AgentDb {
 
   recordDelivery(input: DeliveryInput): Awaitable<void>;
   deliveredChunks(eventId: string, channel?: string): Awaitable<number[]>;
+  deliveryRows(limit?: number): Awaitable<DeliveryRow[]>;
 
   upsertEvals(rows: readonly EvalRow[]): Awaitable<number>;
   evalsForEvent(eventId: string): Awaitable<EvalRow[]>;
@@ -117,6 +122,9 @@ export interface AgentDb {
     min: number;
     max: number;
   }): Awaitable<FeedbackApplication>;
+
+  adminCounts(): Awaitable<AdminCounts>;
+  forgetSeenFilings(accessions: readonly string[]): Awaitable<number>;
 
   stats(): Awaitable<DbStats>;
   ping(): Awaitable<boolean>;

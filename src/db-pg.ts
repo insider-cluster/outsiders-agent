@@ -13,11 +13,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
 
 import type {
+  AdminCounts,
   AgentDecisionInput,
   AgentDecisionRow,
   CandidateRow,
   DbStats,
   DeliveryInput,
+  DeliveryRow,
   EvalRow,
   FeedbackApplication,
   NewsRow,
@@ -53,6 +55,11 @@ function num(value: unknown): number {
 
 function nullableNum(value: unknown): number | null {
   return value === null || value === undefined ? null : Number(value);
+}
+
+/** Escape LIKE metacharacters with `!` so user input stays literal. */
+function likePattern(value: string): string {
+  return `%${value.replace(/[!%_]/g, "!$&")}%`;
 }
 
 function purchaseId(purchase: Purchase): string {
@@ -450,6 +457,35 @@ export class PostgresDb implements AgentDb {
     return rows.map((row) => this.mapPurchase(row));
   }
 
+  async recentPurchases(limit = 20): Promise<Purchase[]> {
+    const rows = await this.runner.all(
+      "SELECT * FROM purchases ORDER BY trade_date DESC, filed DESC, created_at DESC LIMIT ?",
+      [limit],
+    );
+    return rows.map((row) => this.mapPurchase(row));
+  }
+
+  async searchPurchases(query: string, limit = 100): Promise<Purchase[]> {
+    const term = query.trim();
+    if (!term) return this.recentPurchases(limit);
+    const pattern = likePattern(term);
+    const rows = await this.runner.all(
+      `
+        SELECT * FROM purchases
+        WHERE ticker ILIKE ? ESCAPE '!'
+           OR issuer_name ILIKE ? ESCAPE '!'
+           OR owner_name ILIKE ? ESCAPE '!'
+           OR role ILIKE ? ESCAPE '!'
+           OR officer_title ILIKE ? ESCAPE '!'
+           OR accession ILIKE ? ESCAPE '!'
+        ORDER BY trade_date DESC, filed DESC, created_at DESC
+        LIMIT ?
+      `,
+      [pattern, pattern, pattern, pattern, pattern, pattern, limit],
+    );
+    return rows.map((row) => this.mapPurchase(row));
+  }
+
   // ------------------------------------------------------------------ signals
 
   async insertSignal(
@@ -626,6 +662,23 @@ export class PostgresDb implements AgentDb {
       [eventId, channel],
     );
     return rows.map((row) => num(row["chunk_index"]));
+  }
+
+  async deliveryRows(limit = 200): Promise<DeliveryRow[]> {
+    const rows = await this.runner.all(
+      "SELECT * FROM deliveries ORDER BY updated_at DESC LIMIT ?",
+      [limit],
+    );
+    return rows.map((row) => ({
+      eventId: str(row["event_id"]),
+      channel: str(row["channel"]),
+      chunkIndex: num(row["chunk_index"]),
+      status: str(row["status"]) as DeliveryRow["status"],
+      messageId: row["message_id"] === null ? null : str(row["message_id"]),
+      attempts: num(row["attempts"]),
+      lastError: row["last_error"] === null ? null : str(row["last_error"]),
+      updatedAt: str(row["updated_at"]),
+    }));
   }
 
   // -------------------------------------------------------------------- evals
@@ -1098,7 +1151,85 @@ export class PostgresDb implements AgentDb {
     });
   }
 
+  async forgetSeenFilings(accessions: readonly string[]): Promise<number> {
+    const unique = [...new Set(accessions.filter(Boolean))];
+    if (unique.length === 0) return 0;
+    return this.transaction(async (tx) => {
+      let removed = 0;
+      for (let offset = 0; offset < unique.length; offset += 500) {
+        const batch = unique.slice(offset, offset + 500);
+        const placeholders = batch.map(() => "?").join(", ");
+        removed += await tx.run(
+          `DELETE FROM seen_filings WHERE accession IN (${placeholders})`,
+          batch,
+        );
+      }
+      return removed;
+    });
+  }
+
   // -------------------------------------------------------------------- stats
+
+  async adminCounts(): Promise<AdminCounts> {
+    const candidates = await this.runner.all(
+      "SELECT status, COUNT(*) AS count FROM candidates GROUP BY status",
+    );
+    const decisions = await this.runner.all(
+      "SELECT stage, action, COUNT(*) AS count FROM agent_decisions GROUP BY stage, action",
+    );
+    const deliveries = await this.runner.all(
+      "SELECT status, COUNT(*) AS count FROM deliveries GROUP BY status",
+    );
+    const signals = await this.runner.all(
+      "SELECT status, COUNT(*) AS count FROM signals GROUP BY status",
+    );
+    const purchases = await this.runner.get(
+      `
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS last_7d,
+        MAX(trade_date) AS last_trade_date
+      FROM purchases
+    `,
+      [new Date(Date.now() - 7 * 86_400_000).toISOString()],
+    );
+    const lastCandidate = await this.runner.get(
+      "SELECT MAX(created_at) AS last_at FROM candidates",
+    );
+    const lastDecision = await this.runner.get(
+      "SELECT MAX(created_at) AS last_at FROM agent_decisions",
+    );
+
+    const countMap = (rows: Row[], key: string[]): Record<string, number> => {
+      const map: Record<string, number> = {};
+      for (const row of rows) {
+        const name = key.map((part) => str(row[part])).join(":");
+        map[name] = num(row["count"]);
+      }
+      return map;
+    };
+
+    return {
+      candidates: countMap(candidates, ["status"]),
+      decisions: countMap(decisions, ["stage", "action"]),
+      deliveries: countMap(deliveries, ["status"]),
+      signals: countMap(signals, ["status"]),
+      purchases: num(purchases?.["total"]),
+      purchasesLast7d: num(purchases?.["last_7d"]),
+      lastPurchaseTradeDate:
+        purchases?.["last_trade_date"] === null || purchases?.["last_trade_date"] === undefined
+          ? null
+          : str(purchases["last_trade_date"]),
+      lastCandidateAt:
+        lastCandidate?.["last_at"] === null || lastCandidate?.["last_at"] === undefined
+          ? null
+          : str(lastCandidate["last_at"]),
+      lastDecisionAt:
+        lastDecision?.["last_at"] === null || lastDecision?.["last_at"] === undefined
+          ? null
+          : str(lastDecision["last_at"]),
+    };
+  }
 
   async stats(): Promise<DbStats> {
     const row = await this.runner.get(`

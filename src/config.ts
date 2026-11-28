@@ -44,6 +44,14 @@ export interface ConnectorConfig {
   gatewayUrl: string;
 }
 
+export interface AdminConfig {
+  /** Empty password means the admin surface is disabled. */
+  user: string;
+  password: string;
+  captureMaxDays: number;
+  captureMaxDocumentsPerDay: number;
+}
+
 export interface AgentConfig {
   enabled: boolean;
   triageTopK: number;
@@ -187,6 +195,22 @@ const schema = z
           'SEC_USER_AGENT is required when MOCK_MODE=false. Use a real name and email, for example "Outsiders Agent alberto@example.com".',
       });
     }
+    if (env.ADMIN_PASSWORD.length > 0) {
+      if (env.ADMIN_PASSWORD.length < 8) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["ADMIN_PASSWORD"],
+          message: "ADMIN_PASSWORD must be at least 8 characters. Leave it empty to disable /admin.",
+        });
+      }
+      if (env.ADMIN_USER.trim().length === 0) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["ADMIN_USER"],
+          message: "ADMIN_USER cannot be empty when ADMIN_PASSWORD is set.",
+        });
+      }
+    }
   });
 
 type Parsed = z.infer<typeof schema>;
@@ -249,6 +273,21 @@ function buildConfig(env: Parsed): AppConfig {
       learningRate: env.AGENT_LEARNING_RATE,
       weightMin: env.AGENT_WEIGHT_MIN,
       weightMax: env.AGENT_WEIGHT_MAX,
+    },
+    admin: {
+      user: env.ADMIN_USER.trim() || "admin",
+      password: env.ADMIN_PASSWORD,
+      captureMaxDays: env.ADMIN_CAPTURE_MAX_DAYS,
+      captureMaxDocumentsPerDay: env.ADMIN_CAPTURE_MAX_DOCUMENTS_PER_DAY,
+    },
+    jobs: {
+      schedulerEnabled: env.SCHEDULER_ENABLED,
+      evalOnPoll: env.EVAL_ON_POLL,
+      pollSecret: env.POLL_SECRET,
+      publicBaseUrl: trimSlash(env.PUBLIC_BASE_URL),
+      edgarMaxDocumentsPerPoll: env.EDGAR_MAX_DOCUMENTS_PER_POLL,
+      edgarMaxPages: env.EDGAR_MAX_PAGES,
+      evalBatchSize: env.EVAL_BATCH_SIZE,
     },
     telegram: {
       botToken: env.TELEGRAM_BOT_TOKEN,

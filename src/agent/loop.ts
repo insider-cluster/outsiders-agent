@@ -69,8 +69,57 @@ export interface SchedulerStatus {
   running: boolean;
   interval_seconds: number;
   last_run_at: string | null;
+  /** Optional for embedders that build a scheduler stub in tests. */
+  last_poll_at?: string | null;
   polls: number;
   last_error: string | null;
+  edgar_configured?: boolean;
+  mock_mode?: boolean;
+  last_summary?: RunSummary | null;
+}
+
+export interface BackfillOptions {
+  from: string;
+  to: string;
+  maxDocumentsPerDay: number;
+  force?: boolean;
+  deliver?: boolean;
+}
+
+export interface BackfillDay {
+  day: string;
+  index_rows: number;
+  form4_filings: number;
+  documents: number;
+  purchases: number;
+  new_candidates: number;
+  new_signals: number;
+  duplicates: number;
+  delivered: number;
+  skipped: boolean;
+  error: string | null;
+}
+
+export interface BackfillProgress {
+  totalDays: number;
+  completedDays: number;
+  currentDay: string | null;
+  result: BackfillDay | null;
+}
+
+export interface BackfillResult {
+  from: string;
+  to: string;
+  days: BackfillDay[];
+  totals: RunSummary;
+  cancelled: boolean;
+  started_at: string;
+  finished_at: string;
+}
+
+export interface BackfillHooks {
+  onProgress?: (progress: BackfillProgress) => void;
+  isCancelled?: () => boolean;
 }
 
 function emptySummary(skipped = false): RunSummary {
@@ -91,6 +140,40 @@ function emptySummary(skipped = false): RunSummary {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isRealIsoDay(value: string): boolean {
+  const time = Date.parse(`${value}T00:00:00.000Z`);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+
+/** Inclusive UTC day list for a validated YYYY-MM-DD range. */
+export function enumerateCaptureDays(from: string, to: string): string[] {
+  if (!ISO_DATE.test(from) || !ISO_DATE.test(to)) return [];
+  if (!isRealIsoDay(from) || !isRealIsoDay(to)) return [];
+  const start = Date.parse(`${from}T00:00:00.000Z`);
+  const end = Date.parse(`${to}T00:00:00.000Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) return [];
+  const days: string[] = [];
+  for (let cursor = start; cursor <= end; cursor += 86_400_000) {
+    days.push(new Date(cursor).toISOString().slice(0, 10));
+  }
+  return days;
+}
+
+function mergeSummary(target: RunSummary, source: RunSummary): void {
+  target.purchases += source.purchases;
+  target.newCandidates += source.newCandidates;
+  target.newSignals += source.newSignals;
+  target.duplicates += source.duplicates;
+  target.delivered += source.delivered;
+  target.deliveryFailures += source.deliveryFailures;
+  target.evaluated += source.evaluated;
+  target.triaged += source.triaged;
+  target.feedbackApplied += source.feedbackApplied;
+  target.errors.push(...source.errors);
 }
 
 function templateExplanation(event: SignalEvent): string {
@@ -247,66 +330,190 @@ export class AgentLoop {
       return emptySummary(true);
     }
     this.running = true;
-    const summary = emptySummary();
     try {
-      // Drain candidates left pending by a previous cycle before the new batch.
-      if (this.config.agent.enabled) await this.drainTriageInto(summary);
-
-      const relevant = purchases.filter(
-        (purchase) => isPurchaseRecord(purchase) && purchase.issuerCik,
-      );
-      summary.purchases = relevant.length;
-      const groups = new Map<string, Purchase[]>();
-      for (const purchase of relevant) {
-        const key = purchase.accession || `accessionless:${purchase.ownerCik}:${purchase.tradeDate}`;
-        const group = groups.get(key);
-        if (group) group.push(purchase);
-        else groups.set(key, [purchase]);
-      }
-
-      for (const [groupKey, group] of groups) {
-        const first = group[0];
-        if (!first) continue;
-        const accession = first.accession;
-        if (await this.db.hasSeenFiling(accession || groupKey)) {
-          summary.duplicates += group.length;
-          continue;
-        }
-        await this.db.insertPurchases(group);
-        const ordered = [...group].sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
-        for (const purchase of ordered) {
-          try {
-            await this.processPurchase(purchase, summary, options);
-          } catch (error) {
-            const message = messageOf(error);
-            summary.errors.push(message);
-            this.logger.error("purchase processing failed", {
-              accession: purchase.accession,
-              error: message,
-            });
-          }
-        }
-        if (accession) {
-          await this.db.markSeenFilings([
-            { accession, formType: "4", filed: first.filed },
-          ]);
-        } else {
-          await this.db.markSeenFilings([
-            { accession: groupKey, formType: "4", filed: first.filed },
-          ]);
-        }
-      }
-
-      if (!options.synthetic) {
-        summary.evaluated += await this.evaluateRecent();
-      }
-      if (this.config.agent.enabled) await this.drainTriageInto(summary);
-      await this.applyFeedbackInto(summary);
-      return summary;
+      return await this.processBatch(purchases, options);
     } finally {
       this.running = false;
       this.lastRunAt = new Date().toISOString();
     }
+  }
+
+  /**
+   * Replay a closed date range from the EDGAR daily index. The running flag is
+   * held for the whole range so the live poller cannot interleave. Delivery is
+   * opt-in: by default historical alerts are recorded as skipped, not sent.
+   */
+  async runBackfill(
+    options: BackfillOptions,
+    hooks: BackfillHooks = {},
+  ): Promise<BackfillResult> {
+    if (this.config.mockMode) {
+      throw new Error("backfill non disponibile in mock mode: il poller EDGAR è disattivato");
+    }
+    if (!this.edgar) {
+      throw new Error("EDGAR client is not configured: imposta SEC_USER_AGENT");
+    }
+    if (this.running) {
+      throw new Error("agent loop is already running, riprova quando il ciclo corrente termina");
+    }
+    const days = enumerateCaptureDays(options.from, options.to);
+    if (days.length === 0) {
+      throw new Error("intervallo date non valido");
+    }
+
+    this.running = true;
+    const startedAt = new Date().toISOString();
+    const totals = emptySummary();
+    const results: BackfillDay[] = [];
+    let cancelled = false;
+
+    try {
+      for (const day of days) {
+        if (hooks.isCancelled?.()) {
+          cancelled = true;
+          break;
+        }
+        hooks.onProgress?.({
+          totalDays: days.length,
+          completedDays: results.length,
+          currentDay: day,
+          result: null,
+        });
+
+        let dayResult: BackfillDay;
+        try {
+          const batch = await this.edgar.captureDay(
+            new Date(`${day}T00:00:00.000Z`),
+            options.maxDocumentsPerDay,
+          );
+          if (options.force) {
+            await this.db.forgetSeenFilings(batch.filings.map((filing) => filing.accession));
+          }
+          const summary = await this.processBatch(batch.purchases, {
+            synthetic: false,
+            deliver: options.deliver === true,
+          });
+          mergeSummary(totals, summary);
+          dayResult = {
+            day,
+            index_rows: batch.indexRows,
+            form4_filings: batch.form4Filings,
+            documents: batch.documents,
+            purchases: batch.purchases.length,
+            new_candidates: summary.newCandidates,
+            new_signals: summary.newSignals,
+            duplicates: summary.duplicates,
+            delivered: summary.delivered,
+            skipped: options.deliver !== true && summary.newSignals > 0,
+            error: summary.errors.length > 0 ? summary.errors.join("; ") : null,
+          };
+        } catch (error) {
+          const message = messageOf(error);
+          totals.errors.push(`${day}: ${message}`);
+          dayResult = {
+            day,
+            index_rows: 0,
+            form4_filings: 0,
+            documents: 0,
+            purchases: 0,
+            new_candidates: 0,
+            new_signals: 0,
+            duplicates: 0,
+            delivered: 0,
+            skipped: false,
+            error: message,
+          };
+          this.logger.warn("backfill day failed", { day, error: message });
+        }
+        results.push(dayResult);
+        hooks.onProgress?.({
+          totalDays: days.length,
+          completedDays: results.length,
+          currentDay: day,
+          result: dayResult,
+        });
+      }
+    } finally {
+      this.running = false;
+      this.lastRunAt = new Date().toISOString();
+    }
+
+    const finishedAt = new Date().toISOString();
+    this.logger.info("backfill finished", {
+      from: options.from,
+      to: options.to,
+      days: results.length,
+      purchases: totals.purchases,
+      candidates: totals.newCandidates,
+      signals: totals.newSignals,
+      cancelled,
+    });
+    return {
+      from: options.from,
+      to: options.to,
+      days: results,
+      totals,
+      cancelled,
+      started_at: startedAt,
+      finished_at: finishedAt,
+    };
+  }
+
+  private async processBatch(
+    purchases: readonly Purchase[],
+    options: ProcessOptions = {},
+  ): Promise<RunSummary> {
+    const summary = emptySummary();
+    // Drain candidates left pending by a previous cycle before the new batch.
+    if (this.config.agent.enabled) await this.drainTriageInto(summary, options);
+
+    const relevant = purchases.filter(
+      (purchase) => isPurchaseRecord(purchase) && purchase.issuerCik,
+    );
+    summary.purchases = relevant.length;
+    const groups = new Map<string, Purchase[]>();
+    for (const purchase of relevant) {
+      const key = purchase.accession || `accessionless:${purchase.ownerCik}:${purchase.tradeDate}`;
+      const group = groups.get(key);
+      if (group) group.push(purchase);
+      else groups.set(key, [purchase]);
+    }
+
+    for (const [groupKey, group] of groups) {
+      const first = group[0];
+      if (!first) continue;
+      const accession = first.accession;
+      if (await this.db.hasSeenFiling(accession || groupKey)) {
+        summary.duplicates += group.length;
+        continue;
+      }
+      await this.db.insertPurchases(group);
+      const ordered = [...group].sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
+      for (const purchase of ordered) {
+        try {
+          await this.processPurchase(purchase, summary, options);
+        } catch (error) {
+          const message = messageOf(error);
+          summary.errors.push(message);
+          this.logger.error("purchase processing failed", {
+            accession: purchase.accession,
+            error: message,
+          });
+        }
+      }
+      if (accession) {
+        await this.db.markSeenFilings([{ accession, formType: "4", filed: first.filed }]);
+      } else {
+        await this.db.markSeenFilings([{ accession: groupKey, formType: "4", filed: first.filed }]);
+      }
+    }
+
+    if (!options.synthetic && this.config.jobs.evalOnPoll) {
+      summary.evaluated += await this.evaluateRecent();
+    }
+    if (this.config.agent.enabled) await this.drainTriageInto(summary, options);
+    await this.applyFeedbackInto(summary);
+    return summary;
   }
 
   private async decide(

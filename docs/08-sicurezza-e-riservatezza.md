@@ -23,6 +23,7 @@ riscritta prima del lancio.
 
 Sono segreti:
 
+- `ADMIN_PASSWORD`;
 - `TELEGRAM_BOT_TOKEN`;
 - `LLM_API_KEY`;
 - `EXA_API_KEY`;
@@ -61,13 +62,24 @@ personali, ma il canale diventa un'anteprima gratuita. È accettabile per il dem
 Se in futuro il contenuto sarà a pagamento, la URL deve tornare privata o essere
 protetta da autenticazione.
 
-La pagina è read-only. Non ci sono form, upload, login o endpoint che scrivono.
-L'unico input è il filtro `ticker` e `kind`, passato a query parametrizzate.
+La status page pubblica è read-only. Non ci sono form, upload, login o endpoint
+che scrivono. L'unico input è il filtro `ticker` e `kind`, passato a query
+parametrizzate.
+
+La console `/admin` è separata e protetta da HTTP Basic con `ADMIN_USER` e
+`ADMIN_PASSWORD`. Se `ADMIN_PASSWORD` è vuota, sia la pagina sia le API
+`/api/admin/*` rispondono `503`: non esiste un default aperto. Il confronto delle
+credenziali usa hash e `timingSafeEqual`. Le API admin espongono contatori,
+motivazioni e testo dei messaggi, mai token, URL di gateway o variabili
+d'ambiente. Il replay storico è l'unica azione di scrittura: richiede
+autenticazione, è serializzato con lo scheduler e non invia su Telegram se
+`deliver` non è esplicito.
 
 ### XSS
 
-La status page costruisce il DOM con `textContent`, non con `innerHTML`. I link
-SEC vengono accettati solo se iniziano con `https://www.sec.gov/`. La
+Status page e console admin costruiscono il DOM con `textContent`, non con
+`innerHTML`. I link SEC vengono accettati solo se iniziano con
+`https://www.sec.gov/`. La
 Content-Security-Policy blocca risorse esterne e limita script e stili
 all'origine, con `unsafe-inline` necessario per il file unico.
 

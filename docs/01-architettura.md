@@ -45,7 +45,7 @@ Due requisiti guidano l'architettura:
                     │ eval/returns.ts ──▶ agent/weights.ts    │
                     │      │                                  │
                     │      ▼                                  │
-                    │ Hono: /, /healthz, /api/*, SSE          │
+                    │ Hono: /, /admin, /healthz, /api/*, SSE  │
                     └─────────────────────────────────────┘
                                       │
                                       ▼
@@ -58,7 +58,7 @@ Due requisiti guidano l'architettura:
 |---|---|
 | `main.ts` | composizione: config, database, connettori, server, scheduler, shutdown |
 | `config.ts` | lettura e validazione dell'ambiente con Zod |
-| `server.ts` | app Hono, API JSON, status page, SSE, adapter `node:http` |
+| `server.ts` | app Hono, API JSON, status page, console admin, SSE, adapter `node:http` |
 | `db.ts` | schema e query SQLite con `node:sqlite` |
 | `db-pg.ts` | schema e query Supabase Postgres con `pg` |
 | `db-factory.ts` | scelta del backend SQLite/Postgres |

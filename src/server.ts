@@ -6,6 +6,7 @@
  * public SEC-derived signals, never configuration values or credentials.
  */
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
@@ -16,23 +17,38 @@ import type { AgentDb } from "./db-interface.ts";
 import type { ConnectorSet } from "./connectors/base.ts";
 import type { SignalBus } from "./bus.ts";
 import type { AgentLoop } from "./agent/loop.ts";
+import type { AgentJobs, TriggerReason } from "./agent/jobs.ts";
 import type { LlmClient } from "./agent/llm.ts";
+import type { TelegramCommands, TelegramUpdate } from "./connectors/telegram-commands.ts";
 import type { Logger } from "./logger.ts";
-import type { SignalEvent } from "./rules/types.ts";
+import type { CandidateStatus, SignalEvent } from "./rules/types.ts";
 import { applyFeedback } from "./agent/weights.ts";
+import { formatEvent } from "./connectors/telegram.ts";
+import { CaptureError, CaptureJobManager } from "./admin/capture-job.ts";
+import { buildDiagnostics } from "./admin/diagnostics.ts";
 
 export const SERVICE_NAME = "outsiders-agent";
 export const SERVICE_VERSION = "0.1.0";
 
 const FALLBACK_HTML = `<!doctype html><html lang="it"><meta charset="utf-8"><title>Outsiders</title><body><h1>Outsiders</h1><p>Status page non trovata nel build. Esegui npm run build.</p></body></html>`;
 
-const FALLBACK_FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#07110f"/><rect x="8" y="8" width="48" height="48" rx="14" fill="#f2b35d"/><circle cx="32" cy="33" r="12.5" fill="none" stroke="#07110f" stroke-width="8"/></svg>`;
+const FALLBACK_ADMIN_HTML = `<!doctype html><html lang="it"><meta charset="utf-8"><title>Outsiders Admin</title><body><h1>Outsiders Admin</h1><p>Pagina admin non trovata nel build. Esegui npm run build.</p></body></html>`;
+
+const FALLBACK_FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="15" fill="#0a1815"/><g stroke="#6fd3a2" stroke-width="3" stroke-linecap="round"><path d="M13.5 46 29 38"/><path d="M22.5 50.5 29 38.4"/><path d="M23.5 38.5 29 38"/></g><circle cx="13.5" cy="46" r="4.1" fill="#f2b35d"/><circle cx="22.5" cy="50.5" r="3.3" fill="#f2b35d"/><circle cx="23.5" cy="38.5" r="3" fill="#f2b35d"/><path d="M31 35.5 44.5 22" fill="none" stroke="#f2b35d" stroke-width="8.4" stroke-linecap="round"/><path d="M53.5 12.5 50.2 26.4 39 15.4Z" fill="#f2b35d"/></svg>`;
 
 function loadIndexHtml(): string {
   try {
     return readFileSync(new URL("./web/index.html", import.meta.url), "utf8");
   } catch {
     return FALLBACK_HTML;
+  }
+}
+
+function loadAdminHtml(): string {
+  try {
+    return readFileSync(new URL("./web/admin.html", import.meta.url), "utf8");
+  } catch {
+    return FALLBACK_ADMIN_HTML;
   }
 }
 
@@ -83,9 +99,40 @@ export function createApp(deps: AppDeps): Hono {
     );
   });
 
+  // The admin surface owns mutations (historical replay), so it is protected
+  // before anything else, including its HTML shell.
+  app.use("/admin", async (c, next) => {
+    if (!adminEnabled) {
+      return c.text("Admin disabilitata: imposta ADMIN_PASSWORD nel file .env.", 503);
+    }
+    const auth = parseBasicAuth(c.req.header("authorization"));
+    if (!auth || auth.user !== config.admin.user || !equalSecret(auth.password, config.admin.password)) {
+      c.header("WWW-Authenticate", ADMIN_REALM);
+      return c.text("Autenticazione richiesta.", 401);
+    }
+    await next();
+  });
+
+  app.use("/api/admin/*", async (c, next) => {
+    if (!adminEnabled) {
+      return c.json({ error: "admin_disabled", detail: "ADMIN_PASSWORD is not set" }, 503);
+    }
+    const auth = parseBasicAuth(c.req.header("authorization"));
+    if (!auth || auth.user !== config.admin.user || !equalSecret(auth.password, config.admin.password)) {
+      c.header("WWW-Authenticate", ADMIN_REALM);
+      return c.json({ error: "unauthorized" }, 401);
+    }
+    await next();
+  });
+
   app.get("/", (c) => {
     c.header("Cache-Control", "no-store");
     return c.html(indexHtml);
+  });
+
+  app.get("/admin", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.html(adminHtml);
   });
 
   app.get("/favicon.svg", (c) => {
@@ -219,6 +266,176 @@ export function createApp(deps: AppDeps): Hono {
       })),
       generated_at: new Date().toISOString(),
     });
+  });
+
+  app.get("/api/admin/overview", async (c) => {
+    const [stats, counts, lastRejections, purchases] = await Promise.all([
+      db.stats(),
+      db.adminCounts(),
+      db.listDecisions(8, { stage: "triage", action: "rejected" }),
+      db.recentPurchases(100),
+    ]);
+    const scheduler = loop.schedulerStatus();
+    const jobSnapshot = jobs?.snapshot() ?? null;
+    const connectorStatuses = connectors.statuses();
+    const diagnostics = buildDiagnostics({
+      config,
+      stats,
+      counts,
+      scheduler,
+      jobs: jobSnapshot,
+      connectors: connectorStatuses,
+      llm,
+      lastRejections,
+    });
+    return c.json({
+      service: SERVICE_NAME,
+      version: SERVICE_VERSION,
+      mock_mode: config.mockMode,
+      uptime_seconds: Math.round((Date.now() - startedAt) / 1000),
+      timestamp: new Date().toISOString(),
+      scheduler,
+      jobs: jobSnapshot,
+      stats,
+      counts,
+      connectors: connectorStatuses,
+      llm: {
+        enabled: llm.enabled,
+        provider: llm.provider,
+        detail: llm.statusText,
+      },
+      thresholds: {
+        rules: config.rules,
+        agent: config.agent,
+        capture_max_days: config.admin.captureMaxDays,
+        capture_max_documents_per_day: config.admin.captureMaxDocumentsPerDay,
+      },
+      recent_purchases: purchases,
+      last_rejections: lastRejections,
+      diagnostics,
+      capture: capture.status(),
+    });
+  });
+
+  app.get("/api/admin/purchases", async (c) => {
+    const limit = clampLimit(c.req.query("limit"));
+    const query = (c.req.query("q") ?? "").trim().slice(0, 120);
+    const purchases = query
+      ? await db.searchPurchases(query, limit)
+      : await db.recentPurchases(limit);
+    return c.json({
+      purchases,
+      count: purchases.length,
+      query,
+      generated_at: new Date().toISOString(),
+    });
+  });
+
+  app.get("/api/admin/messages", async (c) => {
+    const limit = clampLimit(c.req.query("limit"));
+    const signals = await db.listSignals(limit);
+    const deliveries = await db.deliveryRows(limit * 8);
+    const byEvent = new Map<string, typeof deliveries>();
+    for (const row of deliveries) {
+      const bucket = byEvent.get(row.eventId);
+      if (bucket) bucket.push(row);
+      else byEvent.set(row.eventId, [row]);
+    }
+    const messages = signals.map((signal) => {
+      let text = "";
+      try {
+        text = formatEvent(signal);
+      } catch {
+        text = signal.summary;
+      }
+      return {
+        event_id: signal.event_id,
+        ticker: signal.ticker,
+        issuer_name: signal.issuer_name,
+        priority: signal.priority,
+        status: signal.status ?? "alert",
+        score: signal.score,
+        generated_at: signal.generated_at,
+        sec_url: signal.sec_url,
+        text,
+        deliveries: (byEvent.get(signal.event_id) ?? []).map((row) => ({
+          channel: row.channel,
+          chunk_index: row.chunkIndex,
+          status: row.status,
+          message_id: row.messageId,
+          attempts: row.attempts,
+          last_error: row.lastError,
+          updated_at: row.updatedAt,
+        })),
+      };
+    });
+    return c.json({
+      messages,
+      count: messages.length,
+      generated_at: new Date().toISOString(),
+    });
+  });
+
+  app.get("/api/admin/candidates", async (c) => {
+    const limit = clampLimit(c.req.query("limit"));
+    const raw = c.req.query("status")?.trim();
+    const allowed: readonly CandidateStatus[] = [
+      "pending",
+      "selected",
+      "rejected",
+      "alert",
+      "watchlist",
+      "silence",
+    ];
+    if (raw && !allowed.includes(raw as CandidateStatus)) {
+      return c.json({ error: "invalid_status" }, 400);
+    }
+    const candidates = await db.listCandidates(raw as CandidateStatus | undefined, limit);
+    const counts = await db.adminCounts();
+    return c.json({
+      candidates: candidates.map((candidate) => ({
+        event_id: candidate.eventId,
+        ticker: candidate.event.ticker,
+        issuer_name: candidate.event.issuer_name,
+        kind: candidate.event.kind,
+        status: candidate.status,
+        base_score: candidate.baseScore,
+        weighted_score: candidate.weightedScore,
+        reason_codes: candidate.reasonCodes,
+        reasons: candidate.event.reasons,
+        created_at: candidate.createdAt,
+        updated_at: candidate.updatedAt,
+        sec_url: candidate.event.sec_url,
+      })),
+      counts: counts.candidates,
+      count: candidates.length,
+      generated_at: new Date().toISOString(),
+    });
+  });
+
+  app.get("/api/admin/capture", (c) => c.json(capture.status()));
+
+  app.post("/api/admin/capture/cancel", (c) => c.json(capture.cancel()));
+
+  app.post("/api/admin/capture", async (c) => {
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = (await c.req.json()) as unknown;
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      body = {};
+    }
+    try {
+      const snapshot = capture.start(body);
+      return c.json(snapshot, 202);
+    } catch (error) {
+      if (error instanceof CaptureError) {
+        return c.json({ error: error.code, detail: error.message }, error.status);
+      }
+      throw error;
+    }
   });
 
   app.get("/api/events", () => {
