@@ -274,22 +274,37 @@ class PgQueryable {
 export class PostgresDb implements AgentDb {
   private readonly pool: Pool;
   private readonly runner: PgQueryable;
+  private readonly logger: Logger;
 
-  private constructor(connectionString: string) {
+  private constructor(connectionString: string, logger: Logger) {
+    this.logger = logger;
     this.pool = new Pool({
       connectionString,
       max: 5,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
+      keepAlive: true,
       application_name: "outsiders-agent",
       options: "-c search_path=outsiders_agent,public",
       ssl: { rejectUnauthorized: false },
+    });
+    this.pool.on("error", (error) => {
+      this.logger.warn("postgres pool error", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+    this.pool.on("connect", (client) => {
+      client.on("error", (error) => {
+        this.logger.warn("postgres client error", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
     });
     this.runner = new PgQueryable(this.pool);
   }
 
   static async open(connectionString: string, logger: Logger): Promise<PostgresDb> {
-    const db = new PostgresDb(connectionString);
+    const db = new PostgresDb(connectionString, logger);
     try {
       await db.pool.query(PG_SCHEMA);
       await db.pool.query(
