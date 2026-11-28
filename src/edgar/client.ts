@@ -32,6 +32,15 @@ export interface IndexRow {
   file: string;
 }
 
+export interface DayCapture {
+  day: string;
+  indexRows: number;
+  form4Filings: number;
+  documents: number;
+  filings: SecFiling[];
+  purchases: Purchase[];
+}
+
 export class SecError extends Error {
   readonly status: number | null;
 
@@ -189,8 +198,9 @@ export class SecClient {
   private async documentsToPurchases(
     filings: readonly SecFiling[],
     limit: number,
-  ): Promise<Purchase[]> {
+  ): Promise<{ purchases: Purchase[]; documents: number; filings: SecFiling[] }> {
     const purchases: Purchase[] = [];
+    const fetchedFilings: SecFiling[] = [];
     let fetched = 0;
     for (const filing of filings) {
       if (!FORM_TYPES.has(filing.form)) continue;
@@ -199,6 +209,7 @@ export class SecClient {
       fetched += 1;
       const text = await this.filing(this.filingUrl(filing.cik, filing.accession));
       if (!text) continue;
+      fetchedFilings.push(filing);
       purchases.push(
         ...parseForm4(text, {
           accession: filing.accession,
@@ -207,15 +218,27 @@ export class SecClient {
       );
     }
     this.logger.info("fetched Form 4 documents", { documents: fetched, records: purchases.length });
-    return purchases;
+    return { purchases, documents: fetched, filings: fetchedFilings };
   }
 
-  async pollLatest(limit = 20): Promise<Purchase[]> {
-    const filings = await this.latestFilings();
-    return this.documentsToPurchases(filings, limit);
+  async pollLatest(limit = 20, maxPages = 10): Promise<Purchase[]> {
+    const filings: SecFiling[] = [];
+    const pages = Math.max(1, Math.min(maxPages, 100));
+    for (let page = 0; page < pages; page += 1) {
+      const batch = await this.latestFilings(page * 100);
+      if (batch.length === 0) break;
+      filings.push(...batch);
+      if (batch.length < 100) break;
+    }
+    return (await this.documentsToPurchases(filings, limit)).purchases;
   }
 
-  async fetchDay(day: Date, limit = 200): Promise<Purchase[]> {
+  /**
+   * Capture a single historical day from the EDGAR daily index. Weekends and
+   * holidays return an empty batch because EDGAR has no index file for them.
+   */
+  async captureDay(day: Date, limit = 200): Promise<DayCapture> {
+    const stamp = day.toISOString().slice(0, 10);
     const rows = await this.dailyIndex(day);
     const filings: SecFiling[] = rows
       .filter((row) => FORM_TYPES.has(row.form))
@@ -226,7 +249,19 @@ export class SecClient {
         filed: row.date,
         href: `${BASE}${row.file}`,
       }));
-    return this.documentsToPurchases(filings, limit);
+    const result = await this.documentsToPurchases(filings, limit);
+    return {
+      day: stamp,
+      indexRows: rows.length,
+      form4Filings: filings.length,
+      documents: result.documents,
+      filings: result.filings,
+      purchases: result.purchases,
+    };
+  }
+
+  async fetchDay(day: Date, limit = 200): Promise<Purchase[]> {
+    return (await this.captureDay(day, limit)).purchases;
   }
 }
 

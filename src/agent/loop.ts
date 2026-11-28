@@ -204,7 +204,10 @@ export class AgentLoop {
           this.logger.error("initial triage drain failed", { error: messageOf(error) });
         }
       }
-      const purchases = await this.edgar.pollLatest(20);
+      const purchases = await this.edgar.pollLatest(
+        this.config.jobs.edgarMaxDocumentsPerPoll,
+        this.config.jobs.edgarMaxPages,
+      );
       return await this.processPurchases(purchases);
     } catch (error) {
       const message = messageOf(error);
