@@ -67,6 +67,8 @@ export interface AppDeps {
   connectors: ConnectorSet;
   llm: LlmClient;
   loop: AgentLoop;
+  jobs?: AgentJobs;
+  telegramCommands?: TelegramCommands;
   logger: Logger;
   startedAt?: number;
 }
@@ -77,15 +79,51 @@ function clampLimit(raw: string | undefined): number {
   return Math.max(1, Math.min(200, Math.trunc(parsed)));
 }
 
+function parseTriggerReason(value: unknown): TriggerReason | null {
+  return value === "external" || value === "internal" ? value : null;
+}
+
+function bearerToken(header: string | undefined): string {
+  if (!header) return "";
+  return header.replace(/^Bearer\s+/i, "").trim();
+}
+
+const ADMIN_REALM = 'Basic realm="Outsiders Admin", charset="UTF-8"';
+
+function digest(value: string): Buffer {
+  return createHash("sha256").update(value, "utf8").digest();
+}
+
+function equalSecret(provided: string, expected: string): boolean {
+  return timingSafeEqual(digest(provided), digest(expected));
+}
+
+function parseBasicAuth(header: string | undefined): { user: string; password: string } | null {
+  if (!header || !header.toLowerCase().startsWith("basic ")) return null;
+  try {
+    const decoded = Buffer.from(header.slice(6).trim(), "base64").toString("utf8");
+    const separator = decoded.indexOf(":");
+    if (separator < 0) return null;
+    return { user: decoded.slice(0, separator), password: decoded.slice(separator + 1) };
+  } catch {
+    return null;
+  }
+}
+
 function sseFrame(event: string, data: unknown): Uint8Array {
   return new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
 export function createApp(deps: AppDeps): Hono {
   const { config, db, bus, connectors, llm, loop, logger } = deps;
+  const jobs = deps.jobs;
+  const telegramCommands = deps.telegramCommands;
   const startedAt = deps.startedAt ?? Date.now();
   const indexHtml = loadIndexHtml();
+  const adminHtml = loadAdminHtml();
   const favicon = loadFavicon();
+  const capture = new CaptureJobManager({ config, loop, logger });
+  const adminEnabled = config.admin.password.length > 0;
   const app = new Hono();
 
   app.use("*", async (c, next) => {
@@ -164,11 +202,89 @@ export function createApp(deps: AppDeps): Hono {
         provider: llm.provider,
         detail: llm.statusText,
       },
+      prices: loop.priceStatus?.() ?? null,
       scheduler: loop.schedulerStatus(),
+      jobs: jobs?.snapshot() ?? null,
       sse_clients: bus.size,
       rules: config.rules,
       timestamp: new Date().toISOString(),
     });
+  });
+
+  app.post("/internal/poll", async (c) => {
+    if (!jobs) return c.json({ error: "jobs_not_configured" }, 503);
+    if (!config.jobs.pollSecret) return c.json({ error: "poll_not_configured" }, 503);
+    if (!equalSecret(bearerToken(c.req.header("authorization")), config.jobs.pollSecret)) {
+      return c.json({ error: "unauthorized" }, 401);
+    }
+
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = (await c.req.json()) as unknown;
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      body = {};
+    }
+    const reason =
+      parseTriggerReason(c.req.header("x-trigger-reason")) ??
+      parseTriggerReason(body["reason"]) ??
+      "external";
+    const result = await jobs.triggerPoll(reason);
+    return c.json(result, 202);
+  });
+
+  app.post("/internal/eval", async (c) => {
+    if (!jobs) return c.json({ error: "jobs_not_configured" }, 503);
+    if (!config.jobs.pollSecret) return c.json({ error: "poll_not_configured" }, 503);
+    if (!equalSecret(bearerToken(c.req.header("authorization")), config.jobs.pollSecret)) {
+      return c.json({ error: "unauthorized" }, 401);
+    }
+
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = (await c.req.json()) as unknown;
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      body = {};
+    }
+    const reason =
+      parseTriggerReason(c.req.header("x-trigger-reason")) ??
+      parseTriggerReason(body["reason"]) ??
+      "external";
+    const result = await jobs.triggerEval(reason);
+    return c.json(result, 202);
+  });
+
+  app.post("/telegram/webhook", async (c) => {
+    if (!telegramCommands || !config.telegram.webhookSecret) {
+      return c.json({ error: "webhook_not_configured" }, 404);
+    }
+    if (
+      !equalSecret(
+        c.req.header("x-telegram-bot-api-secret-token") ?? "",
+        config.telegram.webhookSecret,
+      )
+    ) {
+      return c.json({ error: "unauthorized" }, 401);
+    }
+
+    let update: TelegramUpdate;
+    try {
+      update = (await c.req.json()) as TelegramUpdate;
+    } catch {
+      return c.json({ error: "invalid_update" }, 400);
+    }
+
+    void telegramCommands.handleUpdate(update).catch((error: unknown) => {
+      logger.error("telegram webhook handler failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+    return c.json({ ok: true });
   });
 
   app.get("/api/signals", async (c) => {

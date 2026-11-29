@@ -62,6 +62,8 @@ export interface RunSummary {
 
 export interface ProcessOptions {
   synthetic?: boolean;
+  /** false records a skipped delivery instead of calling Telegram. */
+  deliver?: boolean;
 }
 
 export interface SchedulerStatus {
@@ -240,14 +242,22 @@ export class AgentLoop {
       running: this.running,
       interval_seconds: this.config.pollIntervalSeconds,
       last_run_at: this.lastRunAt,
+      last_poll_at: this.lastPollAt,
       polls: this.polls,
       last_error: this.lastError,
+      edgar_configured: this.edgar !== null,
+      mock_mode: this.config.mockMode,
+      last_summary: this.lastSummary,
     };
   }
 
   start(intervalMs = this.config.pollIntervalSeconds * 1000): void {
     if (this.config.mockMode) {
       this.logger.info("scheduler disabled in mock mode");
+      return;
+    }
+    if (!this.config.jobs.schedulerEnabled) {
+      this.logger.info("scheduler disabled by SCHEDULER_ENABLED=false");
       return;
     }
     if (this.timer) return;
@@ -274,25 +284,32 @@ export class AgentLoop {
     this.polls += 1;
     try {
       const summary = await this.runPoll();
+      this.lastSummary = summary;
       if (summary.errors.length > 0) {
         this.logger.warn("poll finished with errors", { errors: summary.errors });
       }
     } catch (error) {
       this.lastError = messageOf(error);
       this.logger.error("poll failed", { error: this.lastError });
+    } finally {
+      this.lastPollAt = new Date().toISOString();
     }
   }
 
   async runPoll(): Promise<RunSummary> {
     if (this.config.mockMode) {
       this.logger.debug("poll skipped in mock mode");
-      return emptySummary(true);
+      const summary = emptySummary(true);
+      this.lastSummary = summary;
+      return summary;
     }
     if (!this.edgar) {
       const message = "EDGAR client is not configured";
       this.lastError = message;
       this.logger.error(message);
-      return { ...emptySummary(), errors: [message] };
+      const summary = { ...emptySummary(), errors: [message] };
+      this.lastSummary = summary;
+      return summary;
     }
     try {
       // Drain candidates left pending by a previous cycle before fetching new
@@ -673,10 +690,11 @@ export class AgentLoop {
 
     await this.connectors.pinecone.remember(event);
 
-    const delivery = await this.deliverWithRetry(event);
+    const delivery =
+      options.deliver === false ? await this.skipDelivery(event) : await this.deliverWithRetry(event);
     if (delivery.ok) {
       summary.delivered += 1;
-    } else {
+    } else if (delivery.status === "failed") {
       summary.deliveryFailures += 1;
       if (delivery.error) summary.errors.push(`telegram: ${delivery.error}`);
     }
@@ -694,7 +712,7 @@ export class AgentLoop {
     summary.feedbackApplied += triage.feedbackApplied;
   }
 
-  private async drainTriage(): Promise<TriageSummary> {
+  private async drainTriage(options: ProcessOptions = {}): Promise<TriageSummary> {
     return triagePending({
       config: this.config,
       db: this.db,
@@ -703,13 +721,17 @@ export class AgentLoop {
       bus: this.bus,
       logger: this.logger,
       fetchImpl: this.fetchImpl,
-      deliver: (event) => this.deliverWithRetry(event),
+      deliver: (event) =>
+        options.deliver === false ? this.skipDelivery(event) : this.deliverWithRetry(event),
     });
   }
 
-  private async drainTriageInto(summary: RunSummary): Promise<void> {
+  private async drainTriageInto(
+    summary: RunSummary,
+    options: ProcessOptions = {},
+  ): Promise<void> {
     try {
-      this.mergeTriage(summary, await this.drainTriage());
+      this.mergeTriage(summary, await this.drainTriage(options));
     } catch (error) {
       const message = messageOf(error);
       summary.errors.push(`triage: ${message}`);
@@ -749,6 +771,29 @@ export class AgentLoop {
       this.running = false;
       this.lastRunAt = new Date().toISOString();
     }
+  }
+
+  /**
+   * Backfill replays historical filings without pretending they are new. The
+   * message is still recorded so the admin console shows why nothing was sent.
+   */
+  private async skipDelivery(event: SignalEvent): Promise<DeliveryResult> {
+    const detail = "backfill: invio Telegram disattivato";
+    await this.db.recordDelivery({
+      eventId: event.event_id,
+      channel: "telegram",
+      chunkIndex: 0,
+      status: "skipped",
+      error: detail,
+    });
+    return {
+      ok: false,
+      status: "skipped",
+      chunks: 1,
+      sent: 0,
+      messageIds: [],
+      error: detail,
+    };
   }
 
   private async deliverWithRetry(event: SignalEvent): Promise<DeliveryResult> {

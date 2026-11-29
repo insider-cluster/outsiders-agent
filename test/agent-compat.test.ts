@@ -62,6 +62,15 @@ test("agent configuration defaults are safe and mock-aware", () => {
   assert.equal(mock.agent.learningRate, 0.05);
   assert.equal(mock.agent.weightMin, 0.5);
   assert.equal(mock.agent.weightMax, 2);
+  assert.equal(mock.jobs.schedulerEnabled, true);
+  assert.equal(mock.jobs.evalOnPoll, true);
+  assert.equal(mock.jobs.pollSecret, "");
+  assert.equal(mock.jobs.publicBaseUrl, "");
+  assert.equal(mock.jobs.edgarMaxDocumentsPerPoll, 100);
+  assert.equal(mock.jobs.edgarMaxPages, 10);
+  assert.equal(mock.jobs.evalBatchSize, 50);
+  assert.equal(mock.telegram.webhookSecret, "");
+  assert.equal(mock.telegram.webhookUrl, "");
   assert.equal(
     loadConfig({ AGENT_FEEDBACK_MIN_SAMPLES: "" }).agent.feedbackMinSamples,
     1,
@@ -72,7 +81,25 @@ test("agent configuration defaults are safe and mock-aware", () => {
     MOCK_MODE: "false",
     SEC_USER_AGENT: "Test Agent test@example.com",
     AGENT_ENABLED: "false",
+    SCHEDULER_ENABLED: "false",
+    EVAL_ON_POLL: "false",
+    POLL_SECRET: "poll-secret",
+    PUBLIC_BASE_URL: "https://example.test",
+    TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
+    TELEGRAM_WEBHOOK_URL: "https://example.test/telegram/webhook",
+    EDGAR_MAX_DOCUMENTS_PER_POLL: "200",
+    EDGAR_MAX_PAGES: "4",
+    EVAL_BATCH_SIZE: "25",
   });
   assert.equal(real.agent.enabled, false);
   assert.equal(real.agent.feedbackMinSamples, 5);
+  assert.equal(real.jobs.schedulerEnabled, false);
+  assert.equal(real.jobs.evalOnPoll, false);
+  assert.equal(real.jobs.pollSecret, "poll-secret");
+  assert.equal(real.jobs.publicBaseUrl, "https://example.test");
+  assert.equal(real.jobs.edgarMaxDocumentsPerPoll, 200);
+  assert.equal(real.jobs.edgarMaxPages, 4);
+  assert.equal(real.jobs.evalBatchSize, 25);
+  assert.equal(real.telegram.webhookSecret, "webhook-secret");
+  assert.equal(real.telegram.webhookUrl, "https://example.test/telegram/webhook");
 });

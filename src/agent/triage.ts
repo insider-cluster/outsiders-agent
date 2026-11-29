@@ -638,19 +638,21 @@ async function processSelected(
         logger.debug("memory write skipped", { error: messageOf(error) });
       }
       const delivery = await deliverEvent(event, deps);
-      if (!delivery.ok) {
+      if (!delivery.ok && delivery.status === "failed") {
         summary.deliveryFailures += 1;
         logger.warn("alert delivery failed", {
           event_id: event.event_id,
           error: delivery.error ?? delivery.status,
         });
-      } else {
+      } else if (delivery.ok) {
         summary.delivered += 1;
       }
     } else {
       summary.watchlists += 1;
     }
-    summary.evaluated += await evaluateEvent(event, deps);
+    summary.evaluated += deps.config.jobs.evalOnPoll
+      ? await evaluateEvent(event, deps)
+      : 0;
     logger.info("candidate decision applied", {
       event_id: candidate.eventId,
       ticker: event.ticker,

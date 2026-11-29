@@ -28,6 +28,18 @@ export interface TelegramConfig {
   chatId: string;
   gatewayUrl: string;
   allowedChatIds?: string[];
+  webhookSecret: string;
+  webhookUrl: string;
+}
+
+export interface AgentJobConfig {
+  schedulerEnabled: boolean;
+  evalOnPoll: boolean;
+  pollSecret: string;
+  publicBaseUrl: string;
+  edgarMaxDocumentsPerPoll: number;
+  edgarMaxPages: number;
+  evalBatchSize: number;
 }
 
 export interface LlmConfig {
@@ -158,6 +170,19 @@ const schema = z
     AGENT_LEARNING_RATE: z.coerce.number().min(0).max(1).default(0.05),
     AGENT_WEIGHT_MIN: z.coerce.number().min(0.01).max(10).default(0.5),
     AGENT_WEIGHT_MAX: z.coerce.number().min(0.01).max(10).default(2),
+
+    SCHEDULER_ENABLED: envBoolean(true),
+    EVAL_ON_POLL: envBoolean(true),
+    POLL_SECRET: z.string().default(""),
+    PUBLIC_BASE_URL: z.string().default(""),
+    EDGAR_MAX_DOCUMENTS_PER_POLL: z.coerce.number().int().min(1).max(1000).default(100),
+    EDGAR_MAX_PAGES: z.coerce.number().int().min(1).max(100).default(10),
+    EVAL_BATCH_SIZE: z.coerce.number().int().min(1).max(500).default(50),
+
+    ADMIN_USER: z.string().default("admin"),
+    ADMIN_PASSWORD: z.string().default(""),
+    ADMIN_CAPTURE_MAX_DAYS: z.coerce.number().int().min(1).max(366).default(92),
+    ADMIN_CAPTURE_MAX_DOCUMENTS_PER_DAY: z.coerce.number().int().min(1).max(1000).default(200),
 
     SPRITES_GATEWAY_URL: z.string().url().default("https://api.sprites.dev/v1/gateway"),
     PINECONE_CONNECTION_ID: z.string().default(""),

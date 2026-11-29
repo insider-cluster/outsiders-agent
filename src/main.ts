@@ -15,6 +15,7 @@ import { createConnectors } from "./connectors/base.ts";
 import { TelegramCommands } from "./connectors/telegram-commands.ts";
 import { createLlm } from "./agent/llm.ts";
 import { AgentLoop } from "./agent/loop.ts";
+import { AgentJobs } from "./agent/jobs.ts";
 import { SecClient } from "./edgar/client.ts";
 import { createApp, serve } from "./server.ts";
 import { seedDemo } from "./mock/seed.ts";
@@ -61,12 +62,14 @@ async function main(): Promise<void> {
     logger,
     edgar,
   });
+  const jobs = new AgentJobs(config, loop, logger);
   const telegramCommands = new TelegramCommands({
     config,
     db,
     llm,
     connectors,
     scheduler: () => loop.schedulerStatus(),
+    triggerPoll: (reason) => jobs.triggerPoll(reason),
     logger,
     startedAt: Date.now(),
   });
@@ -93,6 +96,8 @@ async function main(): Promise<void> {
     connectors,
     llm,
     loop,
+    jobs,
+    telegramCommands,
     logger,
   });
   const server = await serve(app, config.port, logger);
