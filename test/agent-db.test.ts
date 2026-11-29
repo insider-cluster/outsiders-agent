@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
@@ -7,6 +7,8 @@ import { OutsidersDb } from "../src/db.ts";
 import { makeSignal } from "./helpers.ts";
 
 function tempDbPath(label: string): string {
+  // A fresh checkout has no `.tmp/`: only the demo/smoke scripts create it.
+  mkdirSync(".tmp", { recursive: true });
   return `.tmp/test-${label}-${process.pid}-${Math.random().toString(16).slice(2)}.db`;
 }
 
