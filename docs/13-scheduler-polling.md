@@ -190,33 +190,119 @@ comunicazioni, le più vecchie escono dalla finestra prima del giro successivo.
 Per quello la macchina Telegram `/check_now` resta disponibile come trigger
 manuale.
 
-```bash
-code=$(curl -sS -m 60 -o /dev/null -w '%{http_code}' -X POST "$SPRITE_URL/internal/poll" \
-  -H "Authorization: Bearer $POLL_SECRET" \
-  -H 'Content-Type: application/json' \
-  -d '{"reason":"external"}' 2>/dev/null) || code="err"
-echo "poll http=$code at $(date -u +%H:%M:%SZ)"
-```
+Il comando è in [`scripts/poll-once.sh`](../scripts/poll-once.sh), la stessa
+sorgente usata per creare la Machine: fa `POST /internal/poll` con
+`reason: "external"`, stampa il codice HTTP e non restituisce il body.
 
-Il processo esce con `0`, la macchina si ferma e riparte all'ora successiva
-(`restart policy: on-failure`).
+Su `2xx` il processo esce con `0`, la macchina si ferma e riparte all'ora
+successiva. Su errore di rete o risposta diversa da `2xx` esce con `1` e la
+`restart policy: on-failure` (max 3 tentativi) la fa riprovare: i poll sono
+idempotenti e single-flight, quindi un retry non duplica lavoro.
 
 ### Creazione
+
+Il repository non contiene un `fly.toml`: l'app Fly serve solo a ospitare la
+macchina client, non a deployare l'applicazione. La ricetta completa è questa,
+eseguita dalla radice del repository.
+
+1. Autenticazione e app contenitore (una volta sola):
+
+```bash
+fly auth login
+fly apps create outsiders-agent   # salta se l'app esiste già: fly apps list
+```
+
+`outsiders-agent` non ha né release né volume: se comparisse una Machine con
+l'immagine dell'applicazione, sarebbe un deploy per errore, non questa
+procedura.
+
+2. Secret dell'app, letti dallo Sprite e mai stampati a schermo:
+
+```bash
+sprite exec --no-stdin -- bash -lc \
+  'cd /home/sprite/outsiders-agent &&
+   grep -E "^(POLL_SECRET|PUBLIC_BASE_URL)=" .env |
+   sed "s|^PUBLIC_BASE_URL=|SPRITE_URL=|"' |
+  fly secrets import -a outsiders-agent
+```
+
+`POLL_SECRET` è l'unico materiale sensibile; `SPRITE_URL` è pubblico
+(`sprite info` → `Auth: public`) ma sta nei secret come l'altro, così la
+config della macchina resta vuota. `fly secrets list -a outsiders-agent` mostra
+soltanto i digest: i valori non si possono rileggere.
+
+Su questa app `fly secrets deploy` risponde `no machines available to deploy`,
+perché non esiste una macchina Fly Launch. Non serve: i secret vengono iniettati
+all'avvio della macchina successiva, e la verifica del punto 4 lo dimostra.
+
+3. Creazione della Machine schedulata, senza `-e`:
 
 ```bash
 fly machine run curlimages/curl:8.10.1 \
   -a outsiders-agent -r fra -n poll-cron \
   --schedule hourly \
-  -e SPRITE_URL="https://<sprite-url>" \
-  -e POLL_SECRET="<POLL_SECRET>" \
   --vm-memory 256 --vm-cpus 1 --vm-cpu-kind shared \
   --entrypoint /bin/sh \
-  -- -c "$(cat poll-once.sh)"
+  -- -c "$(cat scripts/poll-once.sh)"
 ```
 
-`POLL_SECRET` e `SPRITE_URL` sono nella config della macchina: chi ha accesso
-all'account Fly li può leggere. Se il secret va ruotato, va aggiornato sia nel
-`.env` dello Sprite sia nella macchina.
+`scripts/poll-once.sh` è la sorgente unica del comando: se cambia lo script, la
+macchina va ricreata (o va aggiornata la sua `cmd` con `fly machine update`).
+La Machine attuale esegue questo file, ha `config.env` vuoto e prende
+`SPRITE_URL` e `POLL_SECRET` dai secret dell'app a ogni avvio.
+
+La macchina non resta accesa: esegue lo script, esce e si ferma, e riparte
+all'orario schedulato. La config che ne risulta è quella oggi in produzione:
+`restart policy: on-failure` con `max_retries: 3`, guest `shared` 1 CPU /
+256 MB, `schedule: hourly`, nessun servizio HTTP, nessuna variabile in `env`.
+Un eventuale giro immediato alla creazione è innocuo: il poll è single-flight.
+Per forzare un giro c'è `/check_now` su Telegram o `POST /internal/poll` a mano.
+
+4. Verifica che la schedule sia registrata e che i secret arrivino:
+
+```bash
+fly machine list -a outsiders-agent   # colonna SCHEDULE = hourly
+fly machine status <machine-id> -a outsiders-agent   # [env] deve essere vuoto
+fly logs -a outsiders-agent --machine <id> | grep "poll http"
+```
+
+Con `config.env` vuoto, un log `poll http=202` prova che `SPRITE_URL` e
+`POLL_SECRET` sono stati iniettati dai secret: senza di loro lo script esce
+subito con `SPRITE_URL is not set`.
+
+Il dettaglio dei log e del campo `jobs.last_reason` è in [Verifica](#verifica).
+
+### Modifiche e rotazione
+
+```bash
+# cambio di orario
+fly machine update <machine-id> -a outsiders-agent --schedule daily
+
+# rimozione
+fly machine destroy <machine-id> -a outsiders-agent
+```
+
+`SPRITE_URL` e `POLL_SECRET` sono secret dell'app, non `env` della macchina:
+la config della macchina non li espone e `fly secrets list` mostra solo digest.
+Restano leggibili da chi può eseguire un processo dentro una macchina dell'app.
+
+Quando `POLL_SECRET` ruota va aggiornato in due posti, altrimenti la macchina
+riceve `401` e il poll esterno si ferma:
+
+```bash
+# 1. Sprite: nuovo valore nel .env (chmod 600), poi riavvio del servizio
+sprite-env services restart outsiders-agent
+
+# 2. app Fly: sovrascrive il secret, senza toccare la macchina
+fly secrets set POLL_SECRET="<nuovo-valore>" -a outsiders-agent
+```
+
+Il secret nuovo vale dal primo avvio successivo della macchina: nessun
+`fly secrets deploy` (fallisce con `no machines available to deploy`) e nessun
+`--env` sulla macchina.
+
+Una macchina per l'eval giornaliera si crea con lo stesso comando, cambiando
+nome, `--schedule daily` e lo script in `curl -X POST "$SPRITE_URL/internal/eval"`.
 
 ### Verifica
 
@@ -226,7 +312,9 @@ fly logs -a outsiders-agent --machine <id>
 curl -sS "https://<sprite-url>/healthz" | jq '.jobs'
 ```
 
-Il campo `jobs.last_reason` deve diventare `external` a ogni giro. La console
+Il campo `jobs.last_reason` deve diventare `external` a ogni giro. Va letto
+subito dopo un'esecuzione: `jobs` è stato in memoria, quindi un riavvio del
+servizio sullo Sprite lo azzera (i conteggi in `db` restano). La console
 `/admin` mostra anche `jobs.last_poll_at_by_reason`, cioè l'ultimo poll per
 sorgente: `external` (cron), `telegram` (`/check_now`) e `internal` (scheduler
 nel processo).

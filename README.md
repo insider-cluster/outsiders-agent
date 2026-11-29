@@ -148,35 +148,52 @@ comando. Comandi disponibili: `/status`, `/signals`, `/watchlist`,
 
 ### 4. Trigger orario su Fly
 
-La schedulazione **non sta nel `fly.toml`**: `fly.toml` descrive l'app, non le
-macchine. La schedule è un campo della Machine e si imposta via CLI o API.
+L'app gira sullo Sprite, quindi il repository non contiene un `fly.toml` e non
+si deploya con `fly deploy`: su Fly esiste solo la Machine `poll-cron`, un
+client HTTP che chiama lo Sprite. La schedulazione è un campo della Machine e si
+imposta via CLI o API.
+
+Prerequisiti: `fly auth login` e l'app contenitore `outsiders-agent`
+(`fly apps create outsiders-agent`, una volta sola). I due valori stanno nei
+secret dell'app, non nella config della macchina: `POLL_SECRET` è l'unico
+sensibile, `SPRITE_URL` è pubblico ma viaggia con lui. Dalla radice del
+repository:
 
 ```bash
+sprite exec --no-stdin -- bash -lc \
+  'cd /home/sprite/outsiders-agent &&
+   grep -E "^(POLL_SECRET|PUBLIC_BASE_URL)=" .env |
+   sed "s|^PUBLIC_BASE_URL=|SPRITE_URL=|"' |
+  fly secrets import -a outsiders-agent
+
 fly machine run curlimages/curl:8.10.1 \
-  -a <app> -r fra -n poll-cron \
+  -a outsiders-agent -r fra -n poll-cron \
   --schedule hourly \
-  -e SPRITE_URL="https://<sprite-url>" \
-  -e POLL_SECRET="<POLL_SECRET>" \
   --vm-memory 256 --vm-cpus 1 --vm-cpu-kind shared \
   --entrypoint /bin/sh \
-  -- -c 'code=$(curl -sS -m 60 -o /dev/null -w "%{http_code}" \
-        -X POST "$SPRITE_URL/internal/poll" \
-        -H "Authorization: Bearer $POLL_SECRET" 2>/dev/null) || code=err
-      echo "poll http=$code at $(date -u +%H:%M:%SZ)"'
+  -- -c "$(cat scripts/poll-once.sh)"
 ```
 
-Dettagli e verifica: [`docs/13-scheduler-polling.md`](docs/13-scheduler-polling.md).
+`scripts/poll-once.sh` è la sorgente unica del comando (POST su
+`/internal/poll`, exit `0` solo su `2xx`). La macchina non resta accesa: gira
+all'orario schedulato e si ferma subito dopo, con `config.env` vuoto: i due
+valori arrivano dai secret a ogni avvio.
+
+Procedura completa, rotazione del secret, modifica della schedule e verifica:
+[`docs/13-scheduler-polling.md`](docs/13-scheduler-polling.md).
 
 - Una chiamata per ora; la macchina vive pochi secondi e si ferma.
 - Il body è opzionale: senza `reason` l'endpoint usa `external`.
 - `hourly` è l'unica granularità utile: l'API rifiuta le cron tipo `*/10 * * * *`.
-- `POLL_SECRET` e `SPRITE_URL` finiscono nella config della Machine: chi ha
-  accesso all'account Fly li può leggere.
+- `POLL_SECRET` e `SPRITE_URL` sono secret dell'app: `fly secrets list` mostra
+  solo i digest e `fly secrets deploy` non si applica (nessuna macchina Fly
+  Launch). Valgono dal primo avvio successivo della macchina.
 - L'eval non è schedulata: `POST /internal/eval` è pronto per una seconda
   macchina `--schedule daily`.
 
-Se un giorno l'app venisse deployata su Fly, impostare nel `fly.toml`
-`SCHEDULER_ENABLED="false"` per non pollare in parallelo allo Sprite.
+Se in futuro l'app girasse su una macchina sempre accesa, impostare
+`SCHEDULER_ENABLED="false"` nel `.env` per non pollare in parallelo allo
+scheduler esterno.
 
 ### 5. Admin e CI
 
@@ -337,10 +354,13 @@ Le risposte non contengono token, URL di gateway o variabili d'ambiente.
    default non invia nulla su Telegram e salta i filing già visti; `force`
    ignora il dedup dell'intervallo, `deliver` abilita l'invio.
 
-Su Fly le credenziali si impostano come secret, mai nel `fly.toml`:
+Le credenziali stanno nel `.env` dello Sprite, con permessi `600` e mai
+committato:
 
 ```bash
-fly secrets set ADMIN_USER=admin ADMIN_PASSWORD='<password-lunga>'
+chmod 600 .env
+# ADMIN_USER=admin
+# ADMIN_PASSWORD=<almeno 8 caratteri>
 ```
 
 Il replay tiene il lock dello scheduler per tutta la durata, aggiorna la
