@@ -1447,6 +1447,12 @@
                 </tbody>
               </table>
             </div>
+            <nav class="pager" id="candidates-pager" aria-label="Candidate pages" hidden>
+              <span class="pager-label" id="candidates-page-info"></span>
+              <button class="btn ghost pager-step" id="candidates-prev" type="button">← Previous</button>
+              <div class="pager-buttons" id="candidates-pages"></div>
+              <button class="btn ghost pager-step" id="candidates-next" type="button">Next →</button>
+            </nav>
           </section>
 
           <section class="panel" aria-labelledby="messages-title">
@@ -1461,6 +1467,12 @@
               <div class="skeleton"></div>
               <div class="skeleton"></div>
             </div>
+            <nav class="pager" id="messages-pager" aria-label="Message pages" hidden>
+              <span class="pager-label" id="messages-page-info"></span>
+              <button class="btn ghost pager-step" id="messages-prev" type="button">← Previous</button>
+              <div class="pager-buttons" id="messages-pages"></div>
+              <button class="btn ghost pager-step" id="messages-next" type="button">Next →</button>
+            </nav>
           </section>
         </div>
 
@@ -1557,12 +1569,16 @@
         let captureTimer = null;
         let captureRunning = false;
         let messagesLoaded = false;
-        const PURCHASES_PER_PAGE = 10;
+        const PAGE_SIZE = 10;
         let purchaseRows = [];
         let purchasePage = 0;
         let purchasesQuery = "";
         let purchasesSearchTimer = null;
         let purchasesRequestId = 0;
+        let candidateRows = [];
+        let candidatePage = 0;
+        let messageRows = [];
+        let messagePage = 0;
 
         function showError(message) {
           banner.textContent = message;
@@ -1579,6 +1595,51 @@
           if (className) node.className = className;
           if (text !== undefined) node.textContent = text;
           return node;
+        }
+
+        function pageSlice(items, page, pageSize = PAGE_SIZE) {
+          const total = items.length;
+          const pageCount = Math.max(1, Math.ceil(total / pageSize));
+          const current = Math.max(0, Math.min(page, pageCount - 1));
+          const start = current * pageSize;
+          return {
+            total,
+            pageCount,
+            page: current,
+            start,
+            rows: items.slice(start, start + pageSize),
+          };
+        }
+
+        function renderPager(prefix, state, onPage) {
+          const pager = $(prefix + "-pager");
+          const prev = $(prefix + "-prev");
+          const next = $(prefix + "-next");
+          const info = $(prefix + "-page-info");
+          const pages = $(prefix + "-pages");
+          pager.hidden = state.total === 0 || state.pageCount <= 1;
+          prev.disabled = state.page <= 0;
+          next.disabled = state.page >= state.pageCount - 1;
+          info.textContent =
+            "Page " +
+            (state.page + 1) +
+            " of " +
+            state.pageCount +
+            " · rows " +
+            (state.start + 1) +
+            "–" +
+            (state.start + state.rows.length) +
+            " of " +
+            state.total;
+          pages.replaceChildren();
+          for (let index = 0; index < state.pageCount; index += 1) {
+            const button = el("button", "page-btn", String(index + 1));
+            button.type = "button";
+            button.setAttribute("aria-label", "Page " + (index + 1));
+            if (index === state.page) button.setAttribute("aria-current", "page");
+            button.addEventListener("click", () => onPage(index));
+            pages.append(button);
+          }
         }
 
         function fmtDate(value) {
@@ -2018,87 +2079,52 @@
 
         function renderRecentPurchases(purchases) {
           purchaseRows = Array.isArray(purchases) ? purchases : [];
-          purchasePage = Math.min(
-            purchasePage,
-            Math.max(0, Math.ceil(purchaseRows.length / PURCHASES_PER_PAGE) - 1),
-          );
           renderPurchasesPage();
         }
 
         function renderPurchasesPage() {
           const body = $("purchases-body");
           const meta = $("purchases-meta");
-          const pager = $("purchases-pager");
-          const pagesEl = $("purchases-pages");
-          const pageInfo = $("purchases-page-info");
-          const prev = $("purchases-prev");
-          const next = $("purchases-next");
-          const total = purchaseRows.length;
-          const pageCount = Math.max(1, Math.ceil(total / PURCHASES_PER_PAGE));
-          purchasePage = Math.max(0, Math.min(purchasePage, pageCount - 1));
-          const start = purchasePage * PURCHASES_PER_PAGE;
-          const rows = purchaseRows.slice(start, start + PURCHASES_PER_PAGE);
-
-          body.replaceChildren();
+          const state = pageSlice(purchaseRows, purchasePage);
+          purchasePage = state.page;
           const noun = purchasesQuery
-            ? total === 1
+            ? state.total === 1
               ? "result"
               : "results"
-            : total === 1
+            : state.total === 1
               ? "purchase"
               : "purchases";
           meta.textContent =
-            (total === 1 ? "1 " + noun : number.format(total) + " " + noun) +
+            (state.total === 1 ? "1 " + noun : number.format(state.total) + " " + noun) +
             " · " +
-            PURCHASES_PER_PAGE +
+            PAGE_SIZE +
             " per page";
-          if (!rows.length) {
+
+          body.replaceChildren();
+          if (!state.rows.length) {
             const row = el("tr");
             const cell = el("td", "empty", "No purchases stored: use the historical capture below.");
             cell.colSpan = 5;
             row.append(cell);
             body.append(row);
-            pager.hidden = true;
-            return;
-          }
-          for (const purchase of rows) {
-            const row = el("tr");
-            row.append(
-              el("td", "mono", purchase.ticker || "—"),
-              el("td", "wrap", purchase.ownerName || "—"),
-              el("td", "wrap", purchase.role || "—"),
-              el("td", "num", money.format(purchase.value || 0)),
-              el("td", "mono", fmtDay(purchase.tradeDate)),
-            );
-            body.append(row);
+          } else {
+            for (const purchase of state.rows) {
+              const row = el("tr");
+              row.append(
+                el("td", "mono", purchase.ticker || "—"),
+                el("td", "wrap", purchase.ownerName || "—"),
+                el("td", "wrap", purchase.role || "—"),
+                el("td", "num", money.format(purchase.value || 0)),
+                el("td", "mono", fmtDay(purchase.tradeDate)),
+              );
+              body.append(row);
+            }
           }
 
-          pager.hidden = pageCount <= 1;
-          prev.disabled = purchasePage <= 0;
-          next.disabled = purchasePage >= pageCount - 1;
-          pageInfo.textContent =
-            "Page " +
-            (purchasePage + 1) +
-            " of " +
-            pageCount +
-            " · rows " +
-            (start + 1) +
-            "–" +
-            Math.min(start + rows.length, total) +
-            " of " +
-            total;
-          pagesEl.replaceChildren();
-          for (let index = 0; index < pageCount; index += 1) {
-            const button = el("button", "page-btn", String(index + 1));
-            button.type = "button";
-            button.setAttribute("aria-label", "Page " + (index + 1));
-            if (index === purchasePage) button.setAttribute("aria-current", "page");
-            button.addEventListener("click", () => {
-              purchasePage = index;
-              renderPurchasesPage();
-            });
-            pagesEl.append(button);
-          }
+          renderPager("purchases", state, (index) => {
+            purchasePage = index;
+            renderPurchasesPage();
+          });
         }
 
         async function loadPurchases(query) {
@@ -2139,34 +2165,47 @@
         }
 
         function renderCandidates(payload) {
-          const candidates = payload && Array.isArray(payload.candidates) ? payload.candidates : [];
-          candidatesMeta.textContent =
-            candidates.length === 1 ? "1 candidate" : number.format(candidates.length) + " candidates";
+          candidateRows = payload && Array.isArray(payload.candidates) ? payload.candidates : [];
           renderCandidateCounts(payload && payload.counts);
+          renderCandidatesPage();
+        }
+
+        function renderCandidatesPage() {
+          const state = pageSlice(candidateRows, candidatePage);
+          candidatePage = state.page;
+          candidatesMeta.textContent =
+            (state.total === 1 ? "1 candidate" : number.format(state.total) + " candidates") +
+            " · " +
+            PAGE_SIZE +
+            " per page";
           candidatesBody.replaceChildren();
-          if (!candidates.length) {
+          if (!state.rows.length) {
             const row = el("tr");
             const cell = el("td", "empty", "No candidates for this filter.");
             cell.colSpan = 5;
             row.append(cell);
             candidatesBody.append(row);
-            return;
+          } else {
+            for (const candidate of state.rows) {
+              const row = el("tr");
+              const ticker = el("td", "mono", candidate.ticker || "—");
+              const statusCell = el("td");
+              statusCell.append(badge(candidate.status || "—", candidate.status));
+              const score = el("td", "num");
+              score.textContent = number.format(candidate.base_score) + " → " + number.format(candidate.weighted_score);
+              const reasons = el("td", "wrap");
+              const codes = (candidate.reason_codes || []).join(", ");
+              const first = (candidate.reasons || [])[0] || "";
+              reasons.textContent = [codes, first].filter(Boolean).join(" · ") || "—";
+              const created = el("td", "mono", fmtDate(candidate.created_at));
+              row.append(ticker, statusCell, score, reasons, created);
+              candidatesBody.append(row);
+            }
           }
-          for (const candidate of candidates) {
-            const row = el("tr");
-            const ticker = el("td", "mono", candidate.ticker || "—");
-            const state = el("td");
-            state.append(badge(candidate.status || "—", candidate.status));
-            const score = el("td", "num");
-            score.textContent = number.format(candidate.base_score) + " → " + number.format(candidate.weighted_score);
-            const reasons = el("td", "wrap");
-            const codes = (candidate.reason_codes || []).join(", ");
-            const first = (candidate.reasons || [])[0] || "";
-            reasons.textContent = [codes, first].filter(Boolean).join(" · ") || "—";
-            const created = el("td", "mono", fmtDate(candidate.created_at));
-            row.append(ticker, state, score, reasons, created);
-            candidatesBody.append(row);
-          }
+          renderPager("candidates", state, (index) => {
+            candidatePage = index;
+            renderCandidatesPage();
+          });
         }
 
         function deliverySummary(deliveries) {
@@ -2178,60 +2217,74 @@
         }
 
         function renderMessages(payload) {
-          const messages = payload && Array.isArray(payload.messages) ? payload.messages : [];
-          messagesMeta.textContent = messages.length === 1 ? "1 message" : number.format(messages.length) + " messages";
-          messagesEl.replaceChildren();
-          if (!messages.length) {
-            messagesEl.append(el("div", "empty", "No messages: the pipeline has not produced any signals yet."));
-            return;
-          }
-          for (const message of messages) {
-            const details = el("details", "message");
-            const summary = el("summary");
-            const main = el("div", "message-summary-main");
-            main.append(
-              el("span", "ticker", message.ticker || "—"),
-              el("span", "issuer", message.issuer_name || "Issuer not available"),
-              badge(message.status || "alert", message.status),
-            );
-            const side = el("div", "message-side");
-            const delivery = deliverySummary(message.deliveries);
-            if (delivery) side.append(badge(delivery, delivery));
-            side.append(el("span", "", fmtDate(message.generated_at)), el("span", "disclosure", "Open"));
-            summary.append(main, side);
-            details.append(summary);
+          messageRows = payload && Array.isArray(payload.messages) ? payload.messages : [];
+          renderMessagesPage();
+        }
 
-            const body = el("div", "message-body");
-            body.append(el("pre", "", message.text || "Text not available."));
-            const list = el("ul", "delivery-list");
-            if (message.deliveries && message.deliveries.length) {
-              for (const row of message.deliveries) {
-                const item = el("li");
-                const parts = [
-                  "chunk " + row.chunk_index,
-                  row.status,
-                  row.message_id ? "id " + row.message_id : "",
-                  "attempts " + row.attempts,
-                  fmtDate(row.updated_at),
-                  row.last_error || "",
-                ].filter(Boolean);
-                item.textContent = parts.join(" · ");
-                list.append(item);
+        function renderMessagesPage() {
+          const state = pageSlice(messageRows, messagePage);
+          messagePage = state.page;
+          messagesMeta.textContent =
+            (state.total === 1 ? "1 message" : number.format(state.total) + " messages") +
+            " · " +
+            PAGE_SIZE +
+            " per page";
+          messagesEl.replaceChildren();
+          if (!state.rows.length) {
+            messagesEl.append(el("div", "empty", "No messages: the pipeline has not produced any signals yet."));
+          } else {
+            for (const message of state.rows) {
+              const details = el("details", "message");
+              const summary = el("summary");
+              const main = el("div", "message-summary-main");
+              main.append(
+                el("span", "ticker", message.ticker || "—"),
+                el("span", "issuer", message.issuer_name || "Issuer not available"),
+                badge(message.status || "alert", message.status),
+              );
+              const side = el("div", "message-side");
+              const delivery = deliverySummary(message.deliveries);
+              if (delivery) side.append(badge(delivery, delivery));
+              side.append(el("span", "", fmtDate(message.generated_at)), el("span", "disclosure", "Open"));
+              summary.append(main, side);
+              details.append(summary);
+
+              const body = el("div", "message-body");
+              body.append(el("pre", "", message.text || "Text not available."));
+              const list = el("ul", "delivery-list");
+              if (message.deliveries && message.deliveries.length) {
+                for (const row of message.deliveries) {
+                  const item = el("li");
+                  const parts = [
+                    "chunk " + row.chunk_index,
+                    row.status,
+                    row.message_id ? "id " + row.message_id : "",
+                    "attempts " + row.attempts,
+                    fmtDate(row.updated_at),
+                    row.last_error || "",
+                  ].filter(Boolean);
+                  item.textContent = parts.join(" · ");
+                  list.append(item);
+                }
+              } else {
+                list.append(el("li", "", message.status === "watchlist" ? "watchlist: not sent by design" : "no delivery recorded"));
               }
-            } else {
-              list.append(el("li", "", message.status === "watchlist" ? "watchlist: not sent by design" : "no delivery recorded"));
+              body.append(list);
+              if (message.sec_url && String(message.sec_url).startsWith("https://www.sec.gov/")) {
+                const link = el("a", "", "SEC filing ↗");
+                link.href = message.sec_url;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                body.append(link);
+              }
+              details.append(body);
+              messagesEl.append(details);
             }
-            body.append(list);
-            if (message.sec_url && String(message.sec_url).startsWith("https://www.sec.gov/")) {
-              const link = el("a", "", "SEC filing ↗");
-              link.href = message.sec_url;
-              link.target = "_blank";
-              link.rel = "noopener noreferrer";
-              body.append(link);
-            }
-            details.append(body);
-            messagesEl.append(details);
           }
+          renderPager("messages", state, (index) => {
+            messagePage = index;
+            renderMessagesPage();
+          });
         }
 
         function renderCaptureTask(task) {
@@ -2432,7 +2485,7 @@
 
         async function loadMessages() {
           try {
-            renderMessages(await api("/api/admin/messages?limit=50"));
+            renderMessages(await api("/api/admin/messages?limit=100"));
             messagesLoaded = true;
           } catch (error) {
             messagesMeta.textContent = "error";
@@ -2547,21 +2600,37 @@
         });
 
         $("purchases-prev").addEventListener("click", () => {
-          if (purchasePage > 0) {
-            purchasePage -= 1;
-            renderPurchasesPage();
-          }
+          purchasePage -= 1;
+          renderPurchasesPage();
         });
 
         $("purchases-next").addEventListener("click", () => {
-          const pageCount = Math.max(1, Math.ceil(purchaseRows.length / PURCHASES_PER_PAGE));
-          if (purchasePage < pageCount - 1) {
-            purchasePage += 1;
-            renderPurchasesPage();
-          }
+          purchasePage += 1;
+          renderPurchasesPage();
+        });
+
+        $("candidates-prev").addEventListener("click", () => {
+          candidatePage -= 1;
+          renderCandidatesPage();
+        });
+
+        $("candidates-next").addEventListener("click", () => {
+          candidatePage += 1;
+          renderCandidatesPage();
+        });
+
+        $("messages-prev").addEventListener("click", () => {
+          messagePage -= 1;
+          renderMessagesPage();
+        });
+
+        $("messages-next").addEventListener("click", () => {
+          messagePage += 1;
+          renderMessagesPage();
         });
 
         candidateStatus.addEventListener("change", () => {
+          candidatePage = 0;
           void loadCandidates();
         });
 
