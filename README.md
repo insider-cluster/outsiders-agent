@@ -60,9 +60,27 @@ comes next.
 SEC date range, shows candidates and exposes every outgoing message. The console
 is protected by HTTP Basic and is disabled when `ADMIN_PASSWORD` is empty.
 
-The screenshot below is captured from the live Sprite:
+The screenshots below are captured from the live Sprite.
 
-![Live operations console](docs/images/admin-console.png)
+**Recent purchases** — the latest normalized P-code Form 4s, before the cluster rules.
+
+![Recent purchases](docs/images/admin-recent-purchases.png)
+
+**Historical capture** — replay an SEC date range through the full pipeline, with Telegram delivery off by default.
+
+![Historical capture](docs/images/admin-historical-capture.png)
+
+**Candidates** — triage status, score and reasons, from the model or the fallback.
+
+![Candidates](docs/images/admin-candidates.png)
+
+**Signals** — composed outgoing messages with per-chunk delivery status.
+
+![Signals](docs/images/admin-signals.png)
+
+**Thresholds** — the detection and triage cutoffs behind each run.
+
+![Thresholds](docs/images/admin-thresholds.png)
 
 ## Try it in two minutes
 
