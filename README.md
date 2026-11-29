@@ -56,7 +56,9 @@ comes next.
 SEC date range, shows candidates and exposes every outgoing message. The console
 is protected by HTTP Basic and is disabled when `ADMIN_PASSWORD` is empty.
 
-![Operations console](docs/images/admin-console.png)
+The screenshot below is captured from the live Sprite:
+
+![Live operations console](docs/images/admin-console.png)
 
 ## Try it in two minutes
 
