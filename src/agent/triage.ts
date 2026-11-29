@@ -534,8 +534,8 @@ async function processSelected(
       0,
     ),
     rationale:
-      `${newsSelection.selected.length} notizie selezionate su ${results.length} risultati; ` +
-      `query: ${queryPlan.queries.join(" | ")}`.slice(0, MAX_RATIONALE),
+      `${newsSelection.selected.length} news items selected out of ${results.length} results; ` +
+      `queries: ${queryPlan.queries.join(" | ")}`.slice(0, MAX_RATIONALE),
     model: modelName(deps.llm),
     promptVersion: PROMPT_VERSION,
     fallback: queryPlan.fallback || newsSelection.fallback,
