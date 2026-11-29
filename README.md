@@ -1,8 +1,12 @@
 # Outsiders Agent
 
 Autonomous agent that turns **SEC Form 4** insider buying into explained
-Telegram signals. It runs on a [Fly.io Sprite](https://fly.io/sprites) and was
-built for [Fly.io Hacksgiving 2026](https://fly.io/hacksgiving).
+Telegram signals.
+
+<https://github.com/user-attachments/assets/ac3c8c8f-55da-4637-8d70-7bf95690cc9e>
+
+It runs on a [Fly.io Sprite](https://fly.io/sprites) and was built for
+[Fly.io Hacksgiving 2026](https://fly.io/hacksgiving).
 
 **[Live demo](https://outsiders-agent-ipre.sprites.app/)** ·
 [Hacksgiving](https://fly.io/hacksgiving) · [Fly.io](https://fly.io/) ·
