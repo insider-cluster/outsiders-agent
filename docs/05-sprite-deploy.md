@@ -116,16 +116,25 @@ TELEGRAM_CHAT_ID=@outsiders_segnali
 PINECONE_CONNECTION_ID=<connection id>
 PINECONE_INDEX=outsiders-signals
 EXA_CONNECTION_ID=<connection id>
-LLM_PROVIDER=ollama
-OLLAMA_CONNECTION_ID=<connection id>
+LLM_PROVIDER=openai
+LLM_BASE_URL=https://opencode.ai/zen/go/v1
+LLM_API_KEY=<api key>
 LLM_MODEL=deepseek-v4.1-flash
 SPRITES_GATEWAY_URL=https://api.sprites.dev/v1/gateway
 ```
 
+The agent calls an **online OpenAI-compatible endpoint** configured with
+`LLM_BASE_URL` and `LLM_API_KEY`. `LLM_PROVIDER=openai` selects the protocol, not
+the vendor: OpenAI, OpenCode Go or any compatible endpoint work. The Ollama
+gateway path (`LLM_PROVIDER=ollama` plus `OLLAMA_CONNECTION_ID`) remains
+available but is optional. Without a base URL the pipeline still runs and uses
+the deterministic fallback for triage and explanations.
+
 `SEC_USER_AGENT` must contain a real email address. The SEC can block anonymous
 clients or ones with generic User-Agents.
 
-Do not commit `.env`. The file is already in `.gitignore`.
+Do not commit `.env` or put API keys in the repository. The file is already in
+`.gitignore`.
 
 ## 6. Build and verify
 
