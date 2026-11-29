@@ -242,7 +242,7 @@ No financial advice: the signals describe public SEC data.
 - [SEC signals](docs/03-sec-signals.md)
 - [Sprite connectors](docs/04-sprite-connectors.md)
 - [Deploying on a Sprite](docs/05-sprite-deploy.md)
-- [Why the agentic layer is a differentiator](docs/06-hackathon-submission.md)
+- [Why the agentic layer is a differentiator](docs/06-agentic-layer.md)
 - [Roadmap](docs/07-roadmap.md)
 - [Security and privacy](docs/08-security-and-privacy.md)
 - [Decision agent](docs/10-decision-agent.md)
