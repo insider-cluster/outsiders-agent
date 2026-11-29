@@ -190,11 +190,11 @@ function templateExplanation(event: SignalEvent): string {
   const roles = [...new Set(event.members.map((member) => member.role).filter(Boolean))]
     .slice(0, 3)
     .join(", ");
-  const who = roles ? ` da ${roles}` : "";
+  const who = roles ? ` by ${roles}` : "";
   return (
-    `Il segnale nasce da ${event.insider_count} acquisti dichiarati alla SEC${who}. ` +
-    "Sono dati pubblici e non includono intenti o informazioni non depositate. " +
-    "Controlla il documento SEC per il dettaglio delle singole operazioni."
+    `The signal comes from ${event.insider_count} purchases reported to the SEC${who}. ` +
+    "This is public data and does not include intent or non-filed information. " +
+    "Check the SEC filing for the details of each transaction."
   );
 }
 
@@ -373,17 +373,17 @@ export class AgentLoop {
     hooks: BackfillHooks = {},
   ): Promise<BackfillResult> {
     if (this.config.mockMode) {
-      throw new Error("backfill non disponibile in mock mode: il poller EDGAR è disattivato");
+      throw new Error("backfill is not available in mock mode: the EDGAR poller is disabled");
     }
     if (!this.edgar) {
-      throw new Error("EDGAR client is not configured: imposta SEC_USER_AGENT");
+      throw new Error("EDGAR client is not configured: set SEC_USER_AGENT");
     }
     if (this.running) {
-      throw new Error("agent loop is already running, riprova quando il ciclo corrente termina");
+      throw new Error("agent loop is already running, retry when the current cycle ends");
     }
     const days = enumerateCaptureDays(options.from, options.to);
     if (days.length === 0) {
-      throw new Error("intervallo date non valido");
+      throw new Error("invalid date range");
     }
 
     this.running = true;
@@ -424,7 +424,7 @@ export class AgentLoop {
           mergeSummary(totals, summary);
           const fetchErrors =
             batch.documentErrors > 0
-              ? `${batch.documentErrors} documenti non scaricati`
+              ? `${batch.documentErrors} documents not downloaded`
               : null;
           dayResult = {
             day,

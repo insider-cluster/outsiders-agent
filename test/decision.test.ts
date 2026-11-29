@@ -51,11 +51,11 @@ test("deterministic fallback maps weighted scores to alert, watchlist and silenc
   const config = mockConfig();
   const deps = { config, llm: stubLlm(null, false), logger: createLogger("error") };
   assert.equal(fallbackDecision(input(75)).action, "alert");
-  assert.equal(fallbackDecision(input(75)).priority, "ALTA");
+  assert.equal(fallbackDecision(input(75)).priority, "HIGH");
   assert.equal(fallbackDecision(input(50)).action, "watchlist");
-  assert.equal(fallbackDecision(input(50)).priority, "MEDIA");
+  assert.equal(fallbackDecision(input(50)).priority, "MEDIUM");
   assert.equal(fallbackDecision(input(20)).action, "silence");
-  assert.equal(fallbackDecision(input(20)).priority, "BASSA");
+  assert.equal(fallbackDecision(input(20)).priority, "LOW");
   const result = await decide(input(75), deps);
   assert.equal(result.action, "alert");
   assert.equal(result.fallback, true);
@@ -67,18 +67,18 @@ test("low confidence de-escalates an alert to watchlist", async () => {
     config,
     llm: stubLlm({
       action: "alert",
-      priority: "ALTA",
+      priority: "HIGH",
       confidence: 50,
-      rationale: "Il punteggio è alto ma la confidenza è bassa.",
+      rationale: "The score is high but confidence is low.",
     }),
     logger: createLogger("error"),
   };
   const result = await decide(input(78), deps);
   assert.equal(result.action, "watchlist");
-  assert.equal(result.priority, "MEDIA");
+  assert.equal(result.priority, "MEDIUM");
   assert.equal(result.downgraded, true);
   assert.equal(result.originalAction, "alert");
-  assert.ok(result.rationale.includes("Declassato"));
+  assert.ok(result.rationale.includes("Downgraded"));
 });
 
 test("very low confidence de-escalates to silence", async () => {
@@ -87,15 +87,15 @@ test("very low confidence de-escalates to silence", async () => {
     config,
     llm: stubLlm({
       action: "alert",
-      priority: "ALTA",
+      priority: "HIGH",
       confidence: 20,
-      rationale: "Dati troppo deboli.",
+      rationale: "The data is too weak.",
     }),
     logger: createLogger("error"),
   };
   const result = await decide(input(78), deps);
   assert.equal(result.action, "silence");
-  assert.equal(result.priority, "BASSA");
+  assert.equal(result.priority, "LOW");
   assert.equal(result.downgraded, true);
 });
 

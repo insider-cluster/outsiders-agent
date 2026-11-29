@@ -1,221 +1,224 @@
 # Roadmap
 
-Il progetto è uno scaffold completo nel percorso mock e collegato nel percorso
-reale. Questa pagina distingue ciò che funziona, ciò che è volutamente
-semplificato e ciò che manca.
+The project is a complete scaffold in the mock path and connected in the real
+path. This page separates what works, what is deliberately simplified and what
+is missing.
 
-## Cosa funziona davvero
+## What really works
 
-- Configurazione validata con Zod e default mock.
-- Parser Form 4 con test su acquisto, vendita, più firmatari, opzioni e input
-  malformato.
-- Regole cluster e singolo acquisto con test su soglie, deduplica e stabilità
-  dell'`event_id`.
-- Persistenza SQLite con transazioni, stato, consegne per chunk e valutazioni.
-- Candidati persistenti, triage con LLM mock o fallback deterministico, notizie
-  Exa filtrate, decisione alert/watchlist/silence e audit per stage.
-- Pesi dei reason code aggiornati dai rendimenti realizzati, con clamp, soglia
-  minima di campioni e idempotenza.
-- Pipeline completa in mock: regole, candidati, triage, query, notizie,
-  decisione, consegna simulata, valutazione sintetica e feedback.
-- Server Hono con status page, health, API, SSE e shutdown pulito.
-- Connettori Sprites con stato esplicito e degrado senza eccezioni.
-- Script di smoke e demo.
+- Configuration validated with Zod and mock defaults.
+- Form 4 parser with tests on purchase, sale, multiple filers, options and
+  malformed input.
+- Cluster and single purchase rules with tests on thresholds, deduplication and
+  stability of the `event_id`.
+- SQLite persistence with transactions, status, per-chunk deliveries and
+  evaluations.
+- Persistent candidates, triage with mock LLM or deterministic fallback, filtered
+  Exa news, alert/watchlist/silence decision and per-stage audit.
+- Reason code weights updated from realized returns, with clamp, minimum sample
+  threshold and idempotency.
+- Full pipeline in mock: rules, candidates, triage, queries, news, decision,
+  simulated delivery, synthetic evaluation and feedback.
+- Hono server with status page, health, API, SSE and clean shutdown.
+- Sprites connectors with explicit status and degradation without exceptions.
+- Smoke and demo scripts.
 
-## Volutamente semplificato
+## Deliberately simplified
 
-### Polling EDGAR
+### EDGAR polling
 
-`edgar/client.ts` legge il feed Atom e l'indice giornaliero, ma non implementa
-ancora:
+`edgar/client.ts` reads the Atom feed and the daily index, but does not yet
+implement:
 
-- recupero delle ultime ore all'avvio;
-- paginazione oltre le prime 100 comunicazioni;
-- backfill di un intervallo di giorni;
-- gestione dei documenti `4/A` come correzione;
-- ripresa da un cursore persistente.
+- recovery of the last hours at startup;
+- pagination beyond the first 100 filings;
+- backfill of a range of days;
+- handling of `4/A` documents as corrections;
+- resumption from a persistent cursor.
 
-È sufficiente per dimostrare il flusso, non per un ingestione continua. Il primo
-passo è salvare l'ultimo accession processato e aggiungere un job di recupero.
+It is enough to demonstrate the flow, not for continuous ingestion. The first
+step is to save the last processed accession and add a recovery job.
 
 ### Pinecone
 
-L'embedding è un hash deterministico a 64 dimensioni, non un modello semantico.
-Il path del data plane va verificato sulla pagina del connettore. Il codice
-gestisce già errori e timeout senza bloccare la consegna.
+The embedding is a deterministic 64-dimension hash, not a semantic model. The
+data plane path must be verified on the connector page. The code already handles
+errors and timeouts without blocking delivery.
 
-Da fare:
+To do:
 
-- usare il modello di embedding del connettore;
-- creare l'indice con la dimensione corretta;
-- definire una metrica di similarità e una soglia minima;
-- limitare i risultati a segnali dello stesso tipo e mercato;
-- cancellare o archiviare i vettori vecchi.
+- use the connector's embedding model;
+- create the index with the correct dimension;
+- define a similarity metric and a minimum threshold;
+- restrict results to signals of the same type and market;
+- delete or archive old vectors.
 
 ### Exa
 
-L'agent usa Exa per eseguire fino a tre query pianificate e legge titolo, URL,
-data e snippet dei risultati. Il filtro notizie scarta ciò che non riguarda
-ticker, emittente o insider. Non c'è ancora analisi del contenuto, sentiment,
-verifica della fonte o deduplica semantica tra query. È un arricchimento, non una
-prova: un titolo pertinente non rende il segnale più vero.
+The agent uses Exa to run up to three planned queries and reads the title, URL,
+date and snippet of the results. The news filter discards anything that does not
+concern the ticker, the issuer or the insider. There is no content analysis,
+sentiment, source verification or semantic deduplication between queries yet. It
+is an enrichment, not proof: a relevant headline does not make the signal more
+true.
 
 ### LLM
 
-Il modello ora ha quattro ruoli: triage, query planning, filtro notizie e
-decisione finale, oltre alla spiegazione. Ogni risposta è JSON validato con Zod,
-con un tentativo di riparazione e timeout. Se manca, il flusso continua con
-ranking, keyword match e soglie deterministiche.
+The model now has four roles: triage, query planning, news filter and final
+decision, in addition to the explanation. Every response is JSON validated with
+Zod, with one repair attempt and a timeout. If it is missing, the flow continues
+with ranking, keyword match and deterministic thresholds.
 
-Non c'è ancora:
+There is not yet:
 
-- un test automatico che confronti la qualità delle decisioni con un dataset
-  etichettato;
-- una difesa completa da prompt injection nei titoli delle notizie;
-- un limite di costo per giorno;
-- un fallback multi-provider;
-- una calibrazione formale della confidenza.
+- an automated test that compares the quality of the decisions with a labeled
+  dataset;
+- a complete defense against prompt injection in news headlines;
+- a daily cost limit;
+- a multi-provider fallback;
+- a formal confidence calibration.
 
-Il rischio è contenuto perché il prompt contiene solo dati strutturati e titoli
-già selezionati, e il modello non produce numeri o URL, ma va trattato come
-input non fidato.
+The risk is contained because the prompt contains only structured data and
+already selected headlines, and the model does not produce numbers or URLs, but
+it must be treated as untrusted input.
 
-### Calo del titolo
+### Price drop
 
-La regola `DROP_PCT` ora riceve `change1m` da Yahoo Finance
-(`src/market/prices.ts`): variazione percentuale tra l'ultima chiusura e quella
-di circa 21 sedute prima, in punti percentuali (per esempio `-18.4`).
+The `DROP_PCT` rule now receives `change1m` from Yahoo Finance
+(`src/market/prices.ts`): percentage change between the last close and the one
+about 21 trading sessions earlier, in percentage points (for example `-18.4`).
 
-L'arricchimento è conservativo:
+The enrichment is conservative:
 
-- timeout per richiesta (`PRICE_TIMEOUT_MS`, default 8s) e nessuna eccezione
-  propagata: se il prezzo non arriva, il segnale esiste lo stesso senza il
-  motivo del calo;
-- la chiamata parte solo per gli acquisti che superano già le regole, non per
-  ogni filing;
-- cache per ticker (`PRICE_CACHE_TTL_SECONDS`) e breaker dopo 5 errori
-  consecutivi con pausa di 5 minuti;
-- disattivabile con `PRICE_ENRICH_ENABLED=false`.
+- per-request timeout (`PRICE_TIMEOUT_MS`, default 8s) and no exception
+  propagated: if the price does not arrive, the signal exists anyway without the
+  drop reason;
+- the call is made only for purchases that already pass the rules, not for every
+  filing;
+- per-ticker cache (`PRICE_CACHE_TTL_SECONDS`) and a breaker after 5 consecutive
+  errors with a 5-minute pause;
+- can be disabled with `PRICE_ENRICH_ENABLED=false`.
 
-Resta da fare: `marketCap` (il chart endpoint non lo espone) e una cache
-persistente condivisa tra poll e backfill.
+Still to do: `marketCap` (the chart endpoint does not expose it) and a persistent
+cache shared between poll and backfill.
 
-### Valutazioni
+### Evaluations
 
-In mock viene generata una serie sintetica deterministica, etichettata
-`synthetic`. In reale si usa l'endpoint pubblico di Yahoo Finance. Non ci sono
-cache, retry dedicati o gestione dei dividendi oltre al prezzo adjusted.
+In mock a deterministic synthetic series is generated, labeled `synthetic`. In
+real mode the public Yahoo Finance endpoint is used. There are no caches,
+dedicated retries or dividend handling beyond the adjusted price.
 
-Da fare:
+To do:
 
-- cache locale delle serie per ticker;
-- retry con backoff e limite di richieste;
-- un endpoint `/api/evals/summary`;
-- una vista aggregata nella status page;
-- un job notturno che aggiorna solo gli orizzonti mancanti;
-- gestione dei ticker delistati o rinominati.
+- local cache of the series per ticker;
+- retry with backoff and request limit;
+- an `/api/evals/summary` endpoint;
+- an aggregated view in the status page;
+- a nightly job that updates only the missing horizons;
+- handling of delisted or renamed tickers.
 
-### Pesi e feedback
+### Weights and feedback
 
-I pesi sono euristici: ogni reason code parte da 1.0 e si muove in base
-all'excess return realizzato a 20 giorni, con `AGENT_LEARNING_RATE`, clamp
-`0.5-2.0` e una soglia minima di campioni prima che il peso cambi il ranking.
-`weight_history` rende ogni passaggio ispezionabile e `feedback_applied` evita
-doppie applicazioni.
+The weights are heuristic: every reason code starts at 1.0 and moves based on
+the realized excess return at 20 days, with `AGENT_LEARNING_RATE`, clamp
+`0.5-2.0` and a minimum sample threshold before the weight changes the ranking.
+`weight_history` makes every step inspectable and `feedback_applied` prevents
+double application.
 
-Rischi noti:
+Known risks:
 
-- **overfitting**: pochi campioni possono produrre pesi che inseguono il rumore;
-- **latenza delle eval**: a 20 giorni di Borsa servono settimane, quindi
-  all'inizio i pesi restano a 1.0;
-- **selezione**: solo alert e watchlist alimentano il feedback; i silence non
-  hanno un rendimento controfattuale;
-- **non causalità**: un excess return positivo non dimostra che la motivazione
-  fosse corretta.
+- **overfitting**: few samples can produce weights that chase noise;
+- **eval latency**: at 20 trading days it takes weeks, so at the beginning the
+  weights stay at 1.0;
+- **selection**: only alerts and watchlists feed the feedback; silences have no
+  counterfactual return;
+- **non-causality**: a positive excess return does not prove that the reason was
+  correct.
 
-Da fare: backtest walk-forward, calibrazione della confidenza, pesi separati per
-tipo di segnale e un test che misuri se il ranking ponderato batte quello
-deterministico su un periodo storico.
+To do: walk-forward backtest, confidence calibration, separate weights per
+signal type and a test that measures whether the weighted ranking beats the
+deterministic one over a historical period.
 
 ### Telegram
 
-Il canale è unico. Non ci sono comandi, sottoscrizioni per ticker, thread o
-preferenze. La consegna diretta con token è accettabile per un demo, ma per un
-prodotto serve il Custom API connector o un relay.
+The channel is a single one. There are no commands, per-ticker subscriptions,
+threads or preferences. Direct delivery with a token is acceptable for a demo,
+but for a product the Custom API connector or a relay is needed.
 
-Da fare:
+To do:
 
-- webhook per i comandi `/start`, `/stop`, `/watch`;
-- tabelle di sottoscrizioni;
-- rate limit per utente;
-- template diversi per canale e messaggio privato;
-- metriche di consegna.
+- webhook for the `/start`, `/stop`, `/watch` commands;
+- subscription tables;
+- per-user rate limit;
+- different templates for channel and private message;
+- delivery metrics.
 
 ### Status page
 
-È read-only e senza autenticazione. Non espone segreti, ma se la URL diventa
-pubblica chiunque può leggere i segnali. Non ci sono grafici, filtri o dettaglio
-per singolo evento.
+It is read-only and without authentication. It does not expose secrets, but if
+the URL becomes public anyone can read the signals. There are no charts, filters
+or per-event detail.
 
-### Persistenza e migrazioni
+### Persistence and migrations
 
-Lo schema viene creato con `CREATE TABLE IF NOT EXISTS`. Non c'è una versione
-del database. Prima di una modifica distruttiva serve:
+The schema is created with `CREATE TABLE IF NOT EXISTS`. There is no database
+version. Before a destructive change you need:
 
 - `PRAGMA user_version`;
-- migrazioni numerate e idempotenti;
-- test di migrazione da una copia del database.
+- numbered and idempotent migrations;
+- migration tests from a copy of the database.
 
 ### PWA
 
-Rinviata. Le condizioni che la giustificherebbero sono in
-[`02-scelte-tecniche.md`](02-scelte-tecniche.md). Non va costruita prima di avere
-utenti, retention o una richiesta esplicita.
+Postponed. The conditions that would justify it are in
+[`02-technical-choices.md`](02-technical-choices.md). It should not be built
+before having users, retention or an explicit request.
 
-## Prossimi passi, in ordine
+## Next steps, in order
 
-| Priorità | Lavoro | Criterio di accettazione |
+| Priority | Work | Acceptance criterion |
 |---|---|---|
-| 1 | Verifica reale su Sprite | un Form 4 reale genera un segnale e un messaggio Telegram |
-| 2 | Connettore Pinecone | query e upsert funzionano con l'indice reale |
-| 3 | Arricchimento prezzi (fatto) | `change1m` da Yahoo, regola calo visibile |
-| 4 | Recupero EDGAR | cursore persistente e backfill di 5 giorni |
-| 5 | Valutazioni reali | quattro orizzonti salvati dopo 60 giorni di Borsa |
-| 6 | Migrazioni SQLite | `user_version` e test di upgrade |
-| 7 | Calibrazione pesi | walk-forward e confronto con il ranking deterministico |
-| 8 | API protetta | token o basic auth se la URL è pubblica |
-| 9 | CI | GitHub Actions con typecheck, test e smoke |
-| 10 | Metriche | conteggi per esito, latenza, errori per connettore |
-| 11 | PWA | solo se scattano le condizioni elencate |
+| 1 | Real verification on Sprite | a real Form 4 generates a signal and a Telegram message |
+| 2 | Pinecone connector | query and upsert work with the real index |
+| 3 | Price enrichment (done) | `change1m` from Yahoo, drop rule visible |
+| 4 | EDGAR recovery | persistent cursor and 5-day backfill |
+| 5 | Real evaluations | four horizons saved after 60 trading days |
+| 6 | SQLite migrations | `user_version` and upgrade tests |
+| 7 | Weight calibration | walk-forward and comparison with the deterministic ranking |
+| 8 | Protected API | token or basic auth if the URL is public |
+| 9 | CI | GitHub Actions with typecheck, test and smoke |
+| 10 | Metrics | counts per outcome, latency, errors per connector |
+| 11 | PWA | only if the listed conditions are met |
 
-## Idee non urgenti
+## Non-urgent ideas
 
-- Confronto con altri benchmark oltre SPY.
-- Calibrazione formale dei pesi con walk-forward.
-- Watchlist personali.
-- Grafico del titolo nel messaggio.
-- Riepilogo settimanale del canale.
-- Analisi dei `4/A` e delle correzioni.
-- Rilevamento di acquisti coordinati tra emittenti dello stesso settore.
-- Backtest delle soglie.
-- Supporto a Schedule 13D/13G.
+- Comparison with benchmarks other than SPY.
+- Formal weight calibration with walk-forward.
+- Personal watchlists.
+- Ticker chart in the message.
+- Weekly channel summary.
+- Analysis of `4/A` and corrections.
+- Detection of coordinated purchases across issuers in the same sector.
+- Backtest of the thresholds.
+- Support for Schedule 13D/13G.
 
-## Debito tecnico noto
+## Known technical debt
 
-- `node:sqlite` è sincrono: con un solo processo va bene, con molte query
-  concorrenti diventerebbe un collo di bottiglia.
-- Il logger scrive su stdout senza rotazione. Su Sprite i log finiscono in
-  `/.sprite/logs/services/`, quindi la rotazione è gestita dal runtime.
-- Il server non ha rate limit. Se la URL è pubblica, va aggiunto.
-- La status page ha CSS e JS inline, scelta voluta per evitare un build step.
-- Il nome del file `.env` è caricato con `--env-file-if-exists`; in produzione
-  va protetto con permessi `600`.
+- `node:sqlite` is synchronous: with a single process that is fine, with many
+  concurrent queries it would become a bottleneck.
+- The logger writes to stdout without rotation. On Sprite the logs end up in
+  `/.sprite/logs/services/`, so rotation is handled by the runtime.
+- The server has no rate limit. If the URL is public, it must be added.
+- The status page has inline CSS and JS, a deliberate choice to avoid a build
+  step.
+- The `.env` file name is loaded with `--env-file-if-exists`; in production it
+  must be protected with `600` permissions.
 
-## Cosa non fare
+## What not to do
 
-- Non aggiungere un ORM per poche query.
-- Non aggiungere un frontend framework per una pagina.
-- Non spostare su Postgres senza un motivo misurato.
-- Non usare l'LLM per decidere se un segnale esiste.
-- Non promettere rendimenti.
-- Non pubblicare il repository senza approvazione.
+- Do not add an ORM for a few queries.
+- Do not add a frontend framework for one page.
+- Do not move to Postgres without a measured reason.
+- Do not use the LLM to decide whether a signal exists.
+- Do not promise returns.
+- Do not publish the repository without approval.

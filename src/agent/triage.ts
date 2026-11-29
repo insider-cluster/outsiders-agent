@@ -149,11 +149,11 @@ function templateExplanation(event: SignalEvent): string {
   const roles = [...new Set(event.members.map((member) => member.role).filter(Boolean))]
     .slice(0, 3)
     .join(", ");
-  const who = roles ? ` da ${roles}` : "";
+  const who = roles ? ` by ${roles}` : "";
   return (
-    `Il segnale nasce da ${event.insider_count} acquisti dichiarati alla SEC${who}. ` +
-    "Sono dati pubblici e non includono intenti o informazioni non depositate. " +
-    "Controlla il documento SEC per il dettaglio delle singole operazioni."
+    `The signal comes from ${event.insider_count} purchases reported to the SEC${who}. ` +
+    "This is public data and does not include intent or non-filed information. " +
+    "Check the SEC filing for the details of each transaction."
   );
 }
 
@@ -264,7 +264,7 @@ export async function runTriage(
         for (const entry of overflow) {
           rejectedReasons.set(
             entry.candidateId,
-            `oltre il tetto di ${agent.triageTopK} candidati selezionati`,
+            `above the cap of ${agent.triageTopK} selected candidates`,
           );
         }
         // A model rejection cannot win over a valid selection.
@@ -290,7 +290,7 @@ export async function runTriage(
         candidateId: candidate.eventId,
         selected: true,
         expectedValue: candidate.weightedScore,
-        reason: "fallback deterministico",
+        reason: "deterministic fallback",
       });
     }
   }
@@ -302,9 +302,9 @@ export async function runTriage(
     const reason =
       rejectedReasons.get(candidate.eventId) ??
       (fallback
-        ? `fallback deterministico: non selezionato ` +
-          `(punteggio ponderato ${candidate.weightedScore}, soglia ${agent.minScore})`
-        : "non selezionato dal triage");
+        ? `deterministic fallback: not selected ` +
+          `(weighted score ${candidate.weightedScore}, threshold ${agent.minScore})`
+        : "not selected by triage");
     rejected.push({
       candidateId: candidate.eventId,
       selected: false,

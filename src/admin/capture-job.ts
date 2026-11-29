@@ -241,26 +241,26 @@ export class CaptureJobManager {
   async start(input: unknown): Promise<CaptureSnapshot> {
     await this.ready;
     if (this.snapshot.state === "running") {
-      throw new CaptureError("capture_running", "Una cattura è già in corso.", 409);
+      throw new CaptureError("capture_running", "A capture is already running.", 409);
     }
 
     const body = input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {};
     const from = body["from"];
     const to = body["to"];
     if (!validIsoDate(from) || !validIsoDate(to)) {
-      throw new CaptureError("invalid_dates", "Usa date nel formato YYYY-MM-DD.");
+      throw new CaptureError("invalid_dates", "Use dates in YYYY-MM-DD format.");
     }
     if (from > to) {
-      throw new CaptureError("invalid_range", "La data iniziale deve precedere quella finale.");
+      throw new CaptureError("invalid_range", "The start date must be before the end date.");
     }
     if (to > todayUtc()) {
-      throw new CaptureError("future_date", "La data finale non può essere nel futuro.");
+      throw new CaptureError("future_date", "The end date cannot be in the future.");
     }
     const totalDays = dayCount(from, to);
     if (totalDays > this.config.admin.captureMaxDays) {
       throw new CaptureError(
         "range_too_long",
-        `L'intervallo supera il massimo di ${this.config.admin.captureMaxDays} giorni.`,
+        `The range exceeds the maximum of ${this.config.admin.captureMaxDays} days.`,
       );
     }
 
@@ -278,14 +278,14 @@ export class CaptureJobManager {
     ) {
       throw new CaptureError(
         "invalid_document_limit",
-        `Il limite documenti per giorno deve essere tra 1 e ${this.config.admin.captureMaxDocumentsPerDay}.`,
+        `The document limit per day must be between 1 and ${this.config.admin.captureMaxDocumentsPerDay}.`,
       );
     }
 
     if (this.config.mockMode) {
       throw new CaptureError(
         "capture_unavailable",
-        "Il backfill richiede MOCK_MODE=false e un SEC_USER_AGENT valido.",
+        "The backfill requires MOCK_MODE=false and a valid SEC_USER_AGENT.",
         409,
       );
     }
@@ -294,7 +294,7 @@ export class CaptureJobManager {
     if (!scheduler.edgar_configured) {
       throw new CaptureError(
         "capture_unavailable",
-        "EDGAR non è configurato: imposta SEC_USER_AGENT e riavvia l'agente.",
+        "EDGAR is not configured: set SEC_USER_AGENT and restart the agent.",
         409,
       );
     }
@@ -340,11 +340,11 @@ export class CaptureJobManager {
   async resume(): Promise<CaptureSnapshot> {
     await this.ready;
     if (this.snapshot.state === "running") {
-      throw new CaptureError("capture_running", "Una cattura è già in corso.", 409);
+      throw new CaptureError("capture_running", "A capture is already running.", 409);
     }
     const request = this.snapshot.request;
     if (!request) {
-      throw new CaptureError("nothing_to_resume", "Nessuna cattura da riprendere.", 409);
+      throw new CaptureError("nothing_to_resume", "No capture to resume.", 409);
     }
     if (
       this.snapshot.state !== "interrupted" &&
@@ -353,7 +353,7 @@ export class CaptureJobManager {
     ) {
       throw new CaptureError(
         "nothing_to_resume",
-        "La cattura non è in uno stato ripristinabile.",
+        "The capture is not in a resumable state.",
         409,
       );
     }
@@ -395,7 +395,7 @@ export class CaptureJobManager {
     if (this.snapshot.state === "running") {
       this.snapshot.cancel_requested = true;
       this.snapshot.state = "interrupted";
-      this.snapshot.error = "Servizio in arresto: riprendi dalla console.";
+      this.snapshot.error = "Service is shutting down: resume from the console.";
       this.snapshot.current_day = null;
       this.snapshot.finished_at = new Date().toISOString();
       await this.persist();
@@ -409,8 +409,8 @@ export class CaptureJobManager {
       throw new CaptureError(
         "sprite_task_unavailable",
         acquired.error
-          ? `Impossibile acquisire il task Sprites: ${acquired.error}`
-          : "Impossibile acquisire il task Sprites per evitare la pausa.",
+          ? `Could not acquire the Sprites task: ${acquired.error}`
+          : "Could not acquire the Sprites task to prevent the pause.",
         409,
       );
     }
@@ -526,7 +526,7 @@ export class CaptureJobManager {
       };
       if (this.snapshot.state === "running") {
         this.snapshot.state = "interrupted";
-        this.snapshot.error = "Processo interrotto: riprendi dalla console.";
+        this.snapshot.error = "Process interrupted: resume from the console.";
         this.snapshot.current_day = null;
         this.snapshot.finished_at = this.snapshot.finished_at ?? new Date().toISOString();
         await this.persist();

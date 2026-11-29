@@ -111,7 +111,7 @@ test("backfill rejects a malformed range", async () => {
   try {
     await assert.rejects(
       () => loop.runBackfill({ from: "2026-11-21", to: "2026-11-20", maxDocumentsPerDay: 10 }),
-      /intervallo date non valido/,
+      /invalid date range/,
     );
   } finally {
     db.close();

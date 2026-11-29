@@ -3,7 +3,7 @@
  *
  * The model only judges the facts collected by the deterministic pipeline. A
  * confidence guard de-escalates risky alerts, and any model failure falls back
- * to the weighted score thresholds. The rationale is always Italian, short and
+ * to the weighted score thresholds. The rationale is always English, short and
  * limited to the provided data.
  */
 
@@ -27,7 +27,7 @@ const MAX_RATIONALE = 400;
 
 export const decisionSchema = z.object({
   action: z.enum(["alert", "watchlist", "silence"]),
-  priority: z.enum(["ALTA", "MEDIA", "BASSA"]),
+  priority: z.enum(["HIGH", "MEDIUM", "LOW"]),
   confidence: z.number().int().min(0).max(100),
   rationale: z.string().min(1).max(MAX_RATIONALE),
 });
@@ -64,9 +64,9 @@ export interface DecisionDeps {
 }
 
 export function fallbackPriority(score: number): Priority {
-  if (score >= ALERT_SCORE) return "ALTA";
-  if (score >= WATCHLIST_SCORE) return "MEDIA";
-  return "BASSA";
+  if (score >= ALERT_SCORE) return "HIGH";
+  if (score >= WATCHLIST_SCORE) return "MEDIUM";
+  return "LOW";
 }
 
 export function fallbackDecision(input: DecisionInput): FinalDecision {
@@ -78,8 +78,8 @@ export function fallbackDecision(input: DecisionInput): FinalDecision {
     priority: fallbackPriority(score),
     confidence: Math.max(0, Math.min(100, Math.round(score))),
     rationale:
-      `fallback deterministico: punteggio ponderato ${score}/100; ` +
-      `soglie alert ${ALERT_SCORE}, watchlist ${WATCHLIST_SCORE}.`,
+      `deterministic fallback: weighted score ${score}/100; ` +
+      `alert threshold ${ALERT_SCORE}, watchlist ${WATCHLIST_SCORE}.`,
     fallback: true,
     downgraded: false,
     originalAction: null,
@@ -104,20 +104,20 @@ function downgrade(
     action = "watchlist";
     downgraded = true;
     note =
-      ` Declassato da alert a watchlist: confidenza ${output.confidence} ` +
-      `sotto la soglia ${config.alertMinConfidence}.`;
+      ` Downgraded from alert to watchlist: confidence ${output.confidence} ` +
+      `below the threshold ${config.alertMinConfidence}.`;
   }
   if (output.confidence < config.watchlistMinConfidence) {
     if (action !== "silence") {
       action = "silence";
       downgraded = true;
       note =
-        ` Declassato a silence: confidenza ${output.confidence} ` +
-        `sotto la soglia ${config.watchlistMinConfidence}.`;
+        ` Downgraded to silence: confidence ${output.confidence} ` +
+        `below the threshold ${config.watchlistMinConfidence}.`;
     }
   }
-  if (action === "silence") priority = "BASSA";
-  if (action === "watchlist" && priority === "ALTA") priority = "MEDIA";
+  if (action === "silence") priority = "LOW";
+  if (action === "watchlist" && priority === "HIGH") priority = "MEDIUM";
   return { action, priority, downgraded, note };
 }
 

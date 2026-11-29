@@ -104,9 +104,9 @@ test("cluster of two insiders above thresholds is significant", () => {
   assert.equal(decision.total, 600_000);
   assert.equal(decision.event.kind, "cluster_usa");
   assert.equal(decision.event.ticker, "ACMR");
-  assert.equal(decision.event.priority, "MEDIA");
+  assert.equal(decision.event.priority, "MEDIUM");
   assert.equal(decision.event.event_id.length, 32);
-  assert.ok(decision.event.reasons.some((reason) => reason.includes("cluster di 2 insider")));
+  assert.ok(decision.event.reasons.some((reason) => reason.includes("cluster of 2 insiders")));
 });
 
 test("cluster below the total threshold is ignored", () => {
@@ -236,8 +236,8 @@ test("single large purchase by a top executive is significant", () => {
 
   assert.ok(decision);
   assert.equal(decision.event.kind, "single_usa");
-  assert.ok(decision.event.reasons.some((reason) => reason.includes("vertice")));
-  assert.ok(decision.event.reasons.some((reason) => reason.includes("oltre 1 milione")));
+  assert.ok(decision.event.reasons.some((reason) => reason.includes("leadership")));
+  assert.ok(decision.event.reasons.some((reason) => reason.includes("above $1 million")));
 });
 
 test("single purchase is stable across restarts and deduplicated", () => {
@@ -300,8 +300,8 @@ test("a one-month price drop adds the drop reason and score", () => {
   });
 
   assert.ok(baseline && dropped && mild);
-  assert.ok(!(baseline.event.reasons ?? []).some((reason) => reason.includes("calo")));
-  assert.ok((dropped.event.reasons ?? []).some((reason) => reason.includes("calo")));
+  assert.ok(!(baseline.event.reasons ?? []).some((reason) => reason.includes("stock drop")));
+  assert.ok((dropped.event.reasons ?? []).some((reason) => reason.includes("stock drop")));
   assert.ok(dropped.event.score > baseline.event.score);
   assert.equal(mild.event.score, baseline.event.score);
 });
@@ -318,7 +318,7 @@ test("a stake jump makes a big trade significant", () => {
 
   assert.ok(decision);
   assert.equal(decision.event.kind, "single_usa");
-  assert.ok(decision.event.reasons.some((reason) => reason.includes("quota personale")));
+  assert.ok(decision.event.reasons.some((reason) => reason.includes("personal stake")));
 });
 
 test("small single purchase is ignored", () => {
@@ -348,7 +348,7 @@ test("cluster kind wins when a single big trade also qualifies", () => {
 
   assert.ok(decision);
   assert.equal(decision.event.kind, "cluster_usa");
-  assert.equal(decision.event.priority, "ALTA");
+  assert.equal(decision.event.priority, "HIGH");
 });
 
 test("single big trade can be disabled by configuration", () => {

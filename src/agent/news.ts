@@ -198,7 +198,7 @@ export function selectRelevantFallback(
       index,
       title: item.title,
       url: item.url,
-      reason: "fallback deterministico: nessuna keyword rilevante",
+      reason: "deterministic fallback: no relevant keyword",
     });
   });
   return { selected, dropped, fallback: true };
@@ -291,7 +291,7 @@ export async function selectRelevant(
       index,
       title: item.title,
       url: item.url,
-      reason: droppedReasons.get(index) ?? "non selezionato dal filtro notizie",
+      reason: droppedReasons.get(index) ?? "not selected by the news filter",
     });
   });
   return { selected, dropped, fallback: false };

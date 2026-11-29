@@ -49,16 +49,16 @@ interface BotCommand {
 }
 
 const COMMANDS: BotCommand[] = [
-  { command: "status", description: "Stato agent, scheduler, DB e connettori" },
-  { command: "signals", description: "Ultimi segnali pubblicati" },
-  { command: "watchlist", description: "Segnali in watchlist" },
-  { command: "decisions", description: "Ultime decisioni dell'agente" },
-  { command: "candidates", description: "Ultimi candidati e stato" },
-  { command: "weights", description: "Pesi delle motivazioni" },
-  { command: "config", description: "Soglie correnti di detection e decisione" },
-  { command: "check_now", description: "Avvia subito un poll" },
-  { command: "ping", description: "Verifica che il bot sia vivo" },
-  { command: "help", description: "Elenco dei comandi" },
+  { command: "status", description: "Agent, scheduler, DB and connector status" },
+  { command: "signals", description: "Latest published signals" },
+  { command: "watchlist", description: "Signals on the watchlist" },
+  { command: "decisions", description: "Latest agent decisions" },
+  { command: "candidates", description: "Latest candidates and their status" },
+  { command: "weights", description: "Reason weights" },
+  { command: "config", description: "Current detection and decision thresholds" },
+  { command: "check_now", description: "Start a poll now" },
+  { command: "ping", description: "Check that the bot is alive" },
+  { command: "help", description: "List of commands" },
 ];
 
 function sleep(ms: number): Promise<void> {
@@ -72,10 +72,10 @@ function commandLimit(raw: string | undefined, fallback = 5): number {
 }
 
 function formatDate(value: string): string {
-  if (!value) return "n/d";
+  if (!value) return "n/a";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return escapeHtml(value);
-  return new Intl.DateTimeFormat("it-IT", {
+  return new Intl.DateTimeFormat("en-US", {
     dateStyle: "short",
     timeStyle: "short",
     timeZone: "UTC",
@@ -84,7 +84,7 @@ function formatDate(value: string): string {
 
 function secLink(url: string): string {
   if (!/^https:\/\/www\.sec\.gov\//.test(url)) return "";
-  return `\n<a href="${escapeHtml(url)}">Filing SEC</a>`;
+  return `\n<a href="${escapeHtml(url)}">SEC filing</a>`;
 }
 
 export class TelegramCommands {
@@ -292,7 +292,7 @@ export class TelegramCommands {
         command,
         error: error instanceof Error ? error.message : String(error),
       });
-      await this.send(chat, "Errore durante il comando. Riprova tra poco.");
+      await this.send(chat, "Command failed. Try again in a moment.");
     } finally {
       await hold.release();
     }
@@ -323,16 +323,16 @@ export class TelegramCommands {
       case "/check_now":
         return this.checkNow();
       default:
-        return "Comando non riconosciuto. Usa /help per l'elenco.";
+        return "Unknown command. Use /help for the list.";
     }
   }
 
   private async checkNow(): Promise<string> {
-    if (!this.triggerPoll) return "Polling manuale non configurato.";
+    if (!this.triggerPoll) return "Manual polling is not configured.";
     const result = await this.triggerPoll("telegram");
     return result.accepted
-      ? "Poll avviato in background."
-      : `Poll non avviato: ${result.reason}.`;
+      ? "Poll started in the background."
+      : `Poll not started: ${result.reason}.`;
   }
 
   private help(): string {
@@ -341,10 +341,10 @@ export class TelegramCommands {
     );
     return [
       "<b>Outsiders Agent</b>",
-      "Comandi disponibili:",
+      "Available commands:",
       ...lines,
       "",
-      "Puoi aggiungere un numero: <code>/signals 10</code>.",
+      "You can add a number: <code>/signals 10</code>.",
     ].join("\n");
   }
 
@@ -361,12 +361,12 @@ export class TelegramCommands {
       .join(" · ");
     return [
       `<b>Outsiders Agent</b> · ${this.config.mockMode ? "MOCK" : "LIVE"}`,
-      `DB: ${stats.signals} segnali · ${stats.candidates} candidati · ${stats.decisions} decisioni`,
-      `Acquisti: ${stats.purchases} · filing visti: ${stats.seenFilings} · eval: ${stats.evals}`,
-      `Scheduler: ${scheduler.enabled ? "on" : "off"} · polls ${scheduler.polls} · ultimo ${formatDate(scheduler.last_run_at ?? "")}`,
-      `Connettori: ${escapeHtml(connectors)}`,
+      `DB: ${stats.signals} signals · ${stats.candidates} candidates · ${stats.decisions} decisions`,
+      `Purchases: ${stats.purchases} · filings seen: ${stats.seenFilings} · eval: ${stats.evals}`,
+      `Scheduler: ${scheduler.enabled ? "on" : "off"} · polls ${scheduler.polls} · last ${formatDate(scheduler.last_run_at ?? "")}`,
+      `Connectors: ${escapeHtml(connectors)}`,
       `LLM: ${escapeHtml(this.llm.statusText)}`,
-      scheduler.last_error ? `Ultimo errore: ${escapeHtml(scheduler.last_error.slice(0, 180))}` : "",
+      scheduler.last_error ? `Last error: ${escapeHtml(scheduler.last_error.slice(0, 180))}` : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -374,7 +374,7 @@ export class TelegramCommands {
 
   private async signals(limit: number): Promise<string> {
     const signals = await this.db.listSignals(limit);
-    if (signals.length === 0) return "Nessun segnale ancora.";
+    if (signals.length === 0) return "No signals yet.";
     return signals
       .map((signal) => {
         const link = secLink(signal.sec_url);
@@ -391,7 +391,7 @@ export class TelegramCommands {
   private async watchlist(limit: number): Promise<string> {
     const recent = await this.db.listSignals(50);
     const signals = recent.filter((signal) => signal.status === "watchlist").slice(0, limit);
-    if (signals.length === 0) return "Watchlist vuota.";
+    if (signals.length === 0) return "Watchlist is empty.";
     return signals
       .map(
         (signal) =>
@@ -403,7 +403,7 @@ export class TelegramCommands {
 
   private async decisions(limit: number): Promise<string> {
     const decisions = await this.db.listDecisions(limit, { stage: "final" });
-    if (decisions.length === 0) return "Nessuna decisione finale registrata.";
+    if (decisions.length === 0) return "No final decisions recorded.";
     return decisions
       .map(
         (decision) =>
@@ -416,7 +416,7 @@ export class TelegramCommands {
 
   private async candidates(limit: number): Promise<string> {
     const candidates = await this.db.listCandidates(undefined, limit);
-    if (candidates.length === 0) return "Nessun candidato registrato.";
+    if (candidates.length === 0) return "No candidates recorded.";
     return candidates
       .map(
         (candidate) =>
@@ -430,7 +430,7 @@ export class TelegramCommands {
   private async weights(): Promise<string> {
     const rows = await this.db.weightRows();
     return [
-      "<b>Pesi delle motivazioni</b>",
+      "<b>Reason weights</b>",
       ...rows.map(
         (row) =>
           `<code>${escapeHtml(row.code)}</code> ${row.value.toFixed(3)} ` +
@@ -443,7 +443,7 @@ export class TelegramCommands {
     const rules = this.config.rules;
     const agent = this.config.agent;
     return [
-      "<b>Soglie correnti</b>",
+      "<b>Current thresholds</b>",
       `<code>CLUSTER_DAYS=${rules.clusterDays} CLUSTER_MIN_INSIDERS=${rules.clusterMinInsiders}`,
       `MIN_BUY_CLUSTER=${rules.minBuyCluster} MIN_TOTAL=${rules.minTotal}`,
       `BIG_TRADE=${rules.bigTrade} STAKE_JUMP_PCT=${rules.stakeJumpPct}`,

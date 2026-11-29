@@ -30,9 +30,9 @@ import { buildDiagnostics } from "./admin/diagnostics.ts";
 export const SERVICE_NAME = "outsiders-agent";
 export const SERVICE_VERSION = "0.1.0";
 
-const FALLBACK_HTML = `<!doctype html><html lang="it"><meta charset="utf-8"><title>Outsiders</title><body><h1>Outsiders</h1><p>Status page non trovata nel build. Esegui npm run build.</p></body></html>`;
+const FALLBACK_HTML = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Outsiders</title><body><h1>Outsiders</h1><p>Status page not found in the build. Run npm run build.</p></body></html>`;
 
-const FALLBACK_ADMIN_HTML = `<!doctype html><html lang="it"><meta charset="utf-8"><title>Outsiders Admin</title><body><h1>Outsiders Admin</h1><p>Pagina admin non trovata nel build. Esegui npm run build.</p></body></html>`;
+const FALLBACK_ADMIN_HTML = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Outsiders Admin</title><body><h1>Outsiders Admin</h1><p>Admin page not found in the build. Run npm run build.</p></body></html>`;
 
 const FALLBACK_FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="15" fill="#0a1815"/><g stroke="#6fd3a2" stroke-width="3" stroke-linecap="round"><path d="M13.5 46 29 38"/><path d="M22.5 50.5 29 38.4"/><path d="M23.5 38.5 29 38"/></g><circle cx="13.5" cy="46" r="4.1" fill="#f2b35d"/><circle cx="22.5" cy="50.5" r="3.3" fill="#f2b35d"/><circle cx="23.5" cy="38.5" r="3" fill="#f2b35d"/><path d="M31 35.5 44.5 22" fill="none" stroke="#f2b35d" stroke-width="8.4" stroke-linecap="round"/><path d="M53.5 12.5 50.2 26.4 39 15.4Z" fill="#f2b35d"/></svg>`;
 
@@ -143,12 +143,12 @@ export function createApp(deps: AppDeps): Hono {
   // before anything else, including its HTML shell.
   app.use("/admin", async (c, next) => {
     if (!adminEnabled) {
-      return c.text("Admin disabilitata: imposta ADMIN_PASSWORD nel file .env.", 503);
+      return c.text("Admin disabled: set ADMIN_PASSWORD in the .env file.", 503);
     }
     const auth = parseBasicAuth(c.req.header("authorization"));
     if (!auth || auth.user !== config.admin.user || !equalSecret(auth.password, config.admin.password)) {
       c.header("WWW-Authenticate", ADMIN_REALM);
-      return c.text("Autenticazione richiesta.", 401);
+      return c.text("Authentication required.", 401);
     }
     await next();
   });

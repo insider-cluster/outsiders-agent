@@ -52,7 +52,7 @@ async function main(): Promise<void> {
   try {
     const seeded = await seedDemo({ db, loop, logger, now: new Date("2026-11-24T15:00:00Z") });
     console.log("Outsiders agent demo · MOCK_MODE=true");
-    console.log("Fonte dati: fixture sintetiche, nessuna chiamata di rete.");
+    console.log("Data source: synthetic fixtures, no network calls.");
     console.log("");
 
     for (const [index, signal] of seeded.signals.entries()) {
@@ -60,23 +60,23 @@ async function main(): Promise<void> {
       const chunks = splitMessage(payload);
       console.log("=".repeat(74));
       console.log(
-        `Segnale ${index + 1}/${seeded.signals.length} · ${signal.priority} · ` +
-          `${signal.ticker} · ${signal.insider_count} insider`,
+        `Signal ${index + 1}/${seeded.signals.length} · ${signal.priority} · ` +
+          `${signal.ticker} · ${signal.insider_count} insider${signal.insider_count === 1 ? "" : "s"}`,
       );
       console.log(
-        `event_id ${signal.event_id} · punteggio ${signal.score}/100 · ` +
-          `${payload.length} caratteri · ${chunks.length} messaggio/i Telegram`,
+        `event_id ${signal.event_id} · score ${signal.score}/100 · ` +
+          `${payload.length} characters · ${chunks.length} Telegram message(s)`,
       );
       console.log("=".repeat(74));
       console.log(payload);
       console.log("");
-      console.log("Rendimenti sintetici:");
+      console.log("Synthetic returns:");
       console.log(formatEvalTable(db.evalsForEvent(signal.event_id)));
       console.log("");
     }
 
     console.log("=".repeat(74));
-    console.log("Per avviare la status page:");
+    console.log("To start the status page:");
     console.log("  npm run dev");
     console.log("  curl http://localhost:3000/api/signals");
     console.log("=".repeat(74));

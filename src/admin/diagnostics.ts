@@ -75,17 +75,17 @@ export function buildDiagnostics(input: DiagnosticsInput): DiagnosticsResult {
     items.push({
       severity: "warning",
       code: "mock_mode",
-      title: "Modalità mock: nessuna cattura SEC reale",
-      detail: "Il poller EDGAR e lo scheduler sono disattivati. I segnali presenti sono fixture.",
-      remedy: "Imposta MOCK_MODE=false e SEC_USER_AGENT per la cattura reale.",
+      title: "Mock mode: no real SEC capture",
+      detail: "The EDGAR poller and scheduler are disabled. The signals shown are fixtures.",
+      remedy: "Set MOCK_MODE=false and SEC_USER_AGENT for real capture.",
     });
   } else if (!scheduler.edgar_configured) {
     items.push({
       severity: "critical",
       code: "edgar_missing",
-      title: "EDGAR non configurato",
-      detail: "Il client SEC non è stato creato, quindi nessun Form 4 può essere letto.",
-      remedy: "Imposta SEC_USER_AGENT con nome ed email reali, poi riavvia il servizio.",
+      title: "EDGAR not configured",
+      detail: "The SEC client was not created, so no Form 4 can be read.",
+      remedy: "Set SEC_USER_AGENT with a real name and email, then restart the service.",
     });
   }
 
@@ -94,19 +94,19 @@ export function buildDiagnostics(input: DiagnosticsInput): DiagnosticsResult {
       items.push({
         severity: "critical",
         code: "scheduler_off",
-        title: "Scheduler spento",
-        detail: "Il servizio è in modalità live ma nessun poll periodico o trigger esterno è attivo.",
-        remedy: "Riavvia il processo oppure configura il trigger esterno con POLL_SECRET.",
+        title: "Scheduler off",
+        detail: "The service is in live mode but no periodic poll or external trigger is active.",
+        remedy: "Restart the process or configure the external trigger with POLL_SECRET.",
       });
     } else if (!hasJobPoll) {
       items.push({
         severity: "warning",
         code: "no_external_poll_yet",
-        title: "Scheduler interno spento, nessun poll esterno ancora ricevuto",
+        title: "Internal scheduler off, no external poll received yet",
         detail:
-          "Il deployment usa il trigger esterno, ma non è ancora arrivato un POST /internal/poll " +
-          "né un /check_now da Telegram.",
-        remedy: "Verifica la macchina schedulata che chiama /internal/poll con reason=external.",
+          "The deployment uses the external trigger, but no POST /internal/poll has arrived yet, " +
+          "nor a /check_now from Telegram.",
+        remedy: "Check the scheduled machine that calls /internal/poll with reason=external.",
       });
     }
   }
@@ -115,9 +115,9 @@ export function buildDiagnostics(input: DiagnosticsInput): DiagnosticsResult {
     items.push({
       severity: "critical",
       code: "last_poll_error",
-      title: "L'ultimo ciclo è fallito",
+      title: "The last cycle failed",
       detail: lastError.slice(0, 400),
-      remedy: "Verifica SEC_USER_AGENT, raggiungibilità di sec.gov e i log EDGAR.",
+      remedy: "Check SEC_USER_AGENT, reachability of sec.gov and the EDGAR logs.",
     });
   }
 
@@ -126,32 +126,32 @@ export function buildDiagnostics(input: DiagnosticsInput): DiagnosticsResult {
       items.push({
         severity: "warning",
         code: "no_purchases_last_poll",
-        title: "L'ultimo poll non ha trovato acquisti",
+        title: "The last poll found no purchases",
         detail:
-          "Nessun Form 4 con codice P normalizzato nell'ultima finestra. " +
-          "Può essere un giorno senza acquisti, oppure un problema di feed o di parsing.",
-        remedy: "Avvia un backfill su un intervallo noto per verificare il percorso EDGAR.",
+          "No Form 4 with a normalized P code in the last window. " +
+          "This may be a day without purchases, or a feed or parsing problem.",
+        remedy: "Run a backfill over a known range to verify the EDGAR path.",
       });
     } else if (last.newCandidates === 0 && last.newSignals === 0) {
       items.push({
         severity: "warning",
         code: "no_rule_hits",
-        title: "Acquisti letti, ma nessuna regola è scattata",
+        title: "Purchases read, but no rule fired",
         detail:
-          `${plural(last.purchases, "acquisto letto", "acquisti letti")} e 0 nuovi candidati. ` +
-          `Soglie attuali: cluster ${config.rules.clusterMinInsiders} insider / ` +
-          `$${config.rules.minTotal.toLocaleString("en-US")} in ${config.rules.clusterDays} giorni, ` +
-          `singolo acquisto $${config.rules.bigTrade.toLocaleString("en-US")}.`,
-        remedy: "Confronta gli acquisti recenti con le soglie, oppure allarga la finestra.",
+          `${plural(last.purchases, "purchase read", "purchases read")} and 0 new candidates. ` +
+          `Current thresholds: cluster ${config.rules.clusterMinInsiders} insiders / ` +
+          `$${config.rules.minTotal.toLocaleString("en-US")} in ${config.rules.clusterDays} days, ` +
+          `single purchase $${config.rules.bigTrade.toLocaleString("en-US")}.`,
+        remedy: "Compare recent purchases with the thresholds, or widen the window.",
       });
     }
     if (last.errors.length > 0) {
       items.push({
         severity: "warning",
         code: "last_poll_partial",
-        title: "L'ultimo poll ha registrato errori parziali",
+        title: "The last poll recorded partial errors",
         detail: last.errors.slice(0, 5).join(" · ").slice(0, 500),
-        remedy: "Apri i log del processo per il dettaglio del singolo filing o connettore.",
+        remedy: "Open the process logs for details on the individual filing or connector.",
       });
     }
   }
@@ -160,19 +160,19 @@ export function buildDiagnostics(input: DiagnosticsInput): DiagnosticsResult {
     items.push({
       severity: "warning",
       code: "no_purchases_stored",
-      title: "Nessun acquisto in archivio",
-      detail: "La tabella purchases è vuota: il database non ha mai visto un Form 4 di acquisto.",
-      remedy: "Esegui un backfill da una data precedente nella sezione Cattura.",
+      title: "No purchases stored",
+      detail: "The purchases table is empty: the database has never seen a purchase Form 4.",
+      remedy: "Run a backfill from an earlier date in the Capture section.",
     });
   } else if (stats.candidates === 0) {
     items.push({
       severity: "warning",
       code: "no_candidates",
-      title: "Acquisti presenti, nessun candidato",
+      title: "Purchases present, no candidates",
       detail:
-        `${plural(stats.purchases, "acquisto in archivio", "acquisti in archivio")} ma nessun ` +
-        "candidato creato dalle regole deterministiche.",
-      remedy: "Controlla le soglie in Configurazione e la distribuzione degli acquisti recenti.",
+        `${plural(stats.purchases, "purchase stored", "purchases stored")} but no ` +
+        "candidate created by the deterministic rules.",
+      remedy: "Check the thresholds in Configuration and the distribution of recent purchases.",
     });
   }
 
@@ -180,11 +180,11 @@ export function buildDiagnostics(input: DiagnosticsInput): DiagnosticsResult {
     items.push({
       severity: "info",
       code: "pending_candidates",
-      title: `${plural(pending, "candidato in attesa", "candidati in attesa")}`,
+      title: `${plural(pending, "pending candidate", "pending candidates")}`,
       detail:
-        `Il triage elabora al massimo ${config.agent.triageTopK} candidati per ciclo ` +
-        `(soglia ${config.agent.minScore}).`,
-      remedy: "Attendi il prossimo ciclo oppure riduci AGENT_TRIAGE_MAX_CANDIDATES.",
+        `Triage processes at most ${config.agent.triageTopK} candidates per cycle ` +
+        `(threshold ${config.agent.minScore}).`,
+      remedy: "Wait for the next cycle or lower AGENT_TRIAGE_MAX_CANDIDATES.",
     });
   }
 
@@ -196,11 +196,11 @@ export function buildDiagnostics(input: DiagnosticsInput): DiagnosticsResult {
     items.push({
       severity: "warning",
       code: "all_candidates_rejected",
-      title: "Tutti i candidati sono stati scartati dal triage",
-      detail: reasons || `${plural(rejected, "candidato scartato", "candidati scartati")}.`,
+      title: "All candidates were rejected by triage",
+      detail: reasons || `${plural(rejected, "candidate rejected", "candidates rejected")}.`,
       remedy:
-        "Il modello o il fallback hanno escluso i candidati. Controlla le motivazioni qui sotto " +
-        "e valuta AGENT_MIN_SCORE o la qualità delle notizie.",
+        "The model or the fallback excluded the candidates. Check the reasons below " +
+        "and evaluate AGENT_MIN_SCORE or the news quality.",
     });
   }
 
@@ -214,9 +214,9 @@ export function buildDiagnostics(input: DiagnosticsInput): DiagnosticsResult {
     items.push({
       severity: "warning",
       code: "no_final_decisions",
-      title: "Nessuna decisione finale registrata",
-      detail: "I candidati non hanno ancora raggiunto la fase decisionale.",
-      remedy: "Verifica che il triage selezioni almeno un candidato e che i connettori non blocchino.",
+      title: "No final decisions recorded",
+      detail: "Candidates have not reached the decision stage yet.",
+      remedy: "Verify that triage selects at least one candidate and that connectors are not blocking.",
     });
   }
 
@@ -225,9 +225,9 @@ export function buildDiagnostics(input: DiagnosticsInput): DiagnosticsResult {
     items.push({
       severity: "warning",
       code: "telegram_not_ready",
-      title: "Telegram non è operativo",
+      title: "Telegram is not operational",
       detail: telegram.detail,
-      remedy: "Imposta TELEGRAM_CHAT_ID e TELEGRAM_BOT_TOKEN oppure TELEGRAM_GATEWAY_URL.",
+      remedy: "Set TELEGRAM_CHAT_ID and TELEGRAM_BOT_TOKEN or TELEGRAM_GATEWAY_URL.",
     });
   }
 
@@ -237,17 +237,17 @@ export function buildDiagnostics(input: DiagnosticsInput): DiagnosticsResult {
     items.push({
       severity: "warning",
       code: "delivery_failures",
-      title: `${plural(failedDeliveries, "consegna fallita", "consegne fallite")}`,
-      detail: "Il segnale è stato salvato, ma Telegram ha rifiutato almeno un chunk.",
-      remedy: "Controlla i messaggi nella sezione Messaggi e i log del connettore.",
+      title: `${plural(failedDeliveries, "failed delivery", "failed deliveries")}`,
+      detail: "The signal was saved, but Telegram rejected at least one chunk.",
+      remedy: "Check the messages in the Messages section and the connector logs.",
     });
   }
   if (skippedDeliveries > 0 && alerts > 0) {
     items.push({
       severity: "info",
       code: "deliveries_skipped",
-      title: `${plural(skippedDeliveries, "consegna saltata", "consegne saltate")}`,
-      detail: "Le consegne saltate includono i replay storici con invio Telegram disattivato.",
+      title: `${plural(skippedDeliveries, "skipped delivery", "skipped deliveries")}`,
+      detail: "Skipped deliveries include historical replays with Telegram sending disabled.",
     });
   }
 
@@ -256,16 +256,16 @@ export function buildDiagnostics(input: DiagnosticsInput): DiagnosticsResult {
     items.push({
       severity: "info",
       code: "exa_disabled",
-      title: "Arricchimento notizie disattivato",
-      detail: "Exa non è configurato: il triage usa il fallback deterministico.",
+      title: "News enrichment disabled",
+      detail: "Exa is not configured: triage uses the deterministic fallback.",
     });
   }
   if (!llm.enabled) {
     items.push({
       severity: "info",
       code: "llm_disabled",
-      title: "Modello assente: fallback deterministico",
-      detail: `LLM: ${llm.statusText}. Triage e decisione restano possibili con le euristiche.`,
+      title: "Model missing: deterministic fallback",
+      detail: `LLM: ${llm.statusText}. Triage and decision remain possible with heuristics.`,
     });
   }
 
@@ -273,11 +273,11 @@ export function buildDiagnostics(input: DiagnosticsInput): DiagnosticsResult {
     items.push({
       severity: "ok",
       code: "healthy",
-      title: "Nessun blocco evidente",
+      title: "No obvious blockers",
       detail:
-        `Scheduler ${scheduler.enabled ? "attivo" : "spento"}, ` +
-        `${plural(stats.purchases, "acquisto", "acquisti")} in archivio, ` +
-        `${plural(alerts, "alert pubblicato", "alert pubblicati")}.`,
+        `Scheduler ${scheduler.enabled ? "on" : "off"}, ` +
+        `${plural(stats.purchases, "purchase", "purchases")} stored, ` +
+        `${plural(alerts, "alert published", "alerts published")}.`,
     });
   }
 
@@ -285,10 +285,10 @@ export function buildDiagnostics(input: DiagnosticsInput): DiagnosticsResult {
   const warnings = items.filter((item) => item.severity === "warning").length;
   const headline =
     critical > 0
-      ? `${plural(critical, "problema critico", "problemi critici")} da risolvere`
+      ? `${plural(critical, "critical issue", "critical issues")} to fix`
       : warnings > 0
-        ? `${plural(warnings, "avviso", "avvisi")} sul percorso di cattura`
-        : "Pipeline senza blocchi evidenti";
+        ? `${plural(warnings, "warning", "warnings")} on the capture path`
+        : "Pipeline with no obvious blockers";
 
   return { ok: critical === 0 && warnings === 0, headline, items };
 }

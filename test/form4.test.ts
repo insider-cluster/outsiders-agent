@@ -27,7 +27,7 @@ test("parseForm4 keeps open market purchases and ignores other codes", () => {
   assert.equal(purchase.price, 25.5);
   assert.equal(purchase.sharesAfter, 51_000);
   assert.equal(purchase.stakeChangePct, 2);
-  assert.equal(purchase.role, "Chief Executive Officer, Consigliere");
+  assert.equal(purchase.role, "Chief Executive Officer, Director");
   assert.equal(purchase.isDirector, true);
   assert.equal(purchase.isOfficer, true);
   assert.equal(purchase.isTenPercent, false);
@@ -50,7 +50,7 @@ test("parseForm4 keeps sales with the right sign on the stake change", () => {
   assert.equal(sale.value, 20_000);
   assert.equal(sale.acquiredDisposed, "D");
   assert.equal(sale.stakeChangePct, -1);
-  assert.equal(sale.role, "Consigliere");
+  assert.equal(sale.role, "Director");
 });
 
 test("parseForm4 collapses multiple signers into one record", () => {
@@ -64,7 +64,7 @@ test("parseForm4 collapses multiple signers into one record", () => {
   assert.ok(purchase);
   assert.equal(purchase.ownerName, "Jane Q. Doe (+1)");
   assert.equal(purchase.ownerCik, "0007654321");
-  assert.equal(purchase.role, "Chief Executive Officer, Consigliere");
+  assert.equal(purchase.role, "Chief Executive Officer, Director");
   assert.equal(purchase.value, 10_000);
 });
 

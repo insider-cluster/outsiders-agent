@@ -1,17 +1,17 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <meta
       name="description"
-      content="Outsiders: segnali di acquisto insider dalle comunicazioni SEC Form 4."
+      content="Outsiders: insider buying signals from SEC Form 4 filings."
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="shortcut icon" href="/favicon.svg" />
     <link rel="alternate icon" href="/favicon.ico" />
-    <title>Outsiders · segnali insider SEC</title>
+    <title>Outsiders · SEC insider signals</title>
     <style>
       :root {
         --bg: #07110f;
@@ -353,17 +353,17 @@
         letter-spacing: 0.08em;
       }
 
-      .badge.alta {
+      .badge.high {
         background: rgba(255, 139, 123, 0.14);
         color: var(--red);
       }
 
-      .badge.media {
+      .badge.medium {
         background: var(--accent-soft);
         color: var(--accent);
       }
 
-      .badge.bassa {
+      .badge.low {
         background: rgba(130, 183, 255, 0.12);
         color: var(--blue);
       }
@@ -552,35 +552,35 @@
         </a>
         <span class="pill" id="status-pill">
           <span class="dot" id="status-dot"></span>
-          <span id="status-text">Connessione</span>
+          <span id="status-text">Connecting</span>
         </span>
       </header>
 
       <section class="hero">
-        <p class="eyebrow">Form 4 · cluster di acquisti · valutazione a 1, 5, 20 e 60 giorni</p>
-        <h1>Gli insider comprano. Noi spieghiamo perché conta.</h1>
+        <p class="eyebrow">Form 4 · buying clusters · measured at 1, 5, 20 and 60 days</p>
+        <h1>Insiders buy. We explain why it matters.</h1>
         <p class="lede">
-          Outsiders legge le comunicazioni <strong>SEC Form 4</strong>, riconosce acquisti
-          coordinati e singole operazioni rilevanti, poi pubblica un segnale spiegato sul canale
-          Telegram. Ogni segnale viene misurato contro <strong>SPY</strong> nel tempo.
+          Outsiders reads <strong>SEC Form 4</strong> filings, recognizes coordinated buying
+          and significant single trades, then publishes an explained signal on the Telegram
+          channel. Every signal is measured against <strong>SPY</strong> over time.
         </p>
       </section>
 
-      <section class="stats" aria-label="Riepilogo">
+      <section class="stats" aria-label="Summary">
         <div class="stat">
-          <div class="stat-label">Segnali</div>
+          <div class="stat-label">Signals</div>
           <div class="stat-value" id="stat-signals">·</div>
         </div>
         <div class="stat">
-          <div class="stat-label">Consegnati</div>
+          <div class="stat-label">Delivered</div>
           <div class="stat-value" id="stat-delivered">·</div>
         </div>
         <div class="stat">
-          <div class="stat-label">Valutazioni</div>
+          <div class="stat-label">Evaluations</div>
           <div class="stat-value" id="stat-evals">·</div>
         </div>
         <div class="stat">
-          <div class="stat-label">Modalità</div>
+          <div class="stat-label">Mode</div>
           <div class="stat-value" id="stat-mode">·</div>
         </div>
       </section>
@@ -589,7 +589,7 @@
         <div class="section-head">
           <div>
             <h2 id="decisions-title">Agent decisions</h2>
-            <div class="section-meta" id="decisions-meta">Caricamento</div>
+            <div class="section-meta" id="decisions-meta">Loading</div>
           </div>
         </div>
         <div class="decisions" id="decisions" aria-live="polite"></div>
@@ -598,8 +598,8 @@
       <section aria-labelledby="signals-title">
         <div class="section-head">
           <div>
-            <h2 id="signals-title">Segnali recenti</h2>
-            <div class="section-meta" id="signals-meta">Caricamento</div>
+            <h2 id="signals-title">Recent signals</h2>
+            <div class="section-meta" id="signals-meta">Loading</div>
           </div>
           <div class="section-meta" id="updated-at"></div>
         </div>
@@ -611,8 +611,8 @@
 
       <footer>
         <p>
-          Informazione, non consulenza finanziaria. Fonte: comunicazioni Form 4 depositate alla
-          SEC. I dati del demo sono sintetici.
+          Information, not financial advice. Source: Form 4 filings submitted to the
+          SEC. The demo data is synthetic.
         </p>
         <p>Outsiders Agent · Hacksgiving 2026</p>
       </footer>
@@ -622,16 +622,16 @@
       (() => {
         "use strict";
 
-        const money = new Intl.NumberFormat("it-IT", {
+        const money = new Intl.NumberFormat("en-US", {
           style: "currency",
           currency: "USD",
           maximumFractionDigits: 1,
         });
-        const dateTime = new Intl.DateTimeFormat("it-IT", {
+        const dateTime = new Intl.DateTimeFormat("en-US", {
           dateStyle: "medium",
           timeStyle: "short",
         });
-        const number = new Intl.NumberFormat("it-IT");
+        const number = new Intl.NumberFormat("en-US");
         const signalsEl = document.getElementById("signals");
         const metaEl = document.getElementById("signals-meta");
         const updatedEl = document.getElementById("updated-at");
@@ -667,16 +667,16 @@
           const top = el("div", "card-top");
           const identity = el("div");
           identity.append(el("div", "ticker", signal.ticker || "·"));
-          identity.append(el("div", "issuer", signal.issuer_name || "Emittente non disponibile"));
-          const priority = (signal.priority || "MEDIA").toLowerCase();
-          top.append(identity, el("span", "badge " + priority, signal.priority || "MEDIA"));
+          identity.append(el("div", "issuer", signal.issuer_name || "Issuer not available"));
+          const priority = (signal.priority || "MEDIUM").toLowerCase();
+          top.append(identity, el("span", "badge " + priority, signal.priority || "MEDIUM"));
           card.append(top);
 
           const numbers = el("div", "numbers");
           const cells = [
-            ["Totale", money.format(Number(signal.total_value || 0))],
-            ["Insider", String(signal.insider_count || 0)],
-            ["Finestra", (signal.window_days || 0) + " giorni"],
+            ["Total", money.format(Number(signal.total_value || 0))],
+            ["Insiders", String(signal.insider_count || 0)],
+            ["Window", (signal.window_days || 0) + " days"],
           ];
           for (const [label, value] of cells) {
             const cell = el("div");
@@ -698,7 +698,7 @@
           track.append(fill);
           scoreRow.append(
             track,
-            el("span", "score-label", "punteggio " + Number(signal.score || 0) + "/100"),
+            el("span", "score-label", "score " + Number(signal.score || 0) + "/100"),
           );
           card.append(scoreRow);
 
@@ -709,18 +709,18 @@
             "",
             when && !Number.isNaN(when.getTime())
               ? dateTime.format(when)
-              : "data non disponibile",
+              : "date not available",
           );
           const right = el("span");
           const url = safeSecUrl(signal.sec_url);
           if (url) {
-            const link = el("a", "", "Comunicazione SEC ↗");
+            const link = el("a", "", "SEC filing ↗");
             link.href = url;
             link.target = "_blank";
             link.rel = "noopener noreferrer";
             right.append(link);
           } else if (signal.explanation) {
-            right.textContent = "spiegazione disponibile";
+            right.textContent = "explanation available";
           }
           foot.append(left, right);
           card.append(foot);
@@ -732,7 +732,7 @@
           signalsEl.replaceChildren();
           if (!signals.length) {
             signalsEl.append(
-              el("div", "empty", "Nessun segnale ancora. In modalità mock il demo parte al boot."),
+              el("div", "empty", "No signals yet. In mock mode the demo starts at boot."),
             );
           } else {
             const fragment = document.createDocumentFragment();
@@ -740,8 +740,8 @@
             signalsEl.append(fragment);
           }
           metaEl.textContent =
-            signals.length === 1 ? "1 segnale" : number.format(signals.length) + " segnali";
-          updatedEl.textContent = "aggiornato " + dateTime.format(new Date());
+            signals.length === 1 ? "1 signal" : number.format(signals.length) + " signals";
+          updatedEl.textContent = "updated " + dateTime.format(new Date());
         }
 
         function renderDecisions(decisions) {
@@ -751,7 +751,7 @@
           );
           if (!finals.length) {
             decisionsEl.append(
-              el("div", "empty", "Nessuna decisione registrata. Il triage parte al primo ciclo."),
+              el("div", "empty", "No decisions recorded yet. Triage runs on the first cycle."),
             );
           } else {
             const fragment = document.createDocumentFragment();
@@ -759,7 +759,7 @@
             decisionsEl.append(fragment);
           }
           decisionsMetaEl.textContent =
-            finals.length === 1 ? "1 decisione" : number.format(finals.length) + " decisioni";
+            finals.length === 1 ? "1 decision" : number.format(finals.length) + " decisions";
         }
 
         function renderDecision(decision) {
@@ -774,18 +774,18 @@
           const rationale = el(
             "p",
             "decision-rationale",
-            decision.rationale || "motivazione non disponibile",
+            decision.rationale || "rationale not available",
           );
           row.append(rationale);
 
           const side = el("div", "decision-side");
           side.append(
-            el("span", "decision-meta", "priorità " + (decision.priority || "·")),
-            el("span", "decision-meta", "confidenza " + Number(decision.confidence || 0) + "/100"),
+            el("span", "decision-meta", "priority " + (decision.priority || "·")),
+            el("span", "decision-meta", "confidence " + Number(decision.confidence || 0) + "/100"),
           );
           const url = safeSecUrl(decision.sec_url || decision.secUrl || "");
           if (url) {
-            const link = el("a", "", "Filing SEC ↗");
+            const link = el("a", "", "SEC filing ↗");
             link.href = url;
             link.target = "_blank";
             link.rel = "noopener noreferrer";
@@ -805,9 +805,9 @@
             renderDecisions(Array.isArray(body.decisions) ? body.decisions : []);
           } catch {
             decisionsEl.replaceChildren(
-              el("div", "error", "Impossibile caricare le decisioni. Riprova tra poco."),
+              el("div", "error", "Could not load decisions. Try again shortly."),
             );
-            decisionsMetaEl.textContent = "errore di caricamento";
+            decisionsMetaEl.textContent = "loading error";
           }
         }
 
@@ -847,9 +847,9 @@
             renderSignals(Array.isArray(body.signals) ? body.signals : []);
           } catch {
             signalsEl.replaceChildren(
-              el("div", "error", "Impossibile caricare i segnali. Riprova tra poco."),
+              el("div", "error", "Could not load signals. Try again shortly."),
             );
-            metaEl.textContent = "errore di caricamento";
+            metaEl.textContent = "loading error";
           }
         }
 
@@ -872,7 +872,7 @@
             }
           });
           eventSource.onerror = () => {
-            setStatus("offline", "Riconnessione");
+            setStatus("offline", "Reconnecting");
           };
         }
 

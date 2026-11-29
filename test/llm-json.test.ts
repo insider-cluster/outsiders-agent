@@ -26,13 +26,13 @@ const schema = z.object({ ok: z.boolean() });
 test("parseJsonCandidate accepts plain JSON and fenced JSON code blocks", () => {
   assert.deepEqual(parseJsonCandidate('{"ok":true}'), { ok: true });
   assert.deepEqual(parseJsonCandidate('```json\n{"ok":true}\n```'), { ok: true });
-  assert.deepEqual(parseJsonCandidate('ecco il risultato:\n```\n{"ok":true}\n```'), { ok: true });
-  assert.equal(parseJsonCandidate("non è json"), null);
+  assert.deepEqual(parseJsonCandidate('here is the result:\n```\n{"ok":true}\n```'), { ok: true });
+  assert.equal(parseJsonCandidate("not json"), null);
   assert.equal(parseJsonCandidate(""), null);
 });
 
 test("completeJson repairs an invalid first response with one retry", async () => {
-  const replies = ["non è json", '```json\n{"ok":true}\n```'];
+  const replies = ["not json", '```json\n{"ok":true}\n```'];
   let calls = 0;
   const fetchImpl = (async () => {
     const reply = replies[calls] ?? "missing";

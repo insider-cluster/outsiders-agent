@@ -85,7 +85,7 @@ test("telegram /status includes scheduler and database counters", async () => {
     assert.equal(sent.length, 1);
     assert.ok(sent[0]?.includes("Outsiders Agent"));
     assert.ok(sent[0]?.includes("polls 7"));
-    assert.ok(sent[0]?.includes("1 segnali"));
+    assert.ok(sent[0]?.includes("1 signals"));
   } finally {
     db.close();
   }
@@ -132,7 +132,7 @@ test("telegram /check_now triggers an asynchronous poll", async () => {
   try {
     await bot.handleUpdate(update("/check_now"));
     assert.equal(sent.length, 1);
-    assert.ok(sent[0]?.includes("Poll avviato"));
+    assert.ok(sent[0]?.includes("Poll started"));
     assert.deepEqual(pollReasons, ["telegram"]);
   } finally {
     db.close();

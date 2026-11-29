@@ -6,11 +6,11 @@
  */
 
 export type SignalKind = "cluster_usa" | "single_usa";
-export type Priority = "ALTA" | "MEDIA" | "BASSA";
+export type Priority = "HIGH" | "MEDIUM" | "LOW";
 
 /**
- * Stable reason codes used for transparent weighting. The Italian reason
- * strings shown to users stay unchanged: these codes are an internal index.
+ * Stable reason codes used for transparent weighting. The human-readable
+ * reason strings shown to users stay unchanged: these codes are an internal index.
  */
 export const REASON_CODES = [
   "cluster",

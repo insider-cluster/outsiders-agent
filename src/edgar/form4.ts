@@ -85,9 +85,9 @@ function roleFor(input: {
 }): string {
   const parts: string[] = [];
   if (input.isOfficer && input.officerTitle) parts.push(input.officerTitle);
-  else if (input.isOfficer) parts.push("Dirigente");
-  if (input.isDirector) parts.push("Consigliere");
-  if (input.isTenPercent) parts.push("Azionista >10%");
+  else if (input.isOfficer) parts.push("Officer");
+  if (input.isDirector) parts.push("Director");
+  if (input.isTenPercent) parts.push("10%+ shareholder");
   return parts.join(", ") || "Insider";
 }
 

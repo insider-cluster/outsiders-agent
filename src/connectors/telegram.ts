@@ -18,8 +18,8 @@ import { money } from "../rules/cluster.ts";
 
 export const MAX_LEN = 4096;
 export const DISCLAIMER =
-  "Informazione, non consulenza finanziaria. " +
-  "Fonte: comunicazioni Form 4 depositate alla SEC.";
+  "Information, not financial advice. " +
+  "Source: Form 4 filings submitted to the SEC.";
 
 export function escapeHtml(value: string): string {
   return value
@@ -31,18 +31,19 @@ export function escapeHtml(value: string): string {
 }
 
 /**
- * Format a signal as Telegram HTML. User-facing copy is Italian to match the
- * existing channel; code, logs and identifiers remain English.
+ * Format a signal as Telegram HTML. User-facing copy is English; code, logs
+ * and identifiers are English as well.
  */
 export function formatEvent(event: SignalEvent): string {
-  const title = event.title || event.issuer_name || "Nuovo segnale";
-  const priority = event.priority || "MEDIA";
-  const label = event.kind.startsWith("cluster") ? "CLUSTER DI ACQUISTI" : "ACQUISTO SIGNIFICATIVO";
+  const title = event.title || event.issuer_name || "New signal";
+  const priority = event.priority || "MEDIUM";
+  const label = event.kind.startsWith("cluster") ? "BUYING CLUSTER" : "SIGNIFICANT PURCHASE";
   const total = money(event.total_value, event.currency);
   const header =
     `<b>${escapeHtml(label)} · ${escapeHtml(title)}</b>\n` +
-    `<b>${escapeHtml(priority)}</b> · ${event.insider_count} insider · ${escapeHtml(total)}` +
-    (event.window_days ? ` · ${event.window_days} giorni` : "");
+    `<b>${escapeHtml(priority)}</b> · ${event.insider_count} insider` +
+    `${event.insider_count === 1 ? "" : "s"} · ${escapeHtml(total)}` +
+    (event.window_days ? ` · ${event.window_days} days` : "");
 
   const parts: string[] = [header, "", escapeHtml(event.summary.trim())];
   if (event.explanation) {
@@ -57,20 +58,20 @@ export function formatEvent(event: SignalEvent): string {
         return safeUrl ? `• <a href="${escapeHtml(safeUrl)}">${labelText}</a>` : `• ${labelText}`;
       })
       .join("\n");
-    parts.push("", `<b>Notizie:</b>\n${news}`);
+    parts.push("", `<b>News:</b>\n${news}`);
   }
   if (event.similar && event.similar.length > 0) {
     const similar = event.similar
       .slice(0, 3)
-      .map((item) => `• ${escapeHtml(item.ticker || "segnale")} · punteggio ${item.score}`)
+      .map((item) => `• ${escapeHtml(item.ticker || "signal")} · score ${item.score}`)
       .join("\n");
-    parts.push("", `<b>Già visto:</b>\n${similar}`);
+    parts.push("", `<b>Already seen:</b>\n${similar}`);
   }
   if (event.sec_url) {
-    parts.push("", `<a href="${escapeHtml(event.sec_url)}">Comunicazione SEC</a>`);
+    parts.push("", `<a href="${escapeHtml(event.sec_url)}">SEC filing</a>`);
   }
-  if (priority === "ALTA") {
-    parts.push("<i>Segnale ad alta priorità: verifica sempre il documento SEC.</i>");
+  if (priority === "HIGH") {
+    parts.push("<i>High-priority signal: always verify the SEC filing.</i>");
   }
   parts.push("", `<i>${escapeHtml(DISCLAIMER)}</i>`);
   return parts.join("\n").trim();

@@ -218,12 +218,12 @@ export async function evaluateSignal(
 
 /** Human readable return table used by the demo script. */
 export function formatEvalTable(rows: readonly EvalRow[]): string {
-  if (rows.length === 0) return "nessun dato di rendimento disponibile";
+  if (rows.length === 0) return "no return data available";
   return rows
     .map((row) => {
-      const signal = row.returnPct === null ? "n/d" : `${(row.returnPct * 100).toFixed(2)}%`;
-      const spy = row.spyReturnPct === null ? "n/d" : `${(row.spyReturnPct * 100).toFixed(2)}%`;
-      return `${row.horizon}g  segnale ${signal}  SPY ${spy}  (${row.source})`;
+      const signal = row.returnPct === null ? "n/a" : `${(row.returnPct * 100).toFixed(2)}%`;
+      const spy = row.spyReturnPct === null ? "n/a" : `${(row.spyReturnPct * 100).toFixed(2)}%`;
+      return `${row.horizon}d  signal ${signal}  SPY ${spy}  (${row.source})`;
     })
     .join("\n");
 }

@@ -36,26 +36,26 @@ export function money(value: number, currency = "USD"): string {
   const symbol = currency === "USD" ? "$" : currency === "EUR" ? "€" : "";
   let text: string;
   if (value >= 1e9) {
-    text = `${(value / 1e9).toFixed(1)} mld`;
+    text = `${(value / 1e9).toFixed(1)}B`;
   } else if (value >= 1e6) {
-    text = `${(value / 1e6).toFixed(1)} mln`;
+    text = `${(value / 1e6).toFixed(1)}M`;
   } else if (value >= 1e3) {
     text = `${(value / 1e3).toFixed(0)}k`;
   } else {
     text = value.toFixed(0);
   }
-  return `${text.replace(".", ",")} ${symbol}`.trim();
+  return `${symbol}${text}`.trim();
 }
 
-export function italianDate(value: string | null | undefined): string {
+export function shortDate(value: string | null | undefined): string {
   if (!value) return "";
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
   if (!match) return value;
-  return `${match[3]}/${match[2]}/${match[1]}`;
+  return `${match[2]}/${match[3]}/${match[1]}`;
 }
 
 function percent(value: number): string {
-  return `${value >= 0 ? "+" : ""}${value.toFixed(1).replace(".", ",")}%`;
+  return `${value >= 0 ? "+" : ""}${value.toFixed(1)}%`;
 }
 
 export function isTopRole(role: string, officerTitle = ""): boolean {
@@ -246,9 +246,9 @@ function scoreFor(
 }
 
 function priorityFor(score: number): Priority {
-  if (score >= 70) return "ALTA";
-  if (score >= 45) return "MEDIA";
-  return "BASSA";
+  if (score >= 70) return "HIGH";
+  if (score >= 45) return "MEDIUM";
+  return "LOW";
 }
 
 export function isStateExpired(state: CorrelationState, now: Date): boolean {
@@ -322,35 +322,35 @@ export function evaluatePurchase(
   const reasonCodes: ReasonCode[] = [];
   if (cluster) {
     reasons.push(
-      `cluster di ${count} insider in acquisto negli ultimi ${options.clusterDays} giorni`,
+      `cluster of ${count} insiders buying in the last ${options.clusterDays} days`,
     );
     reasonCodes.push("cluster");
   } else {
-    reasons.push(`acquisto singolo da ${money(value)} di un insider rilevante`);
+    reasons.push(`single purchase of ${money(value)} by a relevant insider`);
     reasonCodes.push("single_big");
   }
   if (first) {
-    reasons.push("primo acquisto da almeno 12 mesi");
+    reasons.push("first purchase in at least 12 months");
     reasonCodes.push("first_buy_12m");
   }
   if (jump && jumpPct !== null) {
-    reasons.push(`quota personale aumentata ${percent(jumpPct)}`);
+    reasons.push(`personal stake increased ${percent(jumpPct)}`);
     reasonCodes.push("stake_jump");
   }
   if (big) {
     reasons.push(
       options.bigTrade === 1_000_000
-        ? "acquisto oltre 1 milione di dollari"
-        : `acquisto oltre ${money(options.bigTrade)}`,
+        ? "purchase above $1 million"
+        : `purchase above ${money(options.bigTrade)}`,
     );
     reasonCodes.push("big_trade");
   }
   if (top) {
-    reasons.push("compra il vertice dell'azienda");
+    reasons.push("company leadership is buying");
     reasonCodes.push("top_role");
   }
   if (drop && change1m !== null) {
-    reasons.push(`compra dopo un calo del titolo ${percent(change1m)} nell'ultimo mese`);
+    reasons.push(`buying after a ${percent(change1m)} stock drop in the last month`);
     reasonCodes.push("price_drop");
   }
 
@@ -368,22 +368,22 @@ export function evaluatePurchase(
   const summaryLines: string[] = [];
   if (cluster) {
     summaryLines.push(
-      `${count} insider di ${issuerName} hanno comprato azioni nei ${options.clusterDays} giorni ` +
-        `fino al ${italianDate(endDate)}, per ${money(total)} in totale.`,
+      `${count} insiders at ${issuerName} bought shares in the ${options.clusterDays} days ` +
+        `through ${shortDate(endDate)}, for ${money(total)} in total.`,
     );
   } else {
     summaryLines.push(
-      `${purchase.ownerName || "Un insider"} ha comprato azioni di ${issuerName} per ${money(value)}.`,
+      `${purchase.ownerName || "An insider"} bought shares of ${issuerName} for ${money(value)}.`,
     );
   }
   for (const member of buyers.slice(0, 8)) {
     summaryLines.push(
       `• ${member.ownerName} - ${member.role || "insider"}: ${money(member.value)} ` +
-        `(ultimo acquisto ${italianDate(member.lastDate)})`,
+        `(last purchase ${shortDate(member.lastDate)})`,
     );
   }
-  if (buyers.length > 8) summaryLines.push(`…e altri ${buyers.length - 8}`);
-  summaryLines.push(`Perché conta: ${reasons.join("; ")}`);
+  if (buyers.length > 8) summaryLines.push(`…and ${buyers.length - 8} more`);
+  summaryLines.push(`Why it matters: ${reasons.join("; ")}`);
 
   const event: SignalEvent = {
     event_id: eventId,

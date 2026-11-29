@@ -27,7 +27,7 @@ npm run build
 
 echo "==> demo:agent"
 npm run demo:agent > .tmp/smoke-demo-agent.log 2>&1
-grep -q "Secondo giro" .tmp/smoke-demo-agent.log
+grep -q "Second round" .tmp/smoke-demo-agent.log
 
 PORT="$(node -e '
 const net = require("node:net");

@@ -111,11 +111,11 @@ test("model selection deduplicates URLs and caps relevant items at three", async
     results,
     deps({
       relevant: [
-        { index: 0, relevance: 90, reason: "primo" },
-        { index: 1, relevance: 88, reason: "duplicato url" },
-        { index: 2, relevance: 80, reason: "terzo" },
-        { index: 3, relevance: 70, reason: "quarto" },
-        { index: 4, relevance: 60, reason: "quinto oltre il tetto" },
+        { index: 0, relevance: 90, reason: "first" },
+        { index: 1, relevance: 88, reason: "duplicate url" },
+        { index: 2, relevance: 80, reason: "third" },
+        { index: 3, relevance: 70, reason: "fourth" },
+        { index: 4, relevance: 60, reason: "fifth above the cap" },
       ],
       dropped: [],
     }),

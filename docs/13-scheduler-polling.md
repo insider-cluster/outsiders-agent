@@ -1,41 +1,41 @@
-# Polling asincrono, Task Sprites e webhook Telegram
+# Asynchronous polling, Sprites Tasks and Telegram webhook
 
-Questa pagina descrive il livello di trigger del deployment Sprite.
+This page describes the trigger layer of the Sprite deployment.
 
-## Modello
+## Model
 
 ```text
-cron esterno / Telegram / admin
+external cron / Telegram / admin
         │
-        │ POST /internal/poll oppure /check_now
+        │ POST /internal/poll or /check_now
         ▼
 AgentJobs
-  ├── lock single-flight
-  ├── Task Sprites (evita la pausa durante il lavoro)
+  ├── single-flight lock
+  ├── Sprites Task (avoids the pause during work)
   └── runPoll() in background
         │
-        └── risposta 202 immediata
+        └── immediate 202 response
 ```
 
-Il `setInterval` interno resta nel codice, ma viene disabilitato su Sprite con:
+The internal `setInterval` stays in the code, but is disabled on Sprite with:
 
 ```env
 SCHEDULER_ENABLED=false
 ```
 
-Su Fly o in locale può restare attivo.
+On Fly or locally it can stay active.
 
-## Endpoint
+## Endpoints
 
 ### `POST /internal/poll`
 
-Protetto da:
+Protected by:
 
 ```text
 Authorization: Bearer <POLL_SECRET>
 ```
 
-Risposta:
+Response:
 
 ```json
 {
@@ -48,14 +48,14 @@ Risposta:
 
 Status: `202 Accepted`.
 
-Reason accettate:
+Accepted reasons:
 
 ```text
 external
 internal
 ```
 
-Il body opzionale può essere:
+The optional body can be:
 
 ```json
 { "reason": "internal" }
@@ -63,7 +63,7 @@ Il body opzionale può essere:
 
 ### `POST /internal/eval`
 
-Stesso secret. Avvia in background:
+Same secret. Starts in the background:
 
 ```text
 loop.evaluateRecent(EVAL_BATCH_SIZE)
@@ -71,40 +71,40 @@ loop.evaluateRecent(EVAL_BATCH_SIZE)
 
 Status: `202 Accepted`.
 
-Serve a una Fly Scheduled Machine separata, futura, dedicata alla valutazione.
+It serves a separate, future Fly Scheduled Machine dedicated to evaluation.
 
-Con:
+With:
 
 ```env
 EVAL_ON_POLL=false
 ```
 
-il poll non valuta più i rendimenti. Li valuta solo questo endpoint.
+the poll no longer evaluates returns. Only this endpoint evaluates them.
 
 ### `POST /telegram/webhook`
 
-Verifica:
+Verifies:
 
 ```text
 X-Telegram-Bot-Api-Secret-Token: <TELEGRAM_WEBHOOK_SECRET>
 ```
 
-Poi passa l’update a `TelegramCommands.handleUpdate()` e risponde subito `200`.
+Then it passes the update to `TelegramCommands.handleUpdate()` and immediately responds `200`.
 
-## Comandi Telegram
+## Telegram commands
 
-Nuovi comandi:
+New commands:
 
-| Comando | Effetto |
+| Command | Effect |
 |---|---|
-| `/check_now` | avvia un poll asincrono con reason `telegram` |
+| `/check_now` | starts an asynchronous poll with reason `telegram` |
 
-Il webhook non si gestisce da Telegram: è configurato da env e registrato
-all'avvio.
+The webhook is not managed from Telegram: it is configured by env and registered
+at startup.
 
-## Task Sprites
+## Sprites Tasks
 
-Il Task Sprites non è un processo e non è uno scheduler. È un lease:
+The Sprites Task is not a process and not a scheduler. It is a lease:
 
 ```text
 POST   /v1/tasks
@@ -112,21 +112,21 @@ PUT    /v1/tasks/outsiders-agent
 DELETE /v1/tasks/outsiders-agent
 ```
 
-Viene creato prima di rispondere `202`, così lo Sprite non va in pausa mentre il poll gira. Viene rilasciato alla fine.
+It is created before responding `202`, so the Sprite does not go to sleep while the poll runs. It is released at the end.
 
-I task usati dall'app sono tre, con nomi distinti:
+The app uses three tasks, with distinct names:
 
-| Task | Chi lo prende | Scadenza |
+| Task | Who takes it | Expiry |
 |---|---|---|
-| `outsiders-agent-job` | poll/eval (`AgentJobs`) | 5m, rinnovato ogni 60s |
-| `outsiders-agent-capture` | backfill `/admin` | 1h, rinnovato ogni 60s |
-| `outsiders-agent-command` | comandi Telegram | 2m |
+| `outsiders-agent-job` | poll/eval (`AgentJobs`) | 5m, renewed every 60s |
+| `outsiders-agent-capture` | backfill `/admin` | 1h, renewed every 60s |
+| `outsiders-agent-command` | Telegram commands | 2m |
 
-La scadenza predefinita è `5m`, rinnovata ogni 60 secondi se il job dura.
+The default expiry is `5m`, renewed every 60 seconds if the job lasts.
 
-Fuori da uno Sprite `/.sprite/api.sock` non esiste: il Task è un no-op.
+Outside a Sprite `/.sprite/api.sock` does not exist: the Task is a no-op.
 
-## Configurazione
+## Configuration
 
 ```env
 SCHEDULER_ENABLED=false
@@ -141,7 +141,7 @@ EVAL_BATCH_SIZE=50
 AGENT_TRIAGE_MAX_CANDIDATES=50
 ```
 
-## Esempio cron esterno
+## External cron example
 
 ```bash
 curl -fsS -X POST "https://<sprite-url>/internal/poll" \
@@ -150,15 +150,15 @@ curl -fsS -X POST "https://<sprite-url>/internal/poll" \
   -d '{"reason":"external"}'
 ```
 
-La risposta è immediata; il poll continua nello Sprite grazie al Task.
+The response is immediate; the poll continues in the Sprite thanks to the Task.
 
 ## Fly Scheduled Machine
 
-La macchina schedulata che triggera il poll vive nell'app Fly
-`outsiders-agent` e **non** esegue l'applicazione: è solo un client HTTP.
+The scheduled machine that triggers the poll lives in the Fly app
+`outsiders-agent` and **does not** run the application: it is only an HTTP client.
 
 ```text
-nome:      poll-cron
+name:      poll-cron
 image:     curlimages/curl:8.10.1
 region:    fra
 VM:        shared-cpu-1x, 256 MB
@@ -166,7 +166,7 @@ schedule:  hourly
 env:       SPRITE_URL, POLL_SECRET
 ```
 
-Comando:
+Command:
 
 ```bash
 curl -fsS -m 30 -X POST "$SPRITE_URL/internal/poll" \
@@ -175,56 +175,56 @@ curl -fsS -m 30 -X POST "$SPRITE_URL/internal/poll" \
   -d '{"reason":"external"}'
 ```
 
-### Una chiamata per ora
+### One call per hour
 
-L'API accetta solo `hourly`, `daily`, `weekly` e `monthly`; una cron come
-`*/10 * * * *` viene rifiutata:
+The API accepts only `hourly`, `daily`, `weekly` and `monthly`; a cron like
+`*/10 * * * *` is rejected:
 
 ```text
 invalid schedule was set */10 * * * *
 ```
 
-La macchina fa **una sola chiamata per ora** e si ferma subito dopo (circa 2
-secondi di vita su 3600).
+The machine makes **a single call per hour** and stops right after (about 2
+seconds of lifetime out of 3600).
 
-Il polling orario è sufficiente grazie alla paginazione del feed Atom: il
-client legge 10 pagine da 100 voci, quindi fino a 1000 comunicazioni per giro.
-Misurato sul feed reale: 1010 voci coprono 45 ore nel finesettimana; in un
-giorno di Borsa EDGAR pubblica circa 4.600 filing, quindi 1000 voci valgono
-grosso modo 2–5 ore. Un giro all'ora resta dentro la finestra, con margine.
+Hourly polling is enough thanks to the Atom feed pagination: the
+client reads 10 pages of 100 entries, so up to 1000 filings per run.
+Measured on the real feed: 1010 entries cover 45 hours over the weekend; on a
+trading day EDGAR publishes about 4,600 filings, so 1000 entries are worth
+roughly 2–5 hours. One run per hour stays within the window, with margin.
 
-Il solo rischio sono i picchi: se in un'ora vengono superate le 1000
-comunicazioni, le più vecchie escono dalla finestra prima del giro successivo.
-Per quello la macchina Telegram `/check_now` resta disponibile come trigger
-manuale.
+The only risk is spikes: if more than 1000
+filings occur in one hour, the oldest ones leave the window before the next run.
+That is why the Telegram `/check_now` machine stays available as a manual
+trigger.
 
-Il comando è in [`scripts/poll-once.sh`](../scripts/poll-once.sh), la stessa
-sorgente usata per creare la Machine: fa `POST /internal/poll` con
-`reason: "external"`, stampa il codice HTTP e non restituisce il body.
+The command is in [`scripts/poll-once.sh`](../scripts/poll-once.sh), the same
+source used to create the Machine: it does `POST /internal/poll` with
+`reason: "external"`, prints the HTTP code and does not return the body.
 
-Su `2xx` il processo esce con `0`, la macchina si ferma e riparte all'ora
-successiva. Su errore di rete o risposta diversa da `2xx` esce con `1` e la
-`restart policy: on-failure` (max 3 tentativi) la fa riprovare: i poll sono
-idempotenti e single-flight, quindi un retry non duplica lavoro.
+On `2xx` the process exits with `0`, the machine stops and restarts at the next
+hour. On a network error or a response other than `2xx` it exits with `1` and the
+`restart policy: on-failure` (max 3 attempts) makes it retry: polls are
+idempotent and single-flight, so a retry does not duplicate work.
 
-### Creazione
+### Creation
 
-Il repository non contiene un `fly.toml`: l'app Fly serve solo a ospitare la
-macchina client, non a deployare l'applicazione. La ricetta completa è questa,
-eseguita dalla radice del repository.
+The repository does not contain a `fly.toml`: the Fly app only serves to host the
+client machine, not to deploy the application. The complete recipe is this,
+run from the repository root.
 
-1. Autenticazione e app contenitore (una volta sola):
+1. Authentication and container app (only once):
 
 ```bash
 fly auth login
-fly apps create outsiders-agent   # salta se l'app esiste già: fly apps list
+fly apps create outsiders-agent   # skip if the app already exists: fly apps list
 ```
 
-`outsiders-agent` non ha né release né volume: se comparisse una Machine con
-l'immagine dell'applicazione, sarebbe un deploy per errore, non questa
-procedura.
+`outsiders-agent` has neither release nor volume: if a Machine with
+the application image showed up, it would be a deploy by mistake, not this
+procedure.
 
-2. Secret dell'app, letti dallo Sprite e mai stampati a schermo:
+2. App secrets, read from the Sprite and never printed on screen:
 
 ```bash
 sprite exec --no-stdin -- bash -lc \
@@ -234,16 +234,16 @@ sprite exec --no-stdin -- bash -lc \
   fly secrets import -a outsiders-agent
 ```
 
-`POLL_SECRET` è l'unico materiale sensibile; `SPRITE_URL` è pubblico
-(`sprite info` → `Auth: public`) ma sta nei secret come l'altro, così la
-config della macchina resta vuota. `fly secrets list -a outsiders-agent` mostra
-soltanto i digest: i valori non si possono rileggere.
+`POLL_SECRET` is the only sensitive material; `SPRITE_URL` is public
+(`sprite info` → `Auth: public`) but it stays in the secrets like the other one, so the
+machine config stays empty. `fly secrets list -a outsiders-agent` shows
+only the digests: the values cannot be read back.
 
-Su questa app `fly secrets deploy` risponde `no machines available to deploy`,
-perché non esiste una macchina Fly Launch. Non serve: i secret vengono iniettati
-all'avvio della macchina successiva, e la verifica del punto 4 lo dimostra.
+On this app `fly secrets deploy` responds `no machines available to deploy`,
+because there is no Fly Launch machine. It is not needed: the secrets are injected
+at the startup of the next machine, and the check in step 4 proves it.
 
-3. Creazione della Machine schedulata, senza `-e`:
+3. Creation of the scheduled Machine, without `-e`:
 
 ```bash
 fly machine run curlimages/curl:8.10.1 \
@@ -254,65 +254,65 @@ fly machine run curlimages/curl:8.10.1 \
   -- -c "$(cat scripts/poll-once.sh)"
 ```
 
-`scripts/poll-once.sh` è la sorgente unica del comando: se cambia lo script, la
-macchina va ricreata (o va aggiornata la sua `cmd` con `fly machine update`).
-La Machine attuale esegue questo file, ha `config.env` vuoto e prende
-`SPRITE_URL` e `POLL_SECRET` dai secret dell'app a ogni avvio.
+`scripts/poll-once.sh` is the single source of the command: if the script changes, the
+machine must be recreated (or its `cmd` updated with `fly machine update`).
+The current Machine runs this file, has an empty `config.env` and takes
+`SPRITE_URL` and `POLL_SECRET` from the app secrets at every startup.
 
-La macchina non resta accesa: esegue lo script, esce e si ferma, e riparte
-all'orario schedulato. La config che ne risulta è quella oggi in produzione:
-`restart policy: on-failure` con `max_retries: 3`, guest `shared` 1 CPU /
-256 MB, `schedule: hourly`, nessun servizio HTTP, nessuna variabile in `env`.
-Un eventuale giro immediato alla creazione è innocuo: il poll è single-flight.
-Per forzare un giro c'è `/check_now` su Telegram o `POST /internal/poll` a mano.
+The machine does not stay on: it runs the script, exits and stops, and restarts
+at the scheduled time. The resulting config is the one currently in production:
+`restart policy: on-failure` with `max_retries: 3`, guest `shared` 1 CPU /
+256 MB, `schedule: hourly`, no HTTP service, no variable in `env`.
+An immediate run at creation is harmless: the poll is single-flight.
+To force a run there is `/check_now` on Telegram or `POST /internal/poll` by hand.
 
-4. Verifica che la schedule sia registrata e che i secret arrivino:
+4. Verify that the schedule is registered and that the secrets arrive:
 
 ```bash
-fly machine list -a outsiders-agent   # colonna SCHEDULE = hourly
-fly machine status <machine-id> -a outsiders-agent   # [env] deve essere vuoto
+fly machine list -a outsiders-agent   # SCHEDULE column = hourly
+fly machine status <machine-id> -a outsiders-agent   # [env] must be empty
 fly logs -a outsiders-agent --machine <id> | grep "poll http"
 ```
 
-Con `config.env` vuoto, un log `poll http=202` prova che `SPRITE_URL` e
-`POLL_SECRET` sono stati iniettati dai secret: senza di loro lo script esce
-subito con `SPRITE_URL is not set`.
+With an empty `config.env`, a `poll http=202` log proves that `SPRITE_URL` and
+`POLL_SECRET` were injected from the secrets: without them the script exits
+immediately with `SPRITE_URL is not set`.
 
-Il dettaglio dei log e del campo `jobs.last_reason` è in [Verifica](#verifica).
+The detail of the logs and of the `jobs.last_reason` field is in [Verification](#verification).
 
-### Modifiche e rotazione
+### Changes and rotation
 
 ```bash
-# cambio di orario
+# schedule change
 fly machine update <machine-id> -a outsiders-agent --schedule daily
 
-# rimozione
+# removal
 fly machine destroy <machine-id> -a outsiders-agent
 ```
 
-`SPRITE_URL` e `POLL_SECRET` sono secret dell'app, non `env` della macchina:
-la config della macchina non li espone e `fly secrets list` mostra solo digest.
-Restano leggibili da chi può eseguire un processo dentro una macchina dell'app.
+`SPRITE_URL` and `POLL_SECRET` are app secrets, not machine `env`:
+the machine config does not expose them and `fly secrets list` shows only digests.
+They remain readable by anyone who can run a process inside a machine of the app.
 
-Quando `POLL_SECRET` ruota va aggiornato in due posti, altrimenti la macchina
-riceve `401` e il poll esterno si ferma:
+When `POLL_SECRET` rotates it must be updated in two places, otherwise the machine
+receives `401` and the external poll stops:
 
 ```bash
-# 1. Sprite: nuovo valore nel .env (chmod 600), poi riavvio del servizio
+# 1. Sprite: new value in .env (chmod 600), then service restart
 sprite-env services restart outsiders-agent
 
-# 2. app Fly: sovrascrive il secret, senza toccare la macchina
-fly secrets set POLL_SECRET="<nuovo-valore>" -a outsiders-agent
+# 2. Fly app: overwrites the secret, without touching the machine
+fly secrets set POLL_SECRET="<new-value>" -a outsiders-agent
 ```
 
-Il secret nuovo vale dal primo avvio successivo della macchina: nessun
-`fly secrets deploy` (fallisce con `no machines available to deploy`) e nessun
-`--env` sulla macchina.
+The new secret takes effect from the next startup of the machine: no
+`fly secrets deploy` (it fails with `no machines available to deploy`) and no
+`--env` on the machine.
 
-Una macchina per l'eval giornaliera si crea con lo stesso comando, cambiando
-nome, `--schedule daily` e lo script in `curl -X POST "$SPRITE_URL/internal/eval"`.
+A machine for the daily eval is created with the same command, changing the
+name, `--schedule daily` and the script to `curl -X POST "$SPRITE_URL/internal/eval"`.
 
-### Verifica
+### Verification
 
 ```bash
 fly machine list -a outsiders-agent
@@ -320,16 +320,16 @@ fly logs -a outsiders-agent --machine <id>
 curl -sS "https://<sprite-url>/healthz" | jq '.jobs'
 ```
 
-Il campo `jobs.last_reason` deve diventare `external` a ogni giro. Va letto
-subito dopo un'esecuzione: `jobs` è stato in memoria, quindi un riavvio del
-servizio sullo Sprite lo azzera (i conteggi in `db` restano). La console
-`/admin` mostra anche `jobs.last_poll_at_by_reason`, cioè l'ultimo poll per
-sorgente: `external` (cron), `telegram` (`/check_now`) e `internal` (scheduler
-nel processo).
+The `jobs.last_reason` field must become `external` at every run. It must be read
+right after an execution: `jobs` is kept in memory, so a restart of the
+service on the Sprite resets it (the counts in `db` remain). The `/admin` console
+also shows `jobs.last_poll_at_by_reason`, that is the last poll per
+source: `external` (cron), `telegram` (`/check_now`) and `internal` (scheduler
+in the process).
 
-## Webhook Telegram
+## Telegram webhook
 
-Impostazione manuale equivalente:
+Equivalent manual setting:
 
 ```bash
 curl -X POST "https://api.telegram.org/bot<TOKEN>/setWebhook" \
@@ -341,20 +341,20 @@ curl -X POST "https://api.telegram.org/bot<TOKEN>/setWebhook" \
   }'
 ```
 
-In pratica non serve: `TELEGRAM_WEBHOOK_URL` fa registrare il webhook all'avvio.
+In practice it is not needed: `TELEGRAM_WEBHOOK_URL` registers the webhook at startup.
 
-Verifica:
+Verification:
 
 ```bash
 curl -X POST "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
 ```
 
-## Limiti
+## Limitations
 
-- Un solo job per processo: `poll` ed `eval` non girano insieme.
-- Il lock è in-process; per più istanze serve un advisory lock Postgres.
-- Con lo Sprite in pausa, il webhook Telegram lo sveglia; il long polling no.
-- Il Task non crea lavoro: tiene solo acceso lo Sprite durante il lavoro.
-- La macchina schedulata fa una chiamata per ora: con picchi oltre le 1000
-  comunicazioni/ora il feed può scavalcare qualche filing.
-- La Fly Scheduled Machine per eval non è ancora creata: l'endpoint è pronto.
+- One job per process: `poll` and `eval` do not run together.
+- The lock is in-process; for multiple instances a Postgres advisory lock is needed.
+- With the Sprite paused, the Telegram webhook wakes it up; long polling does not.
+- The Task does not create work: it only keeps the Sprite awake during work.
+- The scheduled machine makes one call per hour: with spikes above 1000
+  filings/hour the feed can skip a few filings.
+- The Fly Scheduled Machine for eval has not been created yet: the endpoint is ready.

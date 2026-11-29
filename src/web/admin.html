@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <meta name="robots" content="noindex, nofollow" />
-    <meta name="description" content="Console operativa di Outsiders: diagnosi, messaggi e cattura storica." />
+    <meta name="description" content="Outsiders operations console: diagnostics, messages and historical capture." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Outsiders · console operativa</title>
     <style>
@@ -1184,21 +1184,21 @@
             <span class="brand-sub">Console operativa</span>
           </span>
         </a>
-        <nav class="top-actions" aria-label="Azioni">
-          <a class="link" href="/">Status pubblica ↗</a>
+        <nav class="top-actions" aria-label="Actions">
+          <a class="link" href="/">Public status ↗</a>
           <span class="pill" id="mode-pill">
             <span class="dot" id="mode-dot"></span>
-            <span id="mode-text">Connessione</span>
+            <span id="mode-text">Connecting</span>
           </span>
-          <button class="btn ghost" id="refresh" type="button">Aggiorna</button>
+          <button class="btn ghost" id="refresh" type="button">Refresh</button>
         </nav>
       </header>
 
       <div class="page-head">
-        <h1>Console operativa</h1>
+        <h1>Operations console</h1>
         <p>
-          Stato della cattura, motivo dei cicli silenziosi, messaggi in uscita e replay
-          di un intervallo SEC. Le azioni di scrittura sono protette da HTTP Basic.
+          Capture status, why cycles stayed quiet, outgoing messages and a replay of an
+          SEC date range. Write actions are protected by HTTP Basic.
         </p>
       </div>
 
@@ -1209,8 +1209,8 @@
           <section class="panel" aria-labelledby="diagnostics-title">
             <div class="panel-head">
               <div>
-                <h2 id="diagnostics-title">Perché non è scattato nulla</h2>
-                <p id="diagnostics-meta">Caricamento dello stato della pipeline…</p>
+                <h2 id="diagnostics-title">Why nothing fired</h2>
+                <p id="diagnostics-meta">Loading pipeline status…</p>
               </div>
               <span class="badge info" id="diagnostics-state">…</span>
             </div>
@@ -1223,22 +1223,22 @@
           <section class="panel" aria-labelledby="purchases-title">
             <div class="panel-head">
               <div>
-                <h2 id="purchases-title">Acquisti recenti</h2>
-                <p>Gli ultimi Form 4 codice P normalizzati, prima delle regole di cluster.</p>
+                <h2 id="purchases-title">Recent purchases</h2>
+                <p>The latest normalized P-code Form 4s, before the cluster rules.</p>
               </div>
-              <span class="progress-meta" id="purchases-meta">Caricamento…</span>
+              <span class="progress-meta" id="purchases-meta">Loading…</span>
             </div>
             <div class="toolbar">
-              <label class="status-line" for="purchases-search">Cerca</label>
+              <label class="status-line" for="purchases-search">Search</label>
               <input
                 class="input search-input"
                 id="purchases-search"
                 type="search"
-                placeholder="Ticker, insider, ruolo, emittente, accession…"
+                placeholder="Ticker, insider, role, issuer, accession…"
                 autocomplete="off"
                 spellcheck="false"
               />
-              <button class="btn ghost" id="purchases-clear" type="button" hidden>Azzera</button>
+              <button class="btn ghost" id="purchases-clear" type="button" hidden>Clear</button>
               <span class="grow"></span>
               <span class="progress-meta" id="purchases-search-status" aria-live="polite"></span>
             </div>
@@ -1248,36 +1248,36 @@
                   <tr>
                     <th scope="col">Ticker</th>
                     <th scope="col">Insider</th>
-                    <th scope="col">Ruolo</th>
-                    <th scope="col">Valore</th>
-                    <th scope="col">Data operazione</th>
+                    <th scope="col">Role</th>
+                    <th scope="col">Value</th>
+                    <th scope="col">Trade date</th>
                   </tr>
                 </thead>
                 <tbody id="purchases-body">
-                  <tr><td colspan="5" class="empty">Caricamento…</td></tr>
+                  <tr><td colspan="5" class="empty">Loading…</td></tr>
                 </tbody>
               </table>
             </div>
-            <nav class="pager" id="purchases-pager" aria-label="Pagine acquisti recenti" hidden>
+            <nav class="pager" id="purchases-pager" aria-label="Recent purchase pages" hidden>
               <span class="pager-label" id="purchases-page-info"></span>
-              <button class="btn ghost pager-step" id="purchases-prev" type="button">← Precedenti</button>
+              <button class="btn ghost pager-step" id="purchases-prev" type="button">← Previous</button>
               <div class="pager-buttons" id="purchases-pages"></div>
-              <button class="btn ghost pager-step" id="purchases-next" type="button">Successivi →</button>
+              <button class="btn ghost pager-step" id="purchases-next" type="button">Next →</button>
             </nav>
           </section>
 
           <section class="panel" aria-labelledby="capture-title">
             <div class="panel-body">
-              <h2 id="capture-title">Cattura storica</h2>
+              <h2 id="capture-title">Historical capture</h2>
               <p class="hint">
-                Rilegge l'indice giornaliero EDGAR e ripete la pipeline regole → triage →
-                decisione. L'invio Telegram è spento per default: il replay registra segnali,
-                decisioni e messaggi senza pubblicarli sul canale.
+                Re-reads the EDGAR daily index and reruns the rules → triage → decision
+                pipeline. Telegram sending is off by default: the replay records signals,
+                decisions and messages without publishing them to the channel.
               </p>
               <form id="capture-form">
                 <div class="capture-form">
                   <div class="field">
-                    <label for="capture-from-display">Dal</label>
+                    <label for="capture-from-display">From</label>
                     <div class="date-field">
                       <input id="capture-from" name="from" type="hidden" />
                       <button
@@ -1287,19 +1287,19 @@
                         aria-haspopup="dialog"
                         aria-expanded="false"
                       >
-                        Scegli data
+                        Choose date
                       </button>
                       <div
                         class="date-popover"
                         id="capture-from-popover"
                         role="dialog"
-                        aria-label="Scegli la data iniziale"
+                        aria-label="Choose the start date"
                         hidden
                       ></div>
                     </div>
                   </div>
                   <div class="field">
-                    <label for="capture-to-display">Al</label>
+                    <label for="capture-to-display">To</label>
                     <div class="date-field">
                       <input id="capture-to" name="to" type="hidden" />
                       <button
@@ -1309,19 +1309,19 @@
                         aria-haspopup="dialog"
                         aria-expanded="false"
                       >
-                        Scegli data
+                        Choose date
                       </button>
                       <div
                         class="date-popover"
                         id="capture-to-popover"
                         role="dialog"
-                        aria-label="Scegli la data finale"
+                        aria-label="Choose the end date"
                         hidden
                       ></div>
                     </div>
                   </div>
                   <div class="field">
-                    <label for="capture-docs">Documenti / giorno</label>
+                    <label for="capture-docs">Documents / day</label>
                     <input
                       class="input"
                       id="capture-docs"
@@ -1335,22 +1335,22 @@
                   </div>
                   <div class="field">
                     <span class="label" aria-hidden="true">&nbsp;</span>
-                    <button class="btn primary" id="capture-start" type="submit">Avvia cattura</button>
+                    <button class="btn primary" id="capture-start" type="submit">Start capture</button>
                   </div>
                 </div>
                 <div class="checks">
                   <label class="check">
                     <input id="capture-force" type="checkbox" />
                     <span>
-                      <strong>Forza il replay</strong>
-                      Ignora il dedup dei filing già visti per l'intervallo selezionato.
+                      <strong>Force the replay</strong>
+                      Ignore dedup of filings already seen for the selected range.
                     </span>
                   </label>
                   <label class="check">
                     <input id="capture-deliver" type="checkbox" />
                     <span>
-                      <strong>Invia su Telegram</strong>
-                      Pubblica anche gli alert storici. Usalo solo per un canale di test.
+                      <strong>Send to Telegram</strong>
+                      Also publish historical alerts. Use it only on a test channel.
                     </span>
                   </label>
                 </div>
@@ -1359,7 +1359,7 @@
             </div>
             <div class="panel-body" id="capture-progress" hidden aria-live="polite">
               <div class="progress-top">
-                <strong id="capture-state-label">Cattura</strong>
+                <strong id="capture-state-label">Capture</strong>
                 <span class="badge" id="capture-task">Task API …</span>
                 <span class="progress-meta" id="capture-meta"></span>
               </div>
@@ -1368,43 +1368,43 @@
               </div>
               <ul class="totals" id="capture-totals"></ul>
               <div class="toolbar" style="padding: 0 0 10px; border: 0">
-                <button class="btn primary" id="capture-resume" type="button" hidden>Riprendi</button>
-                <button class="btn danger" id="capture-cancel" type="button">Annulla</button>
+                <button class="btn primary" id="capture-resume" type="button" hidden>Resume</button>
+                <button class="btn danger" id="capture-cancel" type="button">Cancel</button>
               </div>
               <div class="table-wrap log-scroll">
                 <table>
                   <thead>
                     <tr>
-                      <th scope="col">Giorno</th>
+                      <th scope="col">Day</th>
                       <th
                         scope="col"
-                        title="Righe totali nell'indice giornaliero SEC, tutti i tipi di form"
+                        title="Total rows in the SEC daily index, all form types"
                       >
-                        Righe indice
+                        Index rows
                       </th>
-                      <th scope="col" title="Depositi Form 4 / 4-A presenti nell'indice">
+                      <th scope="col" title="Form 4 / 4-A filings in the index">
                         Form 4
                       </th>
-                      <th scope="col" title="Documenti Form 4 scaricati entro il limite giornaliero">
-                        Doc
+                      <th scope="col" title="Form 4 documents downloaded within the daily limit">
+                        Docs
                       </th>
-                      <th scope="col">Acquisti</th>
+                      <th scope="col">Purchases</th>
                       <th scope="col">Cand.</th>
-                      <th scope="col">Segnali</th>
-                      <th scope="col" title="Tempo totale del giorno: indice + download + pipeline">
-                        Tempo
+                      <th scope="col">Signals</th>
+                      <th scope="col" title="Total time for the day: index + downloads + pipeline">
+                        Time
                       </th>
-                      <th scope="col">Esito</th>
+                      <th scope="col">Outcome</th>
                     </tr>
                   </thead>
                   <tbody id="capture-days"></tbody>
                 </table>
               </div>
               <p class="hint" style="margin: 10px 0 0">
-                <b>Righe indice</b>: tutte le righe dell'indice giornaliero SEC (ogni tipo di
-                form). <b>Form 4</b>: quanti sono i Form 4/4-A. <b>Doc</b>: quanti documenti
-                sono stati scaricati, entro il limite per giorno. <b>Tempo</b>: indice +
-                download + pipeline agente.
+                <b>Index rows</b>: all rows in the SEC daily index (every form
+                type). <b>Form 4</b>: how many are Form 4/4-A. <b>Docs</b>: how many documents
+                were downloaded, within the daily limit. <b>Time</b>: index +
+                downloads + agent pipeline.
               </p>
             </div>
           </section>
@@ -1412,38 +1412,38 @@
           <section class="panel" aria-labelledby="candidates-title">
             <div class="panel-head">
               <div>
-                <h2 id="candidates-title">Candidati</h2>
-                <p>Stato del triage e punteggi; le motivazioni vengono dal modello o dal fallback.</p>
+                <h2 id="candidates-title">Candidates</h2>
+                <p>Triage status and scores; reasons come from the model or the fallback.</p>
               </div>
               <div class="count-chips" id="candidate-counts"></div>
             </div>
             <div class="toolbar">
-              <label class="status-line" for="candidate-status">Filtro</label>
+              <label class="status-line" for="candidate-status">Filter</label>
               <select class="input" id="candidate-status">
-                <option value="">Tutti</option>
-                <option value="pending">In attesa</option>
-                <option value="rejected">Scartati</option>
-                <option value="selected">Selezionati</option>
+                <option value="">All</option>
+                <option value="pending">Pending</option>
+                <option value="rejected">Rejected</option>
+                <option value="selected">Selected</option>
                 <option value="alert">Alert</option>
                 <option value="watchlist">Watchlist</option>
-                <option value="silence">Silenzio</option>
+                <option value="silence">Silence</option>
               </select>
               <span class="grow"></span>
-              <span class="progress-meta" id="candidates-meta">Caricamento…</span>
+              <span class="progress-meta" id="candidates-meta">Loading…</span>
             </div>
             <div class="table-wrap" style="border: 0; border-radius: 0">
               <table>
                 <thead>
                   <tr>
                     <th scope="col">Ticker</th>
-                    <th scope="col">Stato</th>
-                    <th scope="col">Punteggio</th>
-                    <th scope="col">Motivi</th>
-                    <th scope="col">Creato</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Score</th>
+                    <th scope="col">Reasons</th>
+                    <th scope="col">Created</th>
                   </tr>
                 </thead>
                 <tbody id="candidates-body">
-                  <tr><td colspan="5" class="empty">Caricamento…</td></tr>
+                  <tr><td colspan="5" class="empty">Loading…</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1452,10 +1452,10 @@
           <section class="panel" aria-labelledby="messages-title">
             <div class="panel-head">
               <div>
-                <h2 id="messages-title">Messaggi in uscita</h2>
-                <p>Testo composto, stato per chunk e risposta Telegram. Apri una riga per il payload.</p>
+                <h2 id="messages-title">Outgoing messages</h2>
+                <p>Composed text, per-chunk status and Telegram response. Open a row for the payload.</p>
               </div>
-              <span class="progress-meta" id="messages-meta">Caricamento…</span>
+              <span class="progress-meta" id="messages-meta">Loading…</span>
             </div>
             <div class="message-list" id="messages">
               <div class="skeleton"></div>
@@ -1476,23 +1476,23 @@
 
           <section class="panel rail-panel" aria-labelledby="poll-title">
             <div class="panel-body">
-              <h2 id="poll-title">Ultimi poll</h2>
+              <h2 id="poll-title">Latest polls</h2>
               <div id="poll-kv">
-                <div class="kv"><span>Stato</span><b>…</b></div>
+                <div class="kv"><span>Status</span><b>…</b></div>
               </div>
             </div>
           </section>
 
           <section class="panel rail-panel" aria-labelledby="connectors-title">
             <div class="panel-body">
-              <h2 id="connectors-title">Connettori</h2>
+              <h2 id="connectors-title">Connectors</h2>
               <div id="connectors"></div>
             </div>
           </section>
 
           <section class="panel rail-panel" aria-labelledby="thresholds-title">
             <div class="panel-body">
-              <h2 id="thresholds-title">Soglie</h2>
+              <h2 id="thresholds-title">Thresholds</h2>
               <div id="thresholds"></div>
             </div>
           </section>
@@ -1508,7 +1508,7 @@
           (navigator.languages && navigator.languages[0]) ||
           navigator.language ||
           document.documentElement.lang ||
-          "it-IT";
+          "en-US";
         const number = new Intl.NumberFormat(locale);
         const money = new Intl.NumberFormat(locale, {
           style: "currency",
@@ -1659,7 +1659,7 @@
           let open = false;
 
           function syncTrigger() {
-            trigger.textContent = input.value ? formatIsoDay(input.value) : "Scegli data";
+            trigger.textContent = input.value ? formatIsoDay(input.value) : "Choose date";
           }
 
           function setValue(iso) {
@@ -1694,7 +1694,7 @@
             const head = el("div", "date-head");
             const prev = el("button", "date-nav", "‹");
             prev.type = "button";
-            prev.setAttribute("aria-label", "Mese precedente");
+            prev.setAttribute("aria-label", "Previous month");
             const title = el(
               "strong",
               "",
@@ -1706,7 +1706,7 @@
             );
             const next = el("button", "date-nav", "›");
             next.type = "button";
-            next.setAttribute("aria-label", "Mese successivo");
+            next.setAttribute("aria-label", "Next month");
             prev.addEventListener("click", () => {
               viewMonth -= 1;
               if (viewMonth < 0) {
@@ -1774,7 +1774,7 @@
             popover.append(grid);
 
             const foot = el("div", "date-foot");
-            const todayButton = el("button", "btn ghost", "Oggi");
+            const todayButton = el("button", "btn ghost", "Today");
             todayButton.type = "button";
             todayButton.disabled = Boolean(maxIso && today > maxIso);
             todayButton.addEventListener("click", () => {
@@ -1782,7 +1782,7 @@
               closePicker();
               trigger.focus();
             });
-            const clearButton = el("button", "btn ghost", "Cancella");
+            const clearButton = el("button", "btn ghost", "Clear");
             clearButton.type = "button";
             clearButton.addEventListener("click", () => {
               setValue("");
@@ -1864,11 +1864,11 @@
         function renderDiagnostics(result) {
           diagnosticsEl.replaceChildren();
           const items = result && Array.isArray(result.items) ? result.items : [];
-          diagnosticsState.textContent = result && result.ok ? "OK" : "Da controllare";
+          diagnosticsState.textContent = result && result.ok ? "OK" : "Needs attention";
           diagnosticsState.className = "badge " + (result && result.ok ? "ok" : "warning");
-          diagnosticsMeta.textContent = result ? result.headline : "Stato non disponibile";
+          diagnosticsMeta.textContent = result ? result.headline : "Status not available";
           if (!items.length) {
-            diagnosticsEl.append(el("div", "diag-empty", "Nessuna diagnosi disponibile."));
+            diagnosticsEl.append(el("div", "diag-empty", "No diagnostics available."));
             return;
           }
           for (const item of items) {
@@ -1889,17 +1889,17 @@
           const counts = data.counts || {};
           const target = $("pipeline-kv");
           target.replaceChildren(
-            kvRow("Modalità", data.mock_mode ? "Mock" : "Live"),
-            kvRow("Scheduler", scheduler.enabled ? "attivo" : "spento"),
-            kvRow("Poll interni", String(scheduler.polls ?? 0)),
-            kvRow("Acquisti", number.format(stats.purchases ?? 0)),
-            kvRow("Filing visti", number.format(stats.seenFilings ?? 0)),
-            kvRow("Candidati", number.format(stats.candidates ?? 0)),
-            kvRow("In attesa", number.format(stats.pendingCandidates ?? 0)),
-            kvRow("Segnali", number.format(stats.signals ?? 0)),
-            kvRow("Alert", number.format((counts.signals && counts.signals.alert) || 0)),
+            kvRow("Mode", data.mock_mode ? "Mock" : "Live"),
+            kvRow("Scheduler", scheduler.enabled ? "on" : "off"),
+            kvRow("Internal polls", String(scheduler.polls ?? 0)),
+            kvRow("Purchases", number.format(stats.purchases ?? 0)),
+            kvRow("Filings seen", number.format(stats.seenFilings ?? 0)),
+            kvRow("Candidates", number.format(stats.candidates ?? 0)),
+            kvRow("Pending", number.format(stats.pendingCandidates ?? 0)),
+            kvRow("Signals", number.format(stats.signals ?? 0)),
+            kvRow("Alerts", number.format((counts.signals && counts.signals.alert) || 0)),
             kvRow("Watchlist", number.format((counts.signals && counts.signals.watchlist) || 0)),
-            kvRow("Consegne", number.format(stats.deliveredSignals ?? 0)),
+            kvRow("Deliveries", number.format(stats.deliveredSignals ?? 0)),
           );
 
           const poll = $("poll-kv");
@@ -1907,37 +1907,37 @@
           const byReason = jobs.last_poll_at_by_reason || {};
           const last = scheduler.last_summary || jobs.last_summary;
           const rows = [];
-          if (jobs.running) rows.push(kvRow("In corso", jobs.running));
+          if (jobs.running) rows.push(kvRow("Running", jobs.running));
           rows.push(
             kvRow("External (cron)", fmtDate(byReason.external)),
             kvRow("Telegram (/check_now)", fmtDate(byReason.telegram)),
             kvRow(
-              "Interno (scheduler)",
-              scheduler.enabled ? fmtDate(scheduler.last_poll_at) : "disattivato",
+              "Internal (scheduler)",
+              scheduler.enabled ? fmtDate(scheduler.last_poll_at) : "disabled",
             ),
           );
           if (jobs.last_run_at) {
             rows.push(
               kvRow(
-                "Ultimo job",
+                "Last job",
                 (jobs.last_kind || "—") + " · " + (jobs.last_reason || "—") + " · " + fmtDate(jobs.last_run_at),
               ),
             );
           }
           if (!last) {
-            rows.push(kvRow("Riepilogo", "nessun poll registrato"));
+            rows.push(kvRow("Summary", "no poll recorded"));
           } else if (last.skipped) {
             rows.push(
-              kvRow("Riepilogo", "saltato"),
-              kvRow("Motivo", data.mock_mode ? "mock mode" : "ciclo già attivo"),
+              kvRow("Summary", "skipped"),
+              kvRow("Reason", data.mock_mode ? "mock mode" : "cycle already running"),
             );
           } else {
             rows.push(
-              kvRow("Acquisti", number.format(last.purchases ?? 0)),
-              kvRow("Nuovi candidati", number.format(last.newCandidates ?? 0)),
-              kvRow("Nuovi segnali", number.format(last.newSignals ?? 0)),
-              kvRow("Consegnati", number.format(last.delivered ?? 0)),
-              kvRow("Errori", String((last.errors || []).length)),
+              kvRow("Purchases", number.format(last.purchases ?? 0)),
+              kvRow("New candidates", number.format(last.newCandidates ?? 0)),
+              kvRow("New signals", number.format(last.newSignals ?? 0)),
+              kvRow("Delivered", number.format(last.delivered ?? 0)),
+              kvRow("Errors", String((last.errors || []).length)),
             );
           }
           poll.replaceChildren(...rows);
@@ -1945,7 +1945,7 @@
           if (lastError) {
             const row = el("div", "kv");
             row.append(
-              el("span", "", "Ultimo errore"),
+              el("span", "", "Last error"),
               el("b", "error-text", String(lastError).slice(0, 140)),
             );
             poll.append(row);
@@ -1963,7 +1963,7 @@
             connectorsEl.append(row);
           }
           if (!connectorsEl.childElementCount) {
-            connectorsEl.append(el("div", "empty", "Nessun connettore riportato."));
+            connectorsEl.append(el("div", "empty", "No connectors reported."));
           }
 
           const thresholds = $("thresholds");
@@ -1971,13 +1971,13 @@
           const rules = (data.thresholds && data.thresholds.rules) || {};
           const agent = (data.thresholds && data.thresholds.agent) || {};
           thresholds.append(
-            kvRow("Cluster", (rules.clusterMinInsiders ?? "—") + " insider / " + (rules.clusterDays ?? "—") + "g"),
-            kvRow("Totale cluster", money.format(rules.minTotal ?? 0)),
-            kvRow("Singolo acquisto", money.format(rules.bigTrade ?? 0)),
-            kvRow("Top K triage", String(agent.triageTopK ?? "—")),
-            kvRow("Soglia triage", String(agent.minScore ?? "—")),
-            kvRow("Confidenza alert", String(agent.alertMinConfidence ?? "—")),
-            kvRow("Confidenza watchlist", String(agent.watchlistMinConfidence ?? "—")),
+            kvRow("Cluster", (rules.clusterMinInsiders ?? "—") + " insiders / " + (rules.clusterDays ?? "—") + "d"),
+            kvRow("Cluster total", money.format(rules.minTotal ?? 0)),
+            kvRow("Single purchase", money.format(rules.bigTrade ?? 0)),
+            kvRow("Triage top K", String(agent.triageTopK ?? "—")),
+            kvRow("Triage threshold", String(agent.minScore ?? "—")),
+            kvRow("Alert confidence", String(agent.alertMinConfidence ?? "—")),
+            kvRow("Watchlist confidence", String(agent.watchlistMinConfidence ?? "—")),
           );
 
           $("mode-text").textContent = data.mock_mode ? "Mock mode" : "Live";
@@ -2002,7 +2002,7 @@
             captureStart.disabled = true;
             captureError.hidden = false;
             captureError.textContent =
-              "Cattura disabilitata in mock mode. Imposta MOCK_MODE=false e SEC_USER_AGENT per il replay reale.";
+              "Capture is disabled in mock mode. Set MOCK_MODE=false and SEC_USER_AGENT for the real replay.";
           } else {
             captureFrom.disabled = false;
             captureTo.disabled = false;
@@ -2042,19 +2042,19 @@
           body.replaceChildren();
           const noun = purchasesQuery
             ? total === 1
-              ? "risultato"
-              : "risultati"
+              ? "result"
+              : "results"
             : total === 1
-              ? "acquisto"
-              : "acquisti";
+              ? "purchase"
+              : "purchases";
           meta.textContent =
             (total === 1 ? "1 " + noun : number.format(total) + " " + noun) +
             " · " +
             PURCHASES_PER_PAGE +
-            " per pagina";
+            " per page";
           if (!rows.length) {
             const row = el("tr");
-            const cell = el("td", "empty", "Nessun acquisto in archivio: usa la cattura storica qui sotto.");
+            const cell = el("td", "empty", "No purchases stored: use the historical capture below.");
             cell.colSpan = 5;
             row.append(cell);
             body.append(row);
@@ -2077,21 +2077,21 @@
           prev.disabled = purchasePage <= 0;
           next.disabled = purchasePage >= pageCount - 1;
           pageInfo.textContent =
-            "Pagina " +
+            "Page " +
             (purchasePage + 1) +
-            " di " +
+            " of " +
             pageCount +
-            " · righe " +
+            " · rows " +
             (start + 1) +
             "–" +
             Math.min(start + rows.length, total) +
-            " di " +
+            " of " +
             total;
           pagesEl.replaceChildren();
           for (let index = 0; index < pageCount; index += 1) {
             const button = el("button", "page-btn", String(index + 1));
             button.type = "button";
-            button.setAttribute("aria-label", "Pagina " + (index + 1));
+            button.setAttribute("aria-label", "Page " + (index + 1));
             if (index === purchasePage) button.setAttribute("aria-current", "page");
             button.addEventListener("click", () => {
               purchasePage = index;
@@ -2106,7 +2106,7 @@
           const status = $("purchases-search-status");
           const requestId = ++purchasesRequestId;
           purchasesQuery = term;
-          status.textContent = term ? "Ricerca…" : "";
+          status.textContent = term ? "Searching…" : "";
           try {
             const suffix = term ? "&q=" + encodeURIComponent(term) : "";
             const payload = await api("/api/admin/purchases?limit=100" + suffix);
@@ -2115,12 +2115,12 @@
             renderRecentPurchases(payload.purchases);
             if (term) {
               status.textContent =
-                payload.count === 1 ? "1 risultato" : number.format(payload.count) + " risultati";
+                payload.count === 1 ? "1 result" : number.format(payload.count) + " results";
             }
           } catch (error) {
             if (requestId !== purchasesRequestId) return;
-            status.textContent = "Ricerca non disponibile";
-            showError("Ricerca acquisti non disponibile: " + error.message);
+            status.textContent = "Search unavailable";
+            showError("Purchase search unavailable: " + error.message);
           }
         }
 
@@ -2128,7 +2128,7 @@
           candidateCounts.replaceChildren();
           const entries = Object.entries(counts || {}).sort((a, b) => Number(b[1]) - Number(a[1]));
           if (!entries.length) {
-            candidateCounts.append(el("span", "chip", "nessun candidato"));
+            candidateCounts.append(el("span", "chip", "no candidates"));
             return;
           }
           for (const [status, count] of entries) {
@@ -2141,12 +2141,12 @@
         function renderCandidates(payload) {
           const candidates = payload && Array.isArray(payload.candidates) ? payload.candidates : [];
           candidatesMeta.textContent =
-            candidates.length === 1 ? "1 candidato" : number.format(candidates.length) + " candidati";
+            candidates.length === 1 ? "1 candidate" : number.format(candidates.length) + " candidates";
           renderCandidateCounts(payload && payload.counts);
           candidatesBody.replaceChildren();
           if (!candidates.length) {
             const row = el("tr");
-            const cell = el("td", "empty", "Nessun candidato per questo filtro.");
+            const cell = el("td", "empty", "No candidates for this filter.");
             cell.colSpan = 5;
             row.append(cell);
             candidatesBody.append(row);
@@ -2179,10 +2179,10 @@
 
         function renderMessages(payload) {
           const messages = payload && Array.isArray(payload.messages) ? payload.messages : [];
-          messagesMeta.textContent = messages.length === 1 ? "1 messaggio" : number.format(messages.length) + " messaggi";
+          messagesMeta.textContent = messages.length === 1 ? "1 message" : number.format(messages.length) + " messages";
           messagesEl.replaceChildren();
           if (!messages.length) {
-            messagesEl.append(el("div", "empty", "Nessun messaggio: la pipeline non ha ancora prodotto segnali."));
+            messagesEl.append(el("div", "empty", "No messages: the pipeline has not produced any signals yet."));
             return;
           }
           for (const message of messages) {
@@ -2191,18 +2191,18 @@
             const main = el("div", "message-summary-main");
             main.append(
               el("span", "ticker", message.ticker || "—"),
-              el("span", "issuer", message.issuer_name || "Emittente non disponibile"),
+              el("span", "issuer", message.issuer_name || "Issuer not available"),
               badge(message.status || "alert", message.status),
             );
             const side = el("div", "message-side");
             const delivery = deliverySummary(message.deliveries);
             if (delivery) side.append(badge(delivery, delivery));
-            side.append(el("span", "", fmtDate(message.generated_at)), el("span", "disclosure", "Apri"));
+            side.append(el("span", "", fmtDate(message.generated_at)), el("span", "disclosure", "Open"));
             summary.append(main, side);
             details.append(summary);
 
             const body = el("div", "message-body");
-            body.append(el("pre", "", message.text || "Testo non disponibile."));
+            body.append(el("pre", "", message.text || "Text not available."));
             const list = el("ul", "delivery-list");
             if (message.deliveries && message.deliveries.length) {
               for (const row of message.deliveries) {
@@ -2211,7 +2211,7 @@
                   "chunk " + row.chunk_index,
                   row.status,
                   row.message_id ? "id " + row.message_id : "",
-                  "tentativi " + row.attempts,
+                  "attempts " + row.attempts,
                   fmtDate(row.updated_at),
                   row.last_error || "",
                 ].filter(Boolean);
@@ -2219,11 +2219,11 @@
                 list.append(item);
               }
             } else {
-              list.append(el("li", "", message.status === "watchlist" ? "watchlist: non inviato per design" : "nessuna consegna registrata"));
+              list.append(el("li", "", message.status === "watchlist" ? "watchlist: not sent by design" : "no delivery recorded"));
             }
             body.append(list);
             if (message.sec_url && String(message.sec_url).startsWith("https://www.sec.gov/")) {
-              const link = el("a", "", "Filing SEC ↗");
+              const link = el("a", "", "SEC filing ↗");
               link.href = message.sec_url;
               link.target = "_blank";
               link.rel = "noopener noreferrer";
@@ -2238,27 +2238,27 @@
           captureTask.className = "badge";
           if (!task || !task.available) {
             captureTask.classList.add("info");
-            captureTask.textContent = "Task API n/d";
-            captureTask.title = "Fuori da uno Sprite il Task API non è disponibile.";
+            captureTask.textContent = "Task API n/a";
+            captureTask.title = "Outside a Sprite the Task API is not available.";
             return;
           }
           if (task.error && !task.active) {
             captureTask.classList.add("critical");
-            captureTask.textContent = "Task API errore";
+            captureTask.textContent = "Task API error";
             captureTask.title = task.error;
             return;
           }
           if (task.active) {
             captureTask.classList.add("ok");
-            captureTask.textContent = "Task API attivo";
+            captureTask.textContent = "Task API active";
             captureTask.title = task.expires_at
-              ? "Lease attivo fino a " + fmtDate(task.expires_at)
-              : "Lease attivo: lo Sprite non va in pausa.";
+              ? "Active lease until " + fmtDate(task.expires_at)
+              : "Active lease: the Sprite will not pause.";
             return;
           }
           captureTask.classList.add("warning");
-          captureTask.textContent = "Task API inattivo";
-          captureTask.title = "La cattura non ha un lease attivo.";
+          captureTask.textContent = "Task API inactive";
+          captureTask.title = "The capture has no active lease.";
         }
 
         function renderCapture(job) {
@@ -2286,20 +2286,20 @@
           captureProgress.hidden = false;
           renderCaptureTask(job.task);
           const labels = {
-            running: "Cattura in corso",
-            interrupted: "Cattura interrotta",
-            completed: "Cattura completata",
-            cancelled: "Cattura annullata",
-            failed: "Cattura fallita",
+            running: "Capture running",
+            interrupted: "Capture interrupted",
+            completed: "Capture completed",
+            cancelled: "Capture cancelled",
+            failed: "Capture failed",
           };
-          captureStateLabel.textContent = labels[job.state] || "Cattura";
+          captureStateLabel.textContent = labels[job.state] || "Capture";
           const done = Number(job.completed_days || 0);
           const total = Number(job.total_days || 0);
           const percent = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
           captureBar.style.width = percent + "%";
           captureMeta.textContent =
             total > 0
-              ? `${number.format(done)} / ${number.format(total)} giorni${job.current_day ? " · " + fmtDay(job.current_day) : ""}`
+              ? `${number.format(done)} / ${number.format(total)} days${job.current_day ? " · " + fmtDay(job.current_day) : ""}`
               : job.error || "";
           captureTotals.replaceChildren();
           const result = job.result;
@@ -2315,13 +2315,13 @@
             0,
           );
           const values = [
-            ["Acquisti", number.format(result ? result.totals.purchases : sumDays(job.days, "purchases"))],
-            ["Candidati", number.format(result ? result.totals.newCandidates : sumDays(job.days, "new_candidates"))],
-            ["Segnali", number.format(result ? result.totals.newSignals : sumDays(job.days, "new_signals"))],
-            ["Consegnati", number.format(result ? result.totals.delivered : sumDays(job.days, "delivered"))],
-            ["Errori", number.format(result ? result.totals.errors.length : job.days.filter((day) => day.error).length)],
-            ["Tempo medio", fmtDuration(averageMs)],
-            ["Tempo max", fmtDuration(maxMs)],
+            ["Purchases", number.format(result ? result.totals.purchases : sumDays(job.days, "purchases"))],
+            ["Candidates", number.format(result ? result.totals.newCandidates : sumDays(job.days, "new_candidates"))],
+            ["Signals", number.format(result ? result.totals.newSignals : sumDays(job.days, "new_signals"))],
+            ["Delivered", number.format(result ? result.totals.delivered : sumDays(job.days, "delivered"))],
+            ["Errors", number.format(result ? result.totals.errors.length : job.days.filter((day) => day.error).length)],
+            ["Average time", fmtDuration(averageMs)],
+            ["Max time", fmtDuration(maxMs)],
           ];
           for (const [label, text] of values) {
             const item = el("li");
@@ -2337,7 +2337,7 @@
           const days = [...(job.days || [])].reverse();
           if (!days.length) {
             const row = el("tr");
-            const cell = el("td", "empty", running ? "In attesa del primo giorno…" : "Nessun giorno registrato.");
+            const cell = el("td", "empty", running ? "Waiting for the first day…" : "No days recorded.");
             cell.colSpan = 9;
             row.append(cell);
             captureDays.append(row);
@@ -2353,7 +2353,7 @@
                   "error-text",
                   "(" + number.format(day.document_errors) + " err)",
                 );
-                errors.title = "Documenti non scaricati dopo i retry";
+                errors.title = "Documents not downloaded after retries";
                 docCell.append(errors);
               }
               row.append(
@@ -2370,7 +2370,7 @@
               if (day.error) {
                 outcome.append(el("span", "error-text", day.error));
               } else if (day.skipped) {
-                outcome.append(badge("inviato no", "skipped"));
+                outcome.append(badge("not sent", "skipped"));
               } else {
                 outcome.append(el("span", "", "ok"));
               }
@@ -2399,10 +2399,10 @@
             if (!purchasesQuery) renderRecentPurchases(overview.recent_purchases);
             renderCapture(overview.capture);
           } catch (error) {
-            diagnosticsState.textContent = "Errore";
+            diagnosticsState.textContent = "Error";
             diagnosticsState.className = "badge critical";
-            diagnosticsMeta.textContent = "Impossibile caricare lo stato.";
-            showError("Stato non disponibile: " + error.message);
+            diagnosticsMeta.textContent = "Could not load the status.";
+            showError("Status not available: " + error.message);
           }
         }
 
@@ -2411,7 +2411,7 @@
             const job = await api("/api/admin/capture");
             renderCapture(job);
           } catch (error) {
-            showError("Cattura non disponibile: " + error.message);
+            showError("Capture unavailable: " + error.message);
           }
         }
 
@@ -2420,10 +2420,10 @@
             const query = candidateStatus.value ? "?status=" + encodeURIComponent(candidateStatus.value) + "&limit=100" : "?limit=100";
             renderCandidates(await api("/api/admin/candidates" + query));
           } catch (error) {
-            candidatesMeta.textContent = "errore";
+            candidatesMeta.textContent = "error";
             candidatesBody.replaceChildren();
             const row = el("tr");
-            const cell = el("td", "empty error-text", "Impossibile caricare i candidati: " + error.message);
+            const cell = el("td", "empty error-text", "Could not load candidates: " + error.message);
             cell.colSpan = 5;
             row.append(cell);
             candidatesBody.append(row);
@@ -2435,8 +2435,8 @@
             renderMessages(await api("/api/admin/messages?limit=50"));
             messagesLoaded = true;
           } catch (error) {
-            messagesMeta.textContent = "errore";
-            messagesEl.replaceChildren(el("div", "empty error-text", "Impossibile caricare i messaggi: " + error.message));
+            messagesMeta.textContent = "error";
+            messagesEl.replaceChildren(el("div", "empty error-text", "Could not load messages: " + error.message));
           }
         }
 
@@ -2444,13 +2444,13 @@
           const button = $("refresh");
           button.disabled = true;
           button.setAttribute("aria-busy", "true");
-          button.textContent = "Aggiorno…";
+          button.textContent = "Refreshing…";
           try {
             await Promise.all([loadOverview(), loadCandidates(), loadMessages()]);
           } finally {
             button.disabled = false;
             button.removeAttribute("aria-busy");
-            button.textContent = "Aggiorna";
+            button.textContent = "Refresh";
           }
         }
 
@@ -2459,12 +2459,12 @@
           if (captureStart.disabled) return;
           if (!captureFrom.value || !captureTo.value) {
             captureError.hidden = false;
-            captureError.textContent = "Scegli la data iniziale e la data finale.";
+            captureError.textContent = "Choose the start date and the end date.";
             return;
           }
           captureStart.disabled = true;
           captureStart.setAttribute("aria-busy", "true");
-          captureStart.textContent = "Avvio…";
+          captureStart.textContent = "Starting…";
           captureError.hidden = true;
           try {
             const body = {
@@ -2486,10 +2486,10 @@
             renderCapture(payload);
           } catch (error) {
             captureError.hidden = false;
-            captureError.textContent = "Impossibile avviare la cattura: " + error.message;
+            captureError.textContent = "Could not start the capture: " + error.message;
           } finally {
             captureStart.removeAttribute("aria-busy");
-            captureStart.textContent = "Avvia cattura";
+            captureStart.textContent = "Start capture";
             captureStart.disabled = captureRunning || Boolean(overview && overview.mock_mode);
           }
         });
@@ -2499,7 +2499,7 @@
           try {
             renderCapture(await api("/api/admin/capture/cancel", { method: "POST" }));
           } catch (error) {
-            showError("Annullamento non riuscito: " + error.message);
+            showError("Cancel failed: " + error.message);
           } finally {
             captureCancel.disabled = false;
           }
@@ -2508,14 +2508,14 @@
         captureResume.addEventListener("click", async () => {
           captureResume.disabled = true;
           captureResume.setAttribute("aria-busy", "true");
-          captureResume.textContent = "Riprendo…";
+          captureResume.textContent = "Resuming…";
           try {
             renderCapture(await api("/api/admin/capture/resume", { method: "POST" }));
           } catch (error) {
-            showError("Ripresa non riuscita: " + error.message);
+            showError("Resume failed: " + error.message);
           } finally {
             captureResume.removeAttribute("aria-busy");
-            captureResume.textContent = "Riprendi";
+            captureResume.textContent = "Resume";
             captureResume.disabled = false;
           }
         });

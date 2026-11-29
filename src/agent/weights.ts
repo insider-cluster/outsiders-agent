@@ -6,7 +6,7 @@
  * delete a signal. A weight is the mean of the positive/negative feedback from
  * realized excess returns versus SPY at one horizon.
  *
- * Learning rule (documented in docs/10-agente-decisionale.md):
+ * Learning rule (documented in docs/10-decision-agent.md):
  *   delta = clamp(excess_pct / 10, -1, 1) * AGENT_LEARNING_RATE
  * `excess_pct` is stored as a fraction (0.08 = +8%), so the normalized value
  * is `excessPct * 10`, clamped to [-1, 1].
@@ -147,7 +147,7 @@ export async function applyFeedback(horizon: number, deps: WeightDeps): Promise<
 
 /** Format helper used by the demo and tests. */
 export function formatWeightTable(rows: readonly WeightRow[]): string {
-  if (rows.length === 0) return "nessun peso disponibile";
+  if (rows.length === 0) return "no weights available";
   const width = Math.max(...rows.map((row) => row.code.length));
   return rows
     .map(

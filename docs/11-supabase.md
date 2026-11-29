@@ -1,36 +1,36 @@
-# Database Supabase
+# Supabase Database
 
-L'app usa **SQLite in mock/test** e **Supabase Postgres in produzione**. Il
-backend viene scelto da `src/db-factory.ts`:
+The app uses **SQLite in mock/test** and **Supabase Postgres in production**. The
+backend is selected by `src/db-factory.ts`:
 
-- `MOCK_MODE=true` → SQLite, demo offline e test deterministici;
+- `MOCK_MODE=true` → SQLite, offline demo and deterministic tests;
 - `MOCK_MODE=false` + `DATABASE_URL` → Supabase Postgres;
-- `MOCK_MODE=false` senza `DATABASE_URL` → SQLite locale (comportamento legacy).
+- `MOCK_MODE=false` without `DATABASE_URL` → local SQLite (legacy behavior).
 
-## Perché Postgres
+## Why Postgres
 
-SQLite su Fly richiede una sola macchina e un volume persistente. Con Supabase
-Postgres il database è gestito, persistente e raggiungibile da più processi.
-Questo risolve il problema del volume, ma **non** il polling duplicato: due
-istanze dell'agent farebbero comunque due poll EDGAR. Per più istanze serve un
-lock distribuito (per esempio un advisory lock Postgres) oppure un solo poller.
+SQLite on Fly requires a single machine and a persistent volume. With Supabase
+Postgres the database is managed, persistent and reachable from multiple processes.
+This solves the volume problem, but **not** duplicate polling: two
+agent instances would still perform two EDGAR polls. For multiple instances you need a
+distributed lock (for example a Postgres advisory lock) or a single poller.
 
-## Progetto e schema
+## Project and schema
 
-Configurazione attuale:
+Current configuration:
 
 ```text
-progetto: promemoria (eu-west-1)
+project:  promemoria (eu-west-1)
 schema:   outsiders_agent
-ruolo:    outsiders_agent
+role:     outsiders_agent
 host:     aws-0-eu-west-1.pooler.supabase.com:6543
 database: postgres
 ```
 
-Il ruolo è limitato allo schema `outsiders_agent`. Non usa la service role key
-e non tocca lo schema `public` né le tabelle degli altri progetti.
+The role is limited to the `outsiders_agent` schema. It does not use the service role key
+and does not touch the `public` schema or the tables of other projects.
 
-Le tabelle vengono create in modo idempotente all'avvio da `src/db-pg.ts`:
+The tables are created idempotently at startup by `src/db-pg.ts`:
 
 ```text
 purchases, signals, seen_filings, deliveries, evals,
@@ -38,62 +38,62 @@ correlation_state, candidates, news_items, agent_decisions,
 weights, weight_history, feedback_applied
 ```
 
-## Connessione
+## Connection
 
-La stringa va nel secret Fly `/ .env`:
+The string goes in the Fly secret `/ .env`:
 
 ```env
 DATABASE_URL=postgresql://outsiders_agent.<project-ref>:<password>@aws-0-eu-west-1.pooler.supabase.com:6543/postgres
 ```
 
-Su Fly:
+On Fly:
 
 ```bash
 fly secrets set DATABASE_URL="postgresql://..." -a outsiders-agent
 ```
 
-Il pooler Supabase usa la modalità transaction. Il ruolo ha
-`search_path=outsiders_agent,public`, quindi le query possono usare nomi non
-qualificati. In alternativa si possono qualificare le tabelle come
+The Supabase pooler uses transaction mode. The role has
+`search_path=outsiders_agent,public`, so queries can use unqualified names.
+Alternatively you can qualify the tables as
 `outsiders_agent.candidates`.
 
-## Codice
+## Code
 
-| File | Ruolo |
+| File | Role |
 |---|---|
-| `src/db.ts` | backend SQLite sincrono, usato da mock e test |
-| `src/db-pg.ts` | backend Postgres asincrono con `pg` |
-| `src/db-interface.ts` | contratto comune `AgentDb` |
-| `src/db-factory.ts` | scelta SQLite/Postgres |
+| `src/db.ts` | synchronous SQLite backend, used by mock and tests |
+| `src/db-pg.ts` | asynchronous Postgres backend with `pg` |
+| `src/db-interface.ts` | shared `AgentDb` contract |
+| `src/db-factory.ts` | SQLite/Postgres selection |
 
-Le query sono le stesse dei due backend; `db-pg.ts` traduce i placeholder `?`
-in `$1..$n` e usa `ON CONFLICT` per l'idempotenza. Le transazioni usano un
-client dedicato del pool.
+The queries are the same for both backends; `db-pg.ts` translates the `?` placeholders
+into `$1..$n` and uses `ON CONFLICT` for idempotency. Transactions use a
+dedicated client from the pool.
 
-## Migrazione dei dati
+## Data migration
 
-Alla data di questo documento la produzione era ancora su SQLite ephemeral,
-quindi non c'è uno storico da importare. Se in futuro serve migrare un database
-SQLite:
+As of the date of this document production was still on ephemeral SQLite,
+so there is no history to import. If in the future you need to migrate a
+SQLite database:
 
-1. esporta le righe con `sqlite3 data/outsiders.db ".dump"`;
-2. importa nelle tabelle Postgres rispettando le chiavi primarie;
-3. verifica `seen_filings`, `deliveries`, `evals` e `candidates`;
-4. non copiare `deliveries` se vuoi evitare dedupe Telegram ereditata.
+1. export the rows with `sqlite3 data/outsiders.db ".dump"`;
+2. import them into the Postgres tables respecting the primary keys;
+3. verify `seen_filings`, `deliveries`, `evals` and `candidates`;
+4. do not copy `deliveries` if you want to avoid inherited Telegram dedupe.
 
 ## Sprites Supabase connector
 
-Il connettore Sprites **Supabase Database** espone la REST API PostgREST e
-richiede che la chiamata arrivi da uno Sprite (identità Fly). Questa app gira su
-una macchina Fly, non su uno Sprite, quindi non può usarlo. Per questo il
-backend usa Postgres diretto con `pg`.
+The Sprites **Supabase Database** connector exposes the PostgREST REST API and
+requires the call to come from a Sprite (Fly identity). This app runs on
+a Fly machine, not on a Sprite, so it cannot use it. That is why the
+backend uses Postgres directly with `pg`.
 
-## Limiti
+## Limitations
 
-- Il pooler in transaction mode non conserva stato di sessione tra query; il
-  `search_path` è impostato a livello di ruolo.
-- Le tabelle sono TEXT/INTEGER/DOUBLE PRECISION, non tipi Postgres avanzati.
-- Non ci sono migrazioni numerate: lo schema è idempotente ma non versionato.
-- I test automatici usano SQLite; il backend Postgres va verificato con un test
-  di integrazione prima del deploy.
-- Il ruolo `outsiders_agent` non deve avere accesso ad altri schemi.
+- The pooler in transaction mode does not keep session state between queries; the
+  `search_path` is set at role level.
+- The tables are TEXT/INTEGER/DOUBLE PRECISION, not advanced Postgres types.
+- There are no numbered migrations: the schema is idempotent but not versioned.
+- The automated tests use SQLite; the Postgres backend must be verified with an integration
+  test before deploy.
+- The `outsiders_agent` role must not have access to other schemas.

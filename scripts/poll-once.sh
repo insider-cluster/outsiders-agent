@@ -1,16 +1,16 @@
 #!/bin/sh
-# Una chiamata di poll, eseguita dalla Fly Scheduled Machine "poll-cron".
+# One poll call, executed by the Fly Scheduled Machine "poll-cron".
 #
-# Gira dentro curlimages/curl, non dentro lo Sprite: l'unico compito è fare
-# POST su /internal/poll e uscire. Grazie al Task Sprites lo Sprite resta
-# acceso finché il poll non ha finito, anche se la macchina esce subito.
+# It runs inside curlimages/curl, not inside the Sprite: its only job is to
+# POST to /internal/poll and exit. Thanks to the Sprites Task, the Sprite stays
+# awake until the poll finishes, even if the machine exits immediately.
 #
-# Env richieste (impostate nella config della Machine, non nel repository):
+# Required env (set in the Machine config, not in the repository):
 #   SPRITE_URL   https://<sprite-url>
-#   POLL_SECRET  lo stesso valore del .env dello Sprite
+#   POLL_SECRET  the same value as the Sprite .env
 #
-# Exit 0 solo su 2xx: con restart policy "on-failure" un errore di rete o un
-# 5xx fa riprovare la macchina (max 3 tentativi) invece di passare in silenzio.
+# Exit 0 only on 2xx: with the "on-failure" restart policy, a network error or
+# a 5xx makes the machine retry (max 3 attempts) instead of failing silently.
 
 set -u
 

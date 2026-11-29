@@ -114,7 +114,7 @@ test("admin messages include the composed Telegram payload and delivery state", 
     };
     const message = body.messages.find((item) => item.event_id === signal.event_id);
     assert.ok(message);
-    assert.match(message.text, /Informazione, non consulenza finanziaria/);
+    assert.match(message.text, /Information, not financial advice/);
     assert.equal(message.deliveries[0]?.status, "sent");
     assert.equal(message.deliveries[0]?.message_id, "42");
   } finally {
@@ -193,7 +193,7 @@ test("admin purchase search is case-insensitive and accepts the API query", asyn
         ticker: "BETA",
         issuerName: "Beta Industries",
         ownerName: "Bob Jones",
-        role: "Consigliere",
+        role: "Director",
         tradeDate: "2026-11-19",
         filed: "2026-11-19",
       }),
@@ -201,7 +201,7 @@ test("admin purchase search is case-insensitive and accepts the API query", asyn
 
     assert.equal(db.searchPurchases("acme").length, 1);
     assert.equal(db.searchPurchases("ALICE").length, 1);
-    assert.equal(db.searchPurchases("consigliere").length, 1);
+    assert.equal(db.searchPurchases("director").length, 1);
     assert.equal(db.searchPurchases("100%").length, 0);
 
     const response = await app.request("/api/admin/purchases?q=alice", {

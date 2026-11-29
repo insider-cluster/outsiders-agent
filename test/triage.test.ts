@@ -66,7 +66,7 @@ function seedCandidate(
     ticker: `T${index}`,
     score,
     reason_codes: codes,
-    priority: score >= 70 ? "ALTA" : score >= 45 ? "MEDIA" : "BASSA",
+    priority: score >= 70 ? "HIGH" : score >= 45 ? "MEDIUM" : "LOW",
   });
   db.insertCandidate({
     event,
@@ -107,14 +107,14 @@ test("invalid model ids trigger the deterministic weighted fallback", async () =
     seedCandidate(db, 2, 50);
     seedCandidate(db, 3, 20);
     const llm = stubLlm({
-      selected: [{ candidate_id: "does-not-exist", expected_value: 90, reason: "inventato" }],
+      selected: [{ candidate_id: "does-not-exist", expected_value: 90, reason: "invented" }],
       rejected: [],
     });
     const result = await runTriage(db.pendingCandidates(20), deps(config, db, llm));
     assert.equal(result.fallback, true);
     assert.equal(result.selected.length, 2);
     assert.equal(result.rejected.length, 1);
-    assert.ok(result.selected.every((entry) => entry.reason === "fallback deterministico"));
+    assert.ok(result.selected.every((entry) => entry.reason === "deterministic fallback"));
   } finally {
     db.close();
   }
@@ -147,10 +147,10 @@ test("triage validates duplicates and applies the top K cap", async () => {
     const third = seedCandidate(db, 3, 60);
     const llm = stubLlm({
       selected: [
-        { candidate_id: first, expected_value: 90, reason: "primo" },
-        { candidate_id: first, expected_value: 90, reason: "duplicato" },
-        { candidate_id: second, expected_value: 80, reason: "secondo" },
-        { candidate_id: third, expected_value: 70, reason: "terzo oltre il tetto" },
+        { candidate_id: first, expected_value: 90, reason: "first" },
+        { candidate_id: first, expected_value: 90, reason: "duplicate" },
+        { candidate_id: second, expected_value: 80, reason: "second" },
+        { candidate_id: third, expected_value: 70, reason: "third above the cap" },
       ],
       rejected: [],
     });
@@ -158,7 +158,7 @@ test("triage validates duplicates and applies the top K cap", async () => {
     assert.equal(result.selected.length, 2);
     assert.equal(result.rejected.length, 1);
     assert.equal(result.rejected[0]?.candidateId, third);
-    assert.ok(result.rejected[0]?.reason.includes("tetto"));
+    assert.ok(result.rejected[0]?.reason.includes("cap"));
   } finally {
     db.close();
   }

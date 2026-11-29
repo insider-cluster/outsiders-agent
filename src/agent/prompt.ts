@@ -3,7 +3,7 @@
  *
  * The model only explains a signal that the deterministic rules already
  * accepted. It must not invent numbers, give investment advice, or produce a
- * price target. Output is Italian because it is published on the channel.
+ * price target. Output is English because it is published on the channel.
  */
 
 import type {
@@ -30,12 +30,12 @@ export const TASK_TAGS = {
 export function buildSystemPrompt(): string {
   return [
     TASK_TAGS.explain,
-    "Sei un analista che spiega segnali di acquisto di insider statunitensi.",
-    "Scrivi in italiano, in 2 o 3 frasi, tono sobrio e fattuale.",
-    "Usa solo i dati forniti: non inventare prezzi, date, nomi o motivazioni.",
-    "Non dare consigli di investimento, target di prezzo o previsioni.",
-    "Spiega perché il segnale è rilevante e cosa controllare nel documento SEC.",
-    "Non ripetere l'intero riepilogo: aggiungi contesto utile.",
+    "You are an analyst explaining US insider buying signals.",
+    "Write in English, in 2 or 3 sentences, with a sober and factual tone.",
+    "Use only the supplied data: do not invent prices, dates, names or reasons.",
+    "Do not give investment advice, price targets or forecasts.",
+    "Explain why the signal matters and what to check in the SEC filing.",
+    "Do not repeat the whole summary: add useful context.",
   ].join(" ");
 }
 
@@ -65,7 +65,7 @@ export function buildUserPrompt(input: PromptInput): string {
     sec_url: event.sec_url,
   };
   return [
-    "Spiega questo segnale in italiano, senza consigli operativi:",
+    "Explain this signal in English, without operational advice:",
     JSON.stringify(payload, null, 2),
   ].join("\n");
 }
@@ -86,12 +86,12 @@ export interface TriagePromptCandidate {
 export function buildTriageSystemPrompt(topK: number, maxScore: number): string {
   return [
     TASK_TAGS.triage,
-    "Sei il triage di un agente che segue acquisti insider statunitensi.",
-    `Scegli al massimo ${topK} candidati da approfondire, usando solo i dati forniti.`,
-    `La soglia deterministica di riferimento è ${maxScore}: non è un obbligo, ma un candidato sotto soglia va scelto solo con una motivazione esplicita.`,
-    "Non inventare candidati, ticker, numeri o notizie. Non dare consigli di investimento né target di prezzo.",
-    'Rispondi SOLO con JSON: {"selected":[{"candidate_id":"...","expected_value":0-100,"reason":"..."}],"rejected":[{"candidate_id":"...","reason":"..."}]}.',
-    "Ogni candidate_id deve esistere nella lista e comparire una sola volta.",
+    "You are the triage for an agent that tracks US insider buying.",
+    `Pick at most ${topK} candidates to investigate, using only the supplied data.`,
+    `The deterministic reference threshold is ${maxScore}: it is not mandatory, but a candidate below the threshold should be picked only with an explicit reason.`,
+    "Do not invent candidates, tickers, numbers or news. Do not give investment advice or price targets.",
+    'Reply ONLY with JSON: {"selected":[{"candidate_id":"...","expected_value":0-100,"reason":"..."}],"rejected":[{"candidate_id":"...","reason":"..."}]}.',
+    "Every candidate_id must exist in the list and appear exactly once.",
   ].join(" ");
 }
 
@@ -110,10 +110,10 @@ export interface QueryPromptInput {
 export function buildQuerySystemPrompt(): string {
   return [
     TASK_TAGS.queries,
-    "Genera fino a 3 query di ricerca web per verificare il contesto di un acquisto insider.",
-    "Ogni query deve stare sotto 120 caratteri, essere in inglese e citare ticker o emittente.",
-    "Non inventare URL, non inserire dati personali e non chiedere notizie generiche.",
-    'Rispondi SOLO con JSON: {"queries":["...","..."]}.',
+    "Generate up to 3 web search queries to verify the context of an insider purchase.",
+    "Each query must be under 120 characters, in English, and mention the ticker or issuer.",
+    "Do not invent URLs, do not include personal data and do not ask for generic news.",
+    'Reply ONLY with JSON: {"queries":["...","..."]}.',
   ].join(" ");
 }
 
@@ -132,11 +132,11 @@ export interface NewsPromptResult {
 export function buildNewsSystemPrompt(): string {
   return [
     TASK_TAGS.news,
-    "Sei un filtro di notizie per un segnale di acquisto insider.",
-    "Valuta SOLO i risultati forniti, usando esclusivamente il loro indice numerico.",
-    "Non inventare URL, titoli, date o fonti. Scarta ciò che non riguarda l'emittente o l'insider.",
-    "Massimo 3 risultati rilevanti. Non dare consigli di investimento.",
-    'Rispondi SOLO con JSON: {"relevant":[{"index":0,"relevance":0-100,"reason":"..."}],"dropped":[{"index":1,"reason":"..."}]}.',
+    "You are a news filter for an insider buying signal.",
+    "Evaluate ONLY the supplied results, using only their numeric index.",
+    "Do not invent URLs, titles, dates or sources. Discard anything unrelated to the issuer or insider.",
+    "At most 3 relevant results. Do not give investment advice.",
+    'Reply ONLY with JSON: {"relevant":[{"index":0,"relevance":0-100,"reason":"..."}],"dropped":[{"index":1,"reason":"..."}]}.',
   ].join(" ");
 }
 
@@ -173,11 +173,11 @@ export interface DecisionPromptInput {
 export function buildDecisionSystemPrompt(): string {
   return [
     TASK_TAGS.decision,
-    "Sei il decisore finale di un agente di intelligence su dati SEC pubblici.",
-    "Scegli alert, watchlist o silence. Alert significa consegna Telegram, watchlist solo monitoraggio, silence nessun segnale.",
-    "La motivazione deve essere in italiano, massimo 400 caratteri, e usare SOLO i dati forniti.",
-    "Non inventare numeri, notizie o cause. Non dare consigli di investimento, previsioni o target di prezzo.",
-    'Rispondi SOLO con JSON: {"action":"alert|watchlist|silence","priority":"ALTA|MEDIA|BASSA","confidence":0-100,"rationale":"..."}.',
+    "You are the final decision maker for an intelligence agent on public SEC data.",
+    "Choose alert, watchlist or silence. Alert means Telegram delivery, watchlist means monitoring only, silence means no signal.",
+    "The rationale must be in English, at most 400 characters, and use ONLY the supplied data.",
+    "Do not invent numbers, news or causes. Do not give investment advice, forecasts or price targets.",
+    'Reply ONLY with JSON: {"action":"alert|watchlist|silence","priority":"HIGH|MEDIUM|LOW","confidence":0-100,"rationale":"..."}.',
   ].join(" ");
 }
 

@@ -142,8 +142,8 @@ class MockLlm implements LlmClient {
 
   async explain(): Promise<string | null> {
     return (
-      "Il segnale nasce da acquisti dichiarati alla SEC: sono dati pubblici, " +
-      "non includono intenti e vanno verificati sul documento originale."
+      "The signal comes from purchases reported to the SEC: this is public data, " +
+      "it does not include intent and must be verified against the original filing."
     );
   }
 
@@ -172,13 +172,13 @@ class MockLlm implements LlmClient {
             0,
             Math.min(100, numberField(item, "weighted_score")),
           ),
-          reason: "mock: candidato migliore per punteggio ponderato",
+          reason: "mock: best candidate by weighted score",
         })),
         rejected: candidates
           .filter((item) => !selectedIds.has(stringField(item, "candidate_id")))
           .map((item) => ({
             candidate_id: stringField(item, "candidate_id"),
-            reason: "mock: fuori dal tetto di selezione",
+            reason: "mock: above the selection cap",
           })),
       };
     } else if (request.system.includes("[TASK:QUERIES]") && payload) {
@@ -199,7 +199,7 @@ class MockLlm implements LlmClient {
       const relevant = results.slice(0, 3).map((item, position) => ({
         index: numberField(item, "index"),
         relevance: Math.max(60, 92 - position * 8),
-        reason: "mock: titolo coerente con ticker o emittente",
+        reason: "mock: title matches the ticker or issuer",
       }));
       const relevantIndexes = new Set(relevant.map((item) => item.index));
       output = {
@@ -207,21 +207,21 @@ class MockLlm implements LlmClient {
         dropped: results
           .map((item) => numberField(item, "index"))
           .filter((index) => !relevantIndexes.has(index))
-          .map((index) => ({ index, reason: "mock: nessuna corrispondenza keyword" })),
+          .map((index) => ({ index, reason: "mock: no keyword match" })),
       };
     } else if (request.system.includes("[TASK:DECISION]") && payload) {
       const weighted = numberField(payload, "weighted_score");
       const base = numberField(payload, "base_score");
       const action = weighted >= 70 ? "alert" : weighted >= 45 ? "watchlist" : "silence";
-      const priority = weighted >= 70 ? "ALTA" : weighted >= 45 ? "MEDIA" : "BASSA";
+      const priority = weighted >= 70 ? "HIGH" : weighted >= 45 ? "MEDIUM" : "LOW";
       const confidence = action === "alert" ? 80 : action === "watchlist" ? 60 : 30;
       output = {
         action,
         priority,
         confidence,
         rationale:
-          `mock: punteggio base ${base}, ponderato ${weighted}. ` +
-          "Il giudizio usa solo i dati forniti e va verificato sul filing SEC.",
+          `mock: base score ${base}, weighted ${weighted}. ` +
+          "The judgement uses only the supplied data and must be verified against the SEC filing.",
       };
     }
 
@@ -351,14 +351,14 @@ class HttpClientLlm implements LlmClient {
       }
     }
     const firstError =
-      firstParsed === null ? "la risposta non contiene JSON valido" : "JSON non conforme allo schema";
+      firstParsed === null ? "the response does not contain valid JSON" : "JSON does not match the schema";
 
     const repairRequest: LlmRequest = {
       system: request.system,
       user:
         `${request.user}\n\n` +
-        `La risposta precedente non era valida (${firstError}). ` +
-        "Rispondi SOLO con un oggetto JSON conforme allo schema richiesto, senza testo, senza markdown.",
+        `The previous response was invalid (${firstError}). ` +
+        "Reply ONLY with a JSON object that matches the required schema, without prose and without markdown.",
     };
     const second = await this.chat(repairRequest, maxTokens, timeoutMs);
     const secondParsed = parseJsonCandidate(second);

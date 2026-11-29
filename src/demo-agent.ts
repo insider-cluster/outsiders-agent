@@ -54,13 +54,13 @@ const DEMO_INPUTS: DemoCandidateInput[] = [
     totalValue: 900_000,
     reasonCodes: ["cluster", "top_role", "first_buy_12m"],
     reasons: [
-      "cluster di 3 insider in acquisto negli ultimi 5 giorni",
-      "primo acquisto da almeno 12 mesi",
-      "compra il vertice dell'azienda",
+      "cluster of 3 insiders buying in the last 5 days",
+      "first purchase in at least 12 months",
+      "company leadership is buying",
     ],
     members: [
       { ownerCik: "0007654321", ownerName: "Jane Q. Doe", role: "Chief Executive Officer", value: 300_000 },
-      { ownerCik: "0007654322", ownerName: "Marco Rossi", role: "Consigliere", value: 300_000 },
+      { ownerCik: "0007654322", ownerName: "Marco Rossi", role: "Director", value: 300_000 },
       { ownerCik: "0007654323", ownerName: "Lin Chen", role: "Chief Financial Officer", value: 300_000 },
     ],
     accession: "0001-26-000001",
@@ -74,9 +74,9 @@ const DEMO_INPUTS: DemoCandidateInput[] = [
     totalValue: 1_200_000,
     reasonCodes: ["single_big", "top_role", "big_trade"],
     reasons: [
-      "acquisto singolo da 1,2 mln $ di un insider rilevante",
-      "compra il vertice dell'azienda",
-      "acquisto oltre 1 milione di dollari",
+      "single purchase of $1.2M by a relevant insider",
+      "company leadership is buying",
+      "purchase above $1 million",
     ],
     members: [
       { ownerCik: "0007654330", ownerName: "Paolo Bianchi", role: "Chief Financial Officer", value: 1_200_000 },
@@ -92,12 +92,12 @@ const DEMO_INPUTS: DemoCandidateInput[] = [
     totalValue: 650_000,
     reasonCodes: ["cluster", "big_trade"],
     reasons: [
-      "cluster di 2 insider in acquisto negli ultimi 5 giorni",
-      "acquisto oltre 1 milione di dollari",
+      "cluster of 2 insiders buying in the last 5 days",
+      "purchase above $1 million",
     ],
     members: [
-      { ownerCik: "0007654340", ownerName: "Sara Conti", role: "Direttore", value: 400_000 },
-      { ownerCik: "0007654341", ownerName: "Elena Fabbri", role: "Consigliere", value: 250_000 },
+      { ownerCik: "0007654340", ownerName: "Sara Conti", role: "Director", value: 400_000 },
+      { ownerCik: "0007654341", ownerName: "Elena Fabbri", role: "Director", value: 250_000 },
     ],
     accession: "0001-26-000005",
   },
@@ -109,7 +109,7 @@ const DEMO_INPUTS: DemoCandidateInput[] = [
     baseScore: 38,
     totalValue: 400_000,
     reasonCodes: ["single_big"],
-    reasons: ["acquisto singolo da 400k $ di un insider rilevante"],
+    reasons: ["single purchase of $400k by a relevant insider"],
     members: [
       { ownerCik: "0007654350", ownerName: "David Kim", role: "Director", value: 400_000 },
     ],
@@ -123,7 +123,7 @@ const DEMO_INPUTS: DemoCandidateInput[] = [
     baseScore: 20,
     totalValue: 120_000,
     reasonCodes: ["single_big"],
-    reasons: ["acquisto singolo da 120k $ di un insider rilevante"],
+    reasons: ["single purchase of $120k by a relevant insider"],
     members: [
       { ownerCik: "0007654360", ownerName: "Anna Verdi", role: "Director", value: 120_000 },
     ],
@@ -173,11 +173,11 @@ export function demoSignalEvent(input: DemoCandidateInput, now: Date): SignalEve
     reasons: input.reasons,
     reason_codes: input.reasonCodes,
     score: input.baseScore,
-    priority: input.baseScore >= 70 ? "ALTA" : input.baseScore >= 45 ? "MEDIA" : "BASSA",
+    priority: input.baseScore >= 70 ? "HIGH" : input.baseScore >= 45 ? "MEDIUM" : "LOW",
     title: `$${input.ticker} · ${input.issuer}`,
     summary:
-      `${input.members.length} insider di ${input.issuer} hanno comprato azioni per ` +
-      `${input.totalValue.toLocaleString("it-IT")} USD.`,
+      `${input.members.length} insider${input.members.length === 1 ? "" : "s"} at ${input.issuer} bought shares for ` +
+      `${input.totalValue.toLocaleString("en-US")} USD.`,
     accession: input.accession,
     sec_url: secUrlFor(input.issuerCik, input.accession),
   };
@@ -402,10 +402,10 @@ async function main(): Promise<void> {
   });
   const { result } = run;
   try {
-    console.log("Outsiders agent · demo flusso decisionale · MOCK_MODE=true");
-    console.log("Dati sintetici, nessuna chiamata di rete.");
+    console.log("Outsiders agent · decision pipeline demo · MOCK_MODE=true");
+    console.log("Synthetic data, no network calls.");
     console.log("");
-    console.log("1) Candidati in ingresso");
+    console.log("1) Incoming candidates");
     console.log("-".repeat(78));
     for (const candidate of result.candidates) console.log(formatCandidateRow(candidate));
     console.log("");
@@ -413,18 +413,18 @@ async function main(): Promise<void> {
     console.log("2) Triage");
     console.log("-".repeat(78));
     console.log(
-      `considerati ${result.triage.considered} · selezionati ${result.triage.selected} · ` +
-        `scartati ${result.triage.rejected} · fallback=${result.triage.fallback}`,
+      `considered ${result.triage.considered} · selected ${result.triage.selected} · ` +
+        `rejected ${result.triage.rejected} · fallback=${result.triage.fallback}`,
     );
     for (const outcome of result.triage.outcomes) {
       console.log(
-        `${outcome.selected ? "SELEZIONATO" : "SCARTATO   "} ${outcome.ticker} ` +
+        `${outcome.selected ? "SELECTED" : "REJECTED"} ${outcome.ticker} ` +
           `(${outcome.triageReason})`,
       );
     }
     console.log("");
 
-    console.log("3) Query e notizie");
+    console.log("3) Queries and news");
     console.log("-".repeat(78));
     for (const outcome of result.triage.outcomes.filter((item) => item.selected)) {
       console.log(`${outcome.ticker} query: ${outcome.queries.join(" | ")}`);
@@ -437,43 +437,43 @@ async function main(): Promise<void> {
     }
     console.log("");
 
-    console.log("4) Decisioni finali");
+    console.log("4) Final decisions");
     console.log("-".repeat(78));
     console.log(formatDecisionTable(result.decisions));
     console.log("");
 
-    console.log("5) Rendimenti simulati (orizzonte 20 giorni)");
+    console.log("5) Simulated returns (20-day horizon)");
     console.log("-".repeat(78));
     console.log(
-      `positivo ${result.evals.positive.ticker} excess ` +
+      `positive ${result.evals.positive.ticker} excess ` +
         `${((result.evals.positive.excessPct ?? 0) * 100).toFixed(1)}%`,
     );
     console.log(
-      `negativo ${result.evals.negative.ticker} excess ` +
+      `negative ${result.evals.negative.ticker} excess ` +
         `${((result.evals.negative.excessPct ?? 0) * 100).toFixed(1)}%`,
     );
     console.log("");
 
-    console.log("6) Pesi prima/dopo");
+    console.log("6) Weights before/after");
     console.log("-".repeat(78));
-    console.log("prima:");
+    console.log("before:");
     console.log(formatWeightTable(result.weightsBefore));
-    console.log("dopo:");
+    console.log("after:");
     console.log(formatWeightTable(result.weightsAfter));
     console.log(
-      `applicati ${result.feedback.applied} feedback, codici aggiornati ${result.feedback.updatedCodes}`,
+      `applied ${result.feedback.applied} feedback, updated codes ${result.feedback.updatedCodes}`,
     );
     console.log("");
 
-    console.log("7) Secondo giro");
+    console.log("7) Second round");
     console.log("-".repeat(78));
     console.log(
-      `segnali ${result.secondRound.before} -> ${result.secondRound.after} · ` +
+      `signals ${result.secondRound.before} -> ${result.secondRound.after} · ` +
         `pending ${result.secondRound.pending} · ` +
-        `reinserimento stesso event_id: ${result.secondRound.duplicateInsert ? "DUPLICATO" : "ignorato"}`,
+        `same event_id reinserted: ${result.secondRound.duplicateInsert ? "DUPLICATE" : "ignored"}`,
     );
     console.log(
-      `decisioni ${result.secondRound.decisionsBefore} -> ${result.secondRound.decisionsAfter}`,
+      `decisions ${result.secondRound.decisionsBefore} -> ${result.secondRound.decisionsAfter}`,
     );
     console.log("");
     console.log("API: GET /api/decisions?stage=final · GET /api/weights · POST /api/feedback/apply");
