@@ -321,6 +321,8 @@ function buildConfig(env: Parsed): AppConfig {
       allowedChatIds: env.TELEGRAM_ALLOWED_CHAT_IDS.split(",")
         .map((value) => value.trim())
         .filter(Boolean),
+      webhookSecret: env.TELEGRAM_WEBHOOK_SECRET,
+      webhookUrl: trimSlash(env.TELEGRAM_WEBHOOK_URL),
     },
     llm: {
       provider: env.LLM_PROVIDER,

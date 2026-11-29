@@ -74,7 +74,13 @@ test("mock delivery is deduplicated per event", async () => {
   const db = new OutsidersDb(":memory:");
   try {
     const channel = new TelegramChannel({
-      config: { botToken: "", chatId: "@test", gatewayUrl: "" },
+      config: {
+        botToken: "",
+        chatId: "@test",
+        gatewayUrl: "",
+        webhookSecret: "",
+        webhookUrl: "",
+      },
       db,
       mockMode: true,
       logger: createLogger("error"),

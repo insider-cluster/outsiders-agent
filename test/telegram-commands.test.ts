@@ -17,6 +17,8 @@ function setup() {
     TELEGRAM_BOT_TOKEN: "test-token",
     TELEGRAM_CHAT_ID: "123",
     TELEGRAM_ALLOWED_CHAT_IDS: "123",
+    TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
+    PUBLIC_BASE_URL: "https://example.test",
     LOG_LEVEL: "error",
   });
   const logger = createLogger("error");
@@ -24,7 +26,10 @@ function setup() {
   const llm = createLlm(config, logger);
   const connectors = createConnectors({ config, db, logger });
   const sent: string[] = [];
+  const calls: string[] = [];
+  const pollReasons: string[] = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    calls.push(String(input));
     if (String(input).includes("/sendMessage")) {
       const body = JSON.parse(String(init?.body)) as { text?: string };
       if (body.text) sent.push(body.text);
@@ -45,10 +50,14 @@ function setup() {
       polls: 7,
       last_error: null,
     }),
+    triggerPoll: async (reason) => {
+      pollReasons.push(reason);
+      return { accepted: true, reason: "started" };
+    },
     logger,
     fetchImpl,
   });
-  return { config, db, bot, sent };
+  return { config, db, bot, sent, calls, pollReasons };
 }
 
 function update(text: string, chatId = 123): TelegramUpdate {
@@ -113,6 +122,18 @@ test("telegram ignores commands from an unauthorized chat", async () => {
   try {
     await bot.handleUpdate(update("/help", 999));
     assert.equal(sent.length, 0);
+  } finally {
+    db.close();
+  }
+});
+
+test("telegram /check_now triggers an asynchronous poll", async () => {
+  const { db, bot, sent, pollReasons } = setup();
+  try {
+    await bot.handleUpdate(update("/check_now"));
+    assert.equal(sent.length, 1);
+    assert.ok(sent[0]?.includes("Poll avviato"));
+    assert.deepEqual(pollReasons, ["telegram"]);
   } finally {
     db.close();
   }

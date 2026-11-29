@@ -14,6 +14,7 @@ import type { SchedulerStatus } from "../agent/loop.ts";
 import type { FetchLike } from "../http.ts";
 import { readJson } from "../http.ts";
 import type { Logger } from "../logger.ts";
+import { SpriteTaskHold } from "../sprite/task-hold.ts";
 import { escapeHtml, splitMessage } from "./telegram.ts";
 
 export interface TelegramCommandDeps {
@@ -22,6 +23,7 @@ export interface TelegramCommandDeps {
   llm: LlmClient;
   connectors: ConnectorSet;
   scheduler: () => SchedulerStatus;
+  triggerPoll?: (reason: "telegram") => Promise<{ accepted: boolean; reason: string }>;
   logger: Logger;
   startedAt?: number;
   fetchImpl?: FetchLike;
@@ -54,6 +56,7 @@ const COMMANDS: BotCommand[] = [
   { command: "candidates", description: "Ultimi candidati e stato" },
   { command: "weights", description: "Pesi delle motivazioni" },
   { command: "config", description: "Soglie correnti di detection e decisione" },
+  { command: "check_now", description: "Avvia subito un poll" },
   { command: "ping", description: "Verifica che il bot sia vivo" },
   { command: "help", description: "Elenco dei comandi" },
 ];
@@ -90,6 +93,10 @@ export class TelegramCommands {
   private readonly llm: LlmClient;
   private readonly connectors: ConnectorSet;
   private readonly scheduler: () => SchedulerStatus;
+  private readonly triggerPoll?: (reason: "telegram") => Promise<{
+    accepted: boolean;
+    reason: string;
+  }>;
   private readonly logger: Logger;
   private readonly startedAt: number;
   private readonly fetchImpl: FetchLike;
@@ -102,6 +109,7 @@ export class TelegramCommands {
     this.llm = deps.llm;
     this.connectors = deps.connectors;
     this.scheduler = deps.scheduler;
+    this.triggerPoll = deps.triggerPoll;
     this.logger = deps.logger.child("telegram-commands");
     this.startedAt = deps.startedAt ?? Date.now();
     this.fetchImpl = deps.fetchImpl ?? fetch;
@@ -133,14 +141,68 @@ export class TelegramCommands {
       return;
     }
     await this.setCommands();
+
+    const webhookUrl =
+      this.config.telegram.webhookUrl ||
+      (this.config.jobs.publicBaseUrl
+        ? `${this.config.jobs.publicBaseUrl}/telegram/webhook`
+        : "");
+    if (webhookUrl) {
+      const registered = await this.registerWebhook(webhookUrl);
+      if (registered) {
+        this.logger.info("telegram webhook registered from env", { url: webhookUrl });
+        return;
+      }
+      this.logger.warn("telegram webhook registration failed, falling back to long polling");
+    }
+
     await this.initOffset();
+    this.startPolling();
+  }
+
+  stop(): void {
+    this.running = false;
+  }
+
+  private startPolling(): void {
+    if (this.running) return;
     this.running = true;
     void this.loop();
     this.logger.info("telegram commands started", { commands: COMMANDS.length });
   }
 
-  stop(): void {
-    this.running = false;
+  private async registerWebhook(url: string): Promise<boolean> {
+    if (!/^https:\/\//i.test(url)) {
+      this.logger.warn("telegram webhook URL must use HTTPS", { url });
+      return false;
+    }
+    const secret = this.config.telegram.webhookSecret;
+    if (!secret) {
+      this.logger.warn("telegram webhook secret is not configured");
+      return false;
+    }
+    try {
+      const response = await this.fetchImpl(this.endpoint("setWebhook"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url,
+          secret_token: secret,
+          allowed_updates: ["message"],
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = await readJson<TelegramResponse<true>>(response);
+      if (!response.ok || body.ok !== true) {
+        throw new Error(body.description ?? `HTTP ${response.status}`);
+      }
+      return true;
+    } catch (error) {
+      this.logger.warn("telegram webhook registration failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
   }
 
   private async setCommands(): Promise<void> {
@@ -220,6 +282,8 @@ export class TelegramCommands {
     const command = (rawCommand ?? "").replace(/@.*$/, "").toLowerCase();
     this.logger.info("telegram command", { command, chat_id: chat });
 
+    const hold = new SpriteTaskHold(this.logger, "2m", "outsiders-agent-command");
+    await hold.acquire();
     try {
       const reply = await this.reply(command, args);
       await this.send(chat, reply);
@@ -229,11 +293,14 @@ export class TelegramCommands {
         error: error instanceof Error ? error.message : String(error),
       });
       await this.send(chat, "Errore durante il comando. Riprova tra poco.");
+    } finally {
+      await hold.release();
     }
   }
 
   private async reply(command: string, args: readonly string[]): Promise<string> {
-    switch (command) {
+    const normalized = command.replace(/-/g, "_");
+    switch (normalized) {
       case "/start":
       case "/help":
         return this.help();
@@ -253,9 +320,19 @@ export class TelegramCommands {
         return this.weights();
       case "/config":
         return this.configText();
+      case "/check_now":
+        return this.checkNow();
       default:
         return "Comando non riconosciuto. Usa /help per l'elenco.";
     }
+  }
+
+  private async checkNow(): Promise<string> {
+    if (!this.triggerPoll) return "Polling manuale non configurato.";
+    const result = await this.triggerPoll("telegram");
+    return result.accepted
+      ? "Poll avviato in background."
+      : `Poll non avviato: ${result.reason}.`;
   }
 
   private help(): string {
@@ -379,20 +456,31 @@ export class TelegramCommands {
 
   private async send(chatId: string, html: string): Promise<void> {
     for (const chunk of splitMessage(html)) {
-      const response = await this.fetchImpl(this.endpoint("sendMessage"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: chunk,
-          parse_mode: "HTML",
-          disable_web_page_preview: true,
-        }),
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!response.ok) {
-        throw new Error(`Telegram sendMessage HTTP ${response.status}`);
+      let lastError: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const response = await this.fetchImpl(this.endpoint("sendMessage"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              chat_id: chatId,
+              text: chunk,
+              parse_mode: "HTML",
+              disable_web_page_preview: true,
+            }),
+            signal: AbortSignal.timeout(30_000),
+          });
+          if (!response.ok) {
+            throw new Error(`Telegram sendMessage HTTP ${response.status}`);
+          }
+          lastError = null;
+          break;
+        } catch (error) {
+          lastError = error;
+          if (attempt === 0) await sleep(500);
+        }
       }
+      if (lastError) throw lastError;
     }
   }
 }

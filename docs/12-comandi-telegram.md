@@ -16,6 +16,7 @@ I comandi usano long polling (`getUpdates`), quindi non serve un webhook.
 | `/candidates [n]` | ultimi candidati e stato |
 | `/weights` | pesi correnti delle motivazioni e campioni |
 | `/config` | soglie correnti di detection e decisione |
+| `/check_now` | avvia subito un poll asincrono |
 | `/ping` | uptime e modalità mock/live |
 
 Esempi:
@@ -34,6 +35,24 @@ compare subito, riavvia l'app o attendi qualche secondo.
 
 Il menu è **globale** per il bot: se lo stesso bot viene usato in altre chat,
 vedranno l'elenco ma i comandi risponderanno solo alle chat autorizzate.
+
+## Webhook
+
+Il webhook è configurato da variabili d'ambiente e viene registrato
+automaticamente all'avvio dell'app. Non ci sono comandi Telegram per
+attivarlo o disattivarlo.
+
+```env
+TELEGRAM_WEBHOOK_URL=https://<sprite-url>/telegram/webhook
+TELEGRAM_WEBHOOK_SECRET=<secret>
+TELEGRAM_ALLOWED_CHAT_IDS=<chat id>
+```
+
+Se `TELEGRAM_WEBHOOK_URL` è presente, l'app usa il webhook e non avvia il long
+polling. Se manca, usa il long polling come fallback.
+
+`/check_now` usa lo stesso meccanismo asincrono: risponde subito e il poll
+continua in background con un Task Sprites che tiene acceso lo Sprite.
 
 ## Configurazione
 
@@ -62,15 +81,18 @@ preferisci non esporla.
 
 ## Webhook
 
-L'app usa long polling. Se sul bot è impostato un webhook, `getUpdates`
-restituisce `409 Conflict`. In quel caso:
+L'app usa long polling oppure webhook.
+
+Se sul bot è impostato un webhook, `getUpdates` restituisce `409 Conflict`.
+In quel caso:
 
 ```bash
 curl -X POST "https://api.telegram.org/bot<TOKEN>/deleteWebhook"
 ```
 
-oppure configura il webhook e sostituisci il polling con una route dedicata.
-Per questa app il polling è più semplice e non richiede URL pubblici aggiuntivi.
+Il webhook non si gestisce da Telegram: si configura con
+`TELEGRAM_WEBHOOK_URL` e `TELEGRAM_WEBHOOK_SECRET` e viene registrato
+automaticamente all'avvio.
 
 ## Sicurezza
 
