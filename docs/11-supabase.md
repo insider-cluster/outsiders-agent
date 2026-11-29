@@ -9,52 +9,58 @@ backend is selected by `src/db-factory.ts`:
 
 ## Why Postgres
 
-SQLite on Fly requires a single machine and a persistent volume. With Supabase
-Postgres the database is managed, persistent and reachable from multiple processes.
-This solves the volume problem, but **not** duplicate polling: two
-agent instances would still perform two EDGAR polls. For multiple instances you need a
-distributed lock (for example a Postgres advisory lock) or a single poller.
+A Sprite keeps its filesystem between pauses, so SQLite survives restarts. It is
+still tied to that single machine, while several processes cannot share the same
+file safely. With Supabase Postgres the database is managed, persistent and
+reachable from multiple processes.
+
+This solves the storage and sharing problem, but **not** duplicate polling: two
+agent instances would still perform two EDGAR polls. For multiple instances you
+need a distributed lock (for example a Postgres advisory lock) or a single
+poller.
 
 ## Project and schema
 
-Current configuration:
+Current deployment:
 
 ```text
-project:  promemoria (eu-west-1)
+region:   eu-west-1
 schema:   outsiders_agent
-role:     outsiders_agent
+role:     outsiders_agent (dedicated login role)
 host:     aws-0-eu-west-1.pooler.supabase.com:6543
 database: postgres
 ```
 
-The role is limited to the `outsiders_agent` schema. It does not use the service role key
-and does not touch the `public` schema or the tables of other projects.
+The deployment does not use the service role key. The login role can create
+objects only in `outsiders_agent` and has no `CREATE` privilege on `public`, so
+it cannot modify tables owned by other schemas.
 
 The tables are created idempotently at startup by `src/db-pg.ts`:
 
 ```text
 purchases, signals, seen_filings, deliveries, evals,
-correlation_state, candidates, news_items, agent_decisions,
-weights, weight_history, feedback_applied
+correlation_state, app_state, candidates, news_items,
+agent_decisions, weights, weight_history, feedback_applied
 ```
 
 ## Connection
 
-The string goes in the Fly secret `/ .env`:
+The string lives in the Sprite's `.env`, with `600` permissions:
 
 ```env
 DATABASE_URL=postgresql://outsiders_agent.<project-ref>:<password>@aws-0-eu-west-1.pooler.supabase.com:6543/postgres
 ```
 
-On Fly:
+Edit it on the Sprite:
 
 ```bash
-fly secrets set DATABASE_URL="postgresql://..." -a outsiders-agent
+sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && chmod 600 .env'
+sprite file edit outsiders-agent:/home/sprite/outsiders-agent/.env
 ```
 
-The Supabase pooler uses transaction mode. The role has
-`search_path=outsiders_agent,public`, so queries can use unqualified names.
-Alternatively you can qualify the tables as
+The Supabase pooler uses transaction mode. The client sets
+`search_path=outsiders_agent,public` in the connection options, so queries can
+use unqualified names. Alternatively you can qualify the tables as
 `outsiders_agent.candidates`.
 
 ## Code
@@ -72,9 +78,8 @@ dedicated client from the pool.
 
 ## Data migration
 
-As of the date of this document production was still on ephemeral SQLite,
-so there is no history to import. If in the future you need to migrate a
-SQLite database:
+Production already runs on Supabase Postgres. A legacy SQLite database can be
+migrated if needed:
 
 1. export the rows with `sqlite3 data/outsiders.db ".dump"`;
 2. import them into the Postgres tables respecting the primary keys;
@@ -83,17 +88,18 @@ SQLite database:
 
 ## Sprites Supabase connector
 
-The Sprites **Supabase Database** connector exposes the PostgREST REST API and
-requires the call to come from a Sprite (Fly identity). This app runs on
-a Fly machine, not on a Sprite, so it cannot use it. That is why the
-backend uses Postgres directly with `pg`.
+The Sprites **Supabase Database** connector exposes the PostgREST REST API. This
+app does not use it: it needs direct SQL transactions, a schema-scoped login role
+and the same queries in mock and production. It connects with `pg` instead.
 
 ## Limitations
 
 - The pooler in transaction mode does not keep session state between queries; the
-  `search_path` is set at role level.
+  `search_path` is set on every connection.
 - The tables are TEXT/INTEGER/DOUBLE PRECISION, not advanced Postgres types.
 - There are no numbered migrations: the schema is idempotent but not versioned.
-- The automated tests use SQLite; the Postgres backend must be verified with an integration
-  test before deploy.
+- TLS to the pooler is encrypted, but certificate validation is disabled
+  (`rejectUnauthorized: false`).
+- The automated tests use SQLite; the Postgres backend must be verified with an
+  integration test before deploy.
 - The `outsiders_agent` role must not have access to other schemas.
