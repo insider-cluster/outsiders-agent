@@ -28,7 +28,7 @@ import type {
 } from "./db.ts";
 import type { AgentDb } from "./db-interface.ts";
 import type { Logger } from "./logger.ts";
-import { REASON_CODES } from "./rules/types.ts";
+import { normalizePriority, REASON_CODES } from "./rules/types.ts";
 import type {
   CandidateStatus,
   CorrelationState,
@@ -548,6 +548,7 @@ export class PostgresDb implements AgentDb {
   private mapSignal(row: Row, delivered: Set<string>): SignalEvent {
     const event = JSON.parse(str(row["payload"])) as SignalEvent;
     const status = str(row["status"] || "alert");
+    event.priority = normalizePriority(String(event.priority ?? ""));
     event.status = status === "watchlist" ? "watchlist" : "alert";
     event.delivered = delivered.has(event.event_id);
     return event;
@@ -821,6 +822,7 @@ export class PostgresDb implements AgentDb {
 
   private mapCandidate(row: Row): CandidateRow {
     const event = JSON.parse(str(row["payload"])) as SignalEvent;
+    event.priority = normalizePriority(String(event.priority ?? ""));
     let codes: ReasonCode[] = [];
     try {
       const parsed = JSON.parse(str(row["reason_codes"] || "[]")) as unknown;
@@ -1050,7 +1052,7 @@ export class PostgresDb implements AgentDb {
         eventId: str(row["event_id"]),
         stage: str(row["stage"]) as AgentDecisionInput["stage"],
         action: str(row["action"]),
-        priority: str(row["priority"]),
+        priority: normalizePriority(str(row["priority"])),
         confidence: num(row["confidence"]),
         rationale: str(row["rationale"]),
         model: str(row["model"]),

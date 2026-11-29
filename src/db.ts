@@ -17,7 +17,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { REASON_CODES } from "./rules/types.ts";
+import { normalizePriority, REASON_CODES } from "./rules/types.ts";
 import type {
   CandidateStatus,
   CorrelationState,
@@ -601,6 +601,7 @@ export class OutsidersDb {
   private mapSignal(row: Row, delivered: Set<string>): SignalEvent {
     const event = JSON.parse(String(row["payload"])) as SignalEvent;
     const status = String(row["status"] ?? "alert");
+    event.priority = normalizePriority(String(event.priority ?? ""));
     event.status = status === "watchlist" ? "watchlist" : "alert";
     event.delivered = delivered.has(event.event_id);
     return event;
@@ -863,6 +864,7 @@ export class OutsidersDb {
 
   private mapCandidate(row: Row): CandidateRow {
     const event = JSON.parse(String(row["payload"])) as SignalEvent;
+    event.priority = normalizePriority(String(event.priority ?? ""));
     let codes: ReasonCode[] = [];
     try {
       const parsed = JSON.parse(String(row["reason_codes"] ?? "[]")) as unknown;
@@ -1093,7 +1095,7 @@ export class OutsidersDb {
         eventId: String(row["event_id"]),
         stage: String(row["stage"]) as AgentDecisionInput["stage"],
         action: String(row["action"]),
-        priority: String(row["priority"]),
+        priority: normalizePriority(String(row["priority"])),
         confidence: Number(row["confidence"] ?? 0),
         rationale: String(row["rationale"] ?? ""),
         model: String(row["model"] ?? ""),

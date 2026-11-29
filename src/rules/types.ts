@@ -9,6 +9,23 @@ export type SignalKind = "cluster_usa" | "single_usa";
 export type Priority = "HIGH" | "MEDIUM" | "LOW";
 
 /**
+ * Map legacy Italian priority values to the current English enum. Rows written
+ * before the translation may still carry the old labels.
+ */
+export function normalizePriority(value: string): Priority {
+  switch (value) {
+    case "ALTA":
+      return "HIGH";
+    case "MEDIA":
+      return "MEDIUM";
+    case "BASSA":
+      return "LOW";
+    default:
+      return value as Priority;
+  }
+}
+
+/**
  * Stable reason codes used for transparent weighting. The human-readable
  * reason strings shown to users stay unchanged: these codes are an internal index.
  */
