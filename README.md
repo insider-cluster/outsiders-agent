@@ -34,9 +34,11 @@ come aggiornare i pesi. Ogni output del modello è JSON validato con Zod; se il
 modello manca o sbaglia, entra il fallback deterministico. Il dettaglio è in
 [`docs/10-agente-decisionale.md`](docs/10-agente-decisionale.md).
 
-La status page è volutamente minima e read-only. La decisione di consegnare su
-Telegram invece di costruire una PWA è documentata in
-[`docs/02-scelte-tecniche.md`](docs/02-scelte-tecniche.md).
+La status page pubblica è volutamente minima e read-only. La console operativa
+`/admin`, protetta da HTTP Basic, spiega perché un ciclo non ha prodotto trigger,
+mostra i messaggi composti e permette di rieseguire la cattura su un intervallo
+di date SEC. La decisione di consegnare su Telegram invece di costruire una PWA
+è documentata in [`docs/02-scelte-tecniche.md`](docs/02-scelte-tecniche.md).
 
 ## Demo in due minuti
 
@@ -61,10 +63,154 @@ curl http://localhost:3000/api/weights
 La status page mostra i segnali, le decisioni dell'agente, lo stato dei
 connettori e si aggiorna in tempo reale via SSE su `/api/events`.
 
+Per la console operativa imposta `ADMIN_USER` e `ADMIN_PASSWORD` nel `.env`, poi
+apri `http://localhost:3000/admin`: il browser chiede le credenziali. Se
+`ADMIN_PASSWORD` è vuota, `/admin` e `/api/admin/*` rispondono `503`.
+
 Verifica completa, con typecheck, test, build, avvio su una porta libera e curl:
 
 ```bash
 bash scripts/smoke.sh
+```
+
+## Setup
+
+Tre percorsi: demo locale, deployment sullo Sprite, trigger orario su Fly.
+
+### 1. Locale, modalità mock
+
+Requisiti: Node 24 o superiore. Nessuna chiave, nessun database esterno.
+
+```bash
+node --version          # >= 24
+npm ci
+npm run typecheck
+npm test
+npm run dev             # http://localhost:3000
+```
+
+Non serve `.env`: `MOCK_MODE` vale `true` e nessun connettore viene chiamato.
+Per provare la console `/admin` basta aggiungere `ADMIN_USER` e
+`ADMIN_PASSWORD` al `.env`.
+
+### 2. Reale sullo Sprite
+
+La procedura completa è in [`docs/05-deploy-sprite.md`](docs/05-deploy-sprite.md).
+Il minimo:
+
+```bash
+cp .env.example .env
+chmod 600 .env
+# MOCK_MODE=false, SEC_USER_AGENT, DATABASE_URL, chiavi dei connettori
+
+npm run typecheck && npm test && npm run build
+tar -czf /tmp/outsiders-agent.tgz \
+  --exclude=.env --exclude=.git --exclude=node_modules \
+  --exclude=dist --exclude=data .
+sprite file push /tmp/outsiders-agent.tgz /home/sprite/outsiders-agent.tgz
+sprite exec --no-stdin -- bash -c \
+  'tar -xzf /home/sprite/outsiders-agent.tgz -C /home/sprite/outsiders-agent &&
+   cd /home/sprite/outsiders-agent && npm ci && npm run build'
+sprite exec --no-stdin -- sprite-env services restart outsiders-agent
+```
+
+Lo Sprite va in pausa fra un trigger e l'altro. Il processo resta acceso solo
+durante il lavoro, grazie al Task API (`src/sprite/task-hold.ts`). Per questo lo
+scheduler interno va spento e il poll arriva da fuori:
+
+| Variabile | Valore | Perché |
+|---|---|---|
+| `SCHEDULER_ENABLED` | `false` | nessun `setInterval` interno |
+| `EVAL_ON_POLL` | `false` | l'eval ha il suo endpoint |
+| `POLL_SECRET` | segreto lungo | auth di `/internal/poll` e `/internal/eval` |
+| `EDGAR_MAX_DOCUMENTS_PER_POLL` | `200` | documenti per giro |
+| `EDGAR_MAX_PAGES` | `10` | pagine Atom, fino a 1000 voci |
+| `EVAL_BATCH_SIZE` | `50` | segnali per eval |
+
+`SCHEDULER_ENABLED=true` ha senso solo se l'app gira su una macchina sempre
+accesa, non su uno Sprite che dorme.
+
+### 3. Telegram
+
+```env
+TELEGRAM_BOT_TOKEN=<token>
+TELEGRAM_CHAT_ID=<chat id>
+TELEGRAM_ALLOWED_CHAT_IDS=<chat id>
+TELEGRAM_WEBHOOK_URL=https://<sprite-url>/telegram/webhook
+TELEGRAM_WEBHOOK_SECRET=<segreto>
+```
+
+Se `TELEGRAM_WEBHOOK_URL` è presente, all'avvio l'app registra il webhook e non
+avvia il long polling. Il webhook tiene sveglio lo Sprite quando arriva un
+comando. Comandi disponibili: `/status`, `/signals`, `/watchlist`,
+`/decisions`, `/candidates`, `/weights`, `/config`, `/check_now`, `/ping`,
+`/help`.
+
+### 4. Trigger orario su Fly
+
+La schedulazione **non sta nel `fly.toml`**: `fly.toml` descrive l'app, non le
+macchine. La schedule è un campo della Machine e si imposta via CLI o API.
+
+```bash
+fly machine run curlimages/curl:8.10.1 \
+  -a <app> -r fra -n poll-cron \
+  --schedule hourly \
+  -e SPRITE_URL="https://<sprite-url>" \
+  -e POLL_SECRET="<POLL_SECRET>" \
+  --vm-memory 256 --vm-cpus 1 --vm-cpu-kind shared \
+  --entrypoint /bin/sh \
+  -- -c 'code=$(curl -sS -m 60 -o /dev/null -w "%{http_code}" \
+        -X POST "$SPRITE_URL/internal/poll" \
+        -H "Authorization: Bearer $POLL_SECRET" 2>/dev/null) || code=err
+      echo "poll http=$code at $(date -u +%H:%M:%SZ)"'
+```
+
+Dettagli e verifica: [`docs/13-scheduler-polling.md`](docs/13-scheduler-polling.md).
+
+- Una chiamata per ora; la macchina vive pochi secondi e si ferma.
+- Il body è opzionale: senza `reason` l'endpoint usa `external`.
+- `hourly` è l'unica granularità utile: l'API rifiuta le cron tipo `*/10 * * * *`.
+- `POLL_SECRET` e `SPRITE_URL` finiscono nella config della Machine: chi ha
+  accesso all'account Fly li può leggere.
+- L'eval non è schedulata: `POST /internal/eval` è pronto per una seconda
+  macchina `--schedule daily`.
+
+Se un giorno l'app venisse deployata su Fly, impostare nel `fly.toml`
+`SCHEDULER_ENABLED="false"` per non pollare in parallelo allo Sprite.
+
+### 5. Admin e CI
+
+```env
+ADMIN_USER=admin
+ADMIN_PASSWORD=<almeno 8 caratteri>
+```
+
+Con `ADMIN_PASSWORD` vuota `/admin` e `/api/admin/*` rispondono `503`.
+La console espone diagnosi, messaggi Telegram e replay storico.
+
+La CI è in [`.github/workflows/ci.yml`](.github/workflows/ci.yml): su ogni push
+su `main` e su ogni pull request esegue `npm ci`, typecheck, test e build, più
+uno smoke test che avvia il server in mock su una porta libera.
+
+### 6. Verifica
+
+```bash
+curl -sS https://<sprite-url>/healthz | jq '{status, jobs, prices, connectors}'
+```
+
+Controlli rapidi:
+
+- `jobs.running` è `null` fuori da un ciclo;
+- `jobs.last_reason` diventa `external` dopo un giro della macchina Fly;
+- `prices.enabled` è `true` e `failures` resta basso;
+- `connectors.*` sono `ready`;
+- dopo un ciclo, `sprite exec --no-stdin -- curl -sS --unix-socket /.sprite/api.sock http://sprite/v1/tasks` restituisce `{"tasks":[]}`.
+
+I log dell'app sono nel file, non in un comando dedicato:
+
+```bash
+sprite exec --no-stdin -- tail -n 100 /.sprite/logs/services/outsiders-agent.log
+sprite exec --no-stdin -- tail -f /.sprite/logs/services/outsiders-agent.log
 ```
 
 ## Architettura
@@ -159,9 +305,49 @@ il calcolo dello score, è in [`docs/03-segnali-sec.md`](docs/03-segnali-sec.md)
 | GET | `/api/decisions?limit=50&action=alert&stage=final` | audit delle decisioni |
 | GET | `/api/weights` | pesi delle motivazioni, campioni e aggiornamento |
 | POST | `/api/feedback/apply` | applica il feedback dei rendimenti, body `{"horizon":20}` opzionale |
+| POST | `/internal/poll` | avvia un poll asincrono, `202`, secret `POLL_SECRET` |
+| POST | `/internal/eval` | avvia una eval asincrona, `202`, secret `POLL_SECRET` |
+| POST | `/telegram/webhook` | webhook Telegram con secret header |
 | GET | `/api/events` | stream SSE dei nuovi alert |
+| GET | `/admin` | console operativa, HTTP Basic (`ADMIN_USER` / `ADMIN_PASSWORD`) |
+| GET | `/api/admin/overview` | diagnosi del silenzio, contatori, ultimo poll, connettori e soglie |
+| GET | `/api/admin/messages?limit=50` | messaggi Telegram composti, stato per chunk ed errori |
+| GET | `/api/admin/purchases?q=acme&limit=100` | acquisti recenti con ricerca full-text |
+| GET | `/api/admin/candidates?status=pending` | candidati con punteggi e motivazioni |
+| POST | `/api/admin/capture` | avvia il replay, body `{"from":"2026-10-01","to":"2026-10-31","max_documents_per_day":200,"force":false,"deliver":false}` |
+| GET | `/api/admin/capture` | stato e progresso del replay |
+| POST | `/api/admin/capture/cancel` | richiede l'annullamento del replay |
 
 Le risposte non contengono token, URL di gateway o variabili d'ambiente.
+
+## Console operativa
+
+`/admin` risponde a tre domande:
+
+1. **Perché non è scattato nulla?** La sezione diagnosi incrocia modalità,
+   scheduler, ultimo errore, acquisti letti, regole, candidati in attesa o
+   scartati, connettori e consegne. Ogni voce ha un rimedio concreto. Il pannello
+   **Ultimi poll** separa `external` (cron/Fly), `telegram` (`/check_now`) e lo
+   scheduler interno. **Acquisti recenti** è paginato a 10 righe e ha una ricerca
+   full-text su ticker, insider, ruolo, emittente e accession.
+2. **Quali messaggi sono usciti?** Ogni segnale mostra il testo Telegram
+   composto, lo stato per chunk, il `message_id` e l'eventuale errore.
+3. **Posso ricatturare un periodo?** Il replay usa l'indice giornaliero EDGAR:
+   si scelgono data iniziale, data finale e limite di documenti al giorno. Per
+   default non invia nulla su Telegram e salta i filing già visti; `force`
+   ignora il dedup dell'intervallo, `deliver` abilita l'invio.
+
+Su Fly le credenziali si impostano come secret, mai nel `fly.toml`:
+
+```bash
+fly secrets set ADMIN_USER=admin ADMIN_PASSWORD='<password-lunga>'
+```
+
+Il replay tiene il lock dello scheduler per tutta la durata, aggiorna la
+progress bar giorno per giorno e può essere annullato tra un giorno e l'altro.
+Usa `force` con cautela: i segnali restano idempotenti per `event_id`, ma il
+replay può creare candidati su dati storici usando anche acquisti successivi già
+presenti nel database.
 
 ## Configurazione
 
@@ -188,7 +374,20 @@ non serve.
 | `TELEGRAM_GATEWAY_URL` | vuoto | endpoint `sendMessage` via gateway |
 | `TELEGRAM_CHAT_ID` | vuoto | canale o chat di destinazione |
 | `TELEGRAM_ALLOWED_CHAT_IDS` | vuoto | allowlist comandi; vuoto = solo `TELEGRAM_CHAT_ID` |
+| `TELEGRAM_WEBHOOK_SECRET` | vuoto | secret header del webhook Telegram |
+| `TELEGRAM_WEBHOOK_URL` | vuoto | URL completo registrato all'avvio; attiva il webhook |
+| `SCHEDULER_ENABLED` | `true` | setInterval interno; `false` su Sprite con cron esterno |
+| `EVAL_ON_POLL` | `true` | `false` per eval solo via `/internal/eval` |
+| `POLL_SECRET` | vuoto | secret per `/internal/poll` e `/internal/eval` |
+| `PUBLIC_BASE_URL` | vuoto | base URL pubblico del deployment |
+| `EDGAR_MAX_DOCUMENTS_PER_POLL` | `100` | documenti per poll |
+| `EDGAR_MAX_PAGES` | `10` | pagine Atom per poll |
+| `EVAL_BATCH_SIZE` | `50` | eval per job |
 | `PRICE_API_URL` | Yahoo chart | base API prezzi pubblica |
+| `PRICE_ENRICH_ENABLED` | `true` | change1m per `DROP_PCT`; off = nessuna chiamata |
+| `PRICE_TIMEOUT_MS` | `8000` | timeout per singola richiesta prezzi |
+| `PRICE_CACHE_TTL_SECONDS` | `900` | cache dei prezzi per ticker |
+| `PRICE_LOOKBACK_DAYS` | `45` | giorni di storico per il calo a un mese |
 | `AGENT_ENABLED` | `true` | triage e decisione; `false` ripristina il legacy |
 | `AGENT_TRIAGE_TOP_K` | `5` | candidati approfonditi per ciclo |
 | `AGENT_TRIAGE_MAX_CANDIDATES` | `20` | candidati passati al modello |
@@ -201,6 +400,10 @@ non serve.
 | `AGENT_LEARNING_RATE` | `0.05` | ampiezza dell'aggiornamento |
 | `AGENT_WEIGHT_MIN` | `0.5` | clamp inferiore |
 | `AGENT_WEIGHT_MAX` | `2.0` | clamp superiore |
+| `ADMIN_USER` | `admin` | utente HTTP Basic per `/admin` |
+| `ADMIN_PASSWORD` | vuoto | password admin; vuoto disabilita `/admin` |
+| `ADMIN_CAPTURE_MAX_DAYS` | `92` | giorni massimi per un replay |
+| `ADMIN_CAPTURE_MAX_DOCUMENTS_PER_DAY` | `200` | Form 4 massimi estratti per giorno |
 
 La validazione è fatta con Zod all'avvio. Se manca un valore obbligatorio il
 processo termina subito con un messaggio che indica la variabile e il rimedio.
@@ -231,11 +434,14 @@ src/
   db-interface.ts     contratto comune AgentDb
   edgar/              client EDGAR e parser Form 4
   rules/              tipi e regole cluster/singolo
-  agent/              loop, triage, notizie, decisione, pesi, modello
+  agent/              loop, triage, notizie, decisione, pesi, modello, jobs
+  market/             arricchimento prezzi Yahoo per change1m
+  sprite/             Task API hold
+  admin/              diagnosi del silenzio e job di cattura storica
   connectors/         Pinecone, Exa, Telegram, comandi Telegram
   eval/               rendimenti a 1/5/20/60 giorni
   mock/               fixture deterministiche del demo
-  web/                status page senza framework
+  web/                status page e console admin senza framework
 public/               favicon e asset statici
 test/                 regole e parser, con fixture XML
 scripts/              smoke e demo
@@ -269,6 +475,7 @@ Nessun consiglio finanziario: i segnali descrivono dati pubblici SEC.
 - [Agente decisionale](docs/10-agente-decisionale.md)
 - [Database Supabase](docs/11-supabase.md)
 - [Comandi Telegram](docs/12-comandi-telegram.md)
+- [Polling, Task e webhook](docs/13-scheduler-polling.md)
 
 ## Licenza
 
