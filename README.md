@@ -241,7 +241,6 @@ No financial advice: the signals describe public SEC data.
 - [Why the agentic layer is a differentiator](docs/06-hackathon-submission.md)
 - [Roadmap](docs/07-roadmap.md)
 - [Security and privacy](docs/08-security-and-privacy.md)
-- [Demo script](docs/09-demo-script.md)
 - [Decision agent](docs/10-decision-agent.md)
 - [Supabase database](docs/11-supabase.md)
 - [Telegram commands](docs/12-telegram-commands.md)
