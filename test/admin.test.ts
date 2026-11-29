@@ -58,7 +58,7 @@ test("admin surface requires HTTP Basic credentials", async () => {
 
     const page = await app.request("/admin", { headers: { Authorization: AUTH } });
     assert.equal(page.status, 200);
-    assert.match(await page.text(), /Console operativa/);
+    assert.match(await page.text(), /Operations console/);
   } finally {
     db.close();
   }
