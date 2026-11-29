@@ -37,6 +37,10 @@ export interface DayCapture {
   indexRows: number;
   form4Filings: number;
   documents: number;
+  /** Documents that could not be fetched after retries. */
+  documentErrors: number;
+  indexMs: number;
+  documentsMs: number;
   filings: SecFiling[];
   purchases: Purchase[];
 }
@@ -100,6 +104,8 @@ export interface SecClientOptions {
   fetchImpl?: FetchLike;
   logger: Logger;
   maxRps?: number;
+  /** Parallel Form 4 downloads; the global rate limit still applies. */
+  concurrency?: number;
   timeoutMs?: number;
 }
 
@@ -108,8 +114,10 @@ export class SecClient {
   private readonly fetchImpl: FetchLike;
   private readonly logger: Logger;
   private readonly minIntervalMs: number;
+  private readonly concurrency: number;
   private readonly timeoutMs: number;
-  private lastRequestAt = 0;
+  /** Next free request slot (epoch ms), reserved before awaiting. */
+  private nextRequestAt = 0;
 
   constructor(options: SecClientOptions) {
     if (!options.userAgent || !options.userAgent.includes("@")) {
@@ -122,15 +130,22 @@ export class SecClient {
     this.logger = options.logger.child("edgar");
     const rps = Math.max(1, Math.min(options.maxRps ?? 8, 10));
     this.minIntervalMs = Math.ceil(1000 / rps);
+    this.concurrency = Math.max(1, Math.min(options.concurrency ?? 4, 10));
     this.timeoutMs = options.timeoutMs ?? 30_000;
   }
 
+  /**
+   * Reserve the next request slot synchronously so concurrent workers cannot
+   * race on the same timestamp. Waiting happens after the reservation.
+   */
   private async throttle(): Promise<void> {
-    const wait = this.minIntervalMs - (Date.now() - this.lastRequestAt);
+    const now = Date.now();
+    const slot = Math.max(now, this.nextRequestAt);
+    this.nextRequestAt = slot + this.minIntervalMs;
+    const wait = slot - now;
     if (wait > 0) {
       await new Promise((resolve) => setTimeout(resolve, wait));
     }
-    this.lastRequestAt = Date.now();
   }
 
   private async get(url: string): Promise<string | null> {
@@ -149,10 +164,23 @@ export class SecClient {
         if (response.status === 200) return response.text();
         if (response.status === 404) return null;
         if (response.status === 403) {
-          throw new SecError(
-            "EDGAR returned 403. Check that SEC_USER_AGENT contains a real name and email.",
-            403,
-          );
+          const body = await response.text();
+          // SEC returns 403 with the automated-tool page for a bad User-Agent
+          // and 403 with an S3 AccessDenied XML for a missing daily index or
+          // document (weekends, holidays). Only the former is an error.
+          const contentType = response.headers.get("content-type") ?? "";
+          if (
+            contentType.includes("text/html") ||
+            body.includes("Undeclared Automated Tool") ||
+            body.includes("Your Request Originates")
+          ) {
+            throw new SecError(
+              "EDGAR returned 403. Check that SEC_USER_AGENT contains a real name and email.",
+              403,
+            );
+          }
+          this.logger.debug("EDGAR document not found", { url, status: 403 });
+          return null;
         }
         lastError = new SecError(`EDGAR returned HTTP ${response.status} for ${url}`, response.status);
         if (response.status !== 429 && response.status < 500) break;
@@ -198,27 +226,72 @@ export class SecClient {
   private async documentsToPurchases(
     filings: readonly SecFiling[],
     limit: number,
-  ): Promise<{ purchases: Purchase[]; documents: number; filings: SecFiling[] }> {
+  ): Promise<{
+    purchases: Purchase[];
+    documents: number;
+    documentErrors: number;
+    filings: SecFiling[];
+  }> {
+    const queue = filings
+      .filter((filing) => FORM_TYPES.has(filing.form) && filing.cik && filing.accession)
+      .slice(0, Math.max(0, limit));
+    const results: Array<{ index: number; filing: SecFiling; purchases: Purchase[] }> = [];
+    let cursor = 0;
+    let documentErrors = 0;
+
+    const worker = async (): Promise<void> => {
+      while (true) {
+        const index = cursor;
+        cursor += 1;
+        if (index >= queue.length) return;
+        const filing = queue[index];
+        if (!filing) return;
+        try {
+          const text = await this.filing(this.filingUrl(filing.cik, filing.accession));
+          if (!text) continue;
+          results.push({
+            index,
+            filing,
+            purchases: parseForm4(text, {
+              accession: filing.accession,
+              filed: filing.filed,
+            }),
+          });
+        } catch (error) {
+          // One bad document must not fail the whole day: keep the rest of
+          // the batch and report the failure in the day result.
+          documentErrors += 1;
+          this.logger.warn("Form 4 fetch failed", {
+            accession: filing.accession,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    };
+
+    const workerCount = Math.min(this.concurrency, queue.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+    results.sort((a, b) => a.index - b.index);
     const purchases: Purchase[] = [];
     const fetchedFilings: SecFiling[] = [];
-    let fetched = 0;
-    for (const filing of filings) {
-      if (!FORM_TYPES.has(filing.form)) continue;
-      if (!filing.cik || !filing.accession) continue;
-      if (fetched >= limit) break;
-      fetched += 1;
-      const text = await this.filing(this.filingUrl(filing.cik, filing.accession));
-      if (!text) continue;
-      fetchedFilings.push(filing);
-      purchases.push(
-        ...parseForm4(text, {
-          accession: filing.accession,
-          filed: filing.filed,
-        }),
-      );
+    for (const result of results) {
+      fetchedFilings.push(result.filing);
+      purchases.push(...result.purchases);
     }
-    this.logger.info("fetched Form 4 documents", { documents: fetched, records: purchases.length });
-    return { purchases, documents: fetched, filings: fetchedFilings };
+    this.logger.info("fetched Form 4 documents", {
+      documents: queue.length,
+      fetched: fetchedFilings.length,
+      failed: documentErrors,
+      records: purchases.length,
+      concurrency: this.concurrency,
+    });
+    return {
+      purchases,
+      documents: queue.length,
+      documentErrors,
+      filings: fetchedFilings,
+    };
   }
 
   async pollLatest(limit = 20, maxPages = 10): Promise<Purchase[]> {
@@ -239,7 +312,9 @@ export class SecClient {
    */
   async captureDay(day: Date, limit = 200): Promise<DayCapture> {
     const stamp = day.toISOString().slice(0, 10);
+    const indexStartedAt = Date.now();
     const rows = await this.dailyIndex(day);
+    const indexMs = Date.now() - indexStartedAt;
     const filings: SecFiling[] = rows
       .filter((row) => FORM_TYPES.has(row.form))
       .map((row) => ({
@@ -249,12 +324,17 @@ export class SecClient {
         filed: row.date,
         href: `${BASE}${row.file}`,
       }));
+    const documentsStartedAt = Date.now();
     const result = await this.documentsToPurchases(filings, limit);
+    const documentsMs = Date.now() - documentsStartedAt;
     return {
       day: stamp,
       indexRows: rows.length,
       form4Filings: filings.length,
       documents: result.documents,
+      documentErrors: result.documentErrors,
+      indexMs,
+      documentsMs,
       filings: result.filings,
       purchases: result.purchases,
     };

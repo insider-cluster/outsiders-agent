@@ -52,9 +52,12 @@ function setup() {
       const row = purchase(`acc-${stamp}`, stamp);
       return {
         day: stamp,
-        index_rows: 3,
-        form4_filings: 2,
+        indexRows: 3,
+        form4Filings: 2,
         documents: 2,
+        documentErrors: 0,
+        indexMs: 1,
+        documentsMs: 2,
         filings: [
           {
             form: "4",
@@ -83,7 +86,9 @@ test("backfill replays an inclusive date range without sending Telegram", async 
         maxDocumentsPerDay: 10,
       },
       {
-        onProgress: (item) => progress.push(item.completedDays),
+        onProgress: (item) => {
+          progress.push(item.completedDays);
+        },
       },
     );
 

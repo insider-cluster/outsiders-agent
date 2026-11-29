@@ -504,6 +504,138 @@
         cursor: not-allowed;
       }
 
+      .date-field {
+        position: relative;
+      }
+
+      .date-trigger {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .date-trigger::after {
+        content: "▾";
+        color: var(--muted);
+      }
+
+      .date-popover {
+        position: absolute;
+        z-index: 40;
+        top: calc(100% + 6px);
+        left: 0;
+        width: 274px;
+        padding: 10px;
+        border: 1px solid var(--line-strong);
+        border-radius: 10px;
+        background: var(--bg-raised);
+        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+      }
+
+      .date-popover[hidden] {
+        display: none;
+      }
+
+      .date-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-bottom: 8px;
+      }
+
+      .date-head strong {
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: capitalize;
+      }
+
+      .date-nav {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text);
+        cursor: pointer;
+      }
+
+      .date-nav:hover {
+        border-color: var(--line-strong);
+        background: #1d3a32;
+      }
+
+      .date-grid {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        gap: 2px;
+      }
+
+      .date-weekday {
+        padding: 3px 0;
+        color: var(--muted);
+        font-size: 10px;
+        font-weight: 700;
+        text-align: center;
+        text-transform: uppercase;
+      }
+
+      .date-day {
+        min-height: 30px;
+        padding: 0;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        cursor: pointer;
+      }
+
+      .date-day:hover:not(:disabled) {
+        background: #1d3a32;
+      }
+
+      .date-day.other {
+        color: var(--muted);
+        opacity: 0.45;
+      }
+
+      .date-day.today {
+        outline: 1px solid var(--accent);
+        outline-offset: -1px;
+      }
+
+      .date-day.selected {
+        background: var(--accent);
+        color: #06120e;
+        font-weight: 700;
+      }
+
+      .date-day:disabled {
+        opacity: 0.25;
+        cursor: not-allowed;
+      }
+
+      .date-foot {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 8px;
+      }
+
+      .date-foot .btn {
+        min-height: 30px;
+        padding: 4px 10px;
+        font-size: 12px;
+      }
+
       .form-actions {
         display: flex;
         align-items: center;
@@ -1118,7 +1250,7 @@
                     <th scope="col">Insider</th>
                     <th scope="col">Ruolo</th>
                     <th scope="col">Valore</th>
-                    <th scope="col">Trade date</th>
+                    <th scope="col">Data operazione</th>
                   </tr>
                 </thead>
                 <tbody id="purchases-body">
@@ -1145,12 +1277,48 @@
               <form id="capture-form">
                 <div class="capture-form">
                   <div class="field">
-                    <label for="capture-from">Dal</label>
-                    <input class="input" id="capture-from" name="from" type="date" required />
+                    <label for="capture-from-display">Dal</label>
+                    <div class="date-field">
+                      <input id="capture-from" name="from" type="hidden" />
+                      <button
+                        class="input date-trigger"
+                        id="capture-from-display"
+                        type="button"
+                        aria-haspopup="dialog"
+                        aria-expanded="false"
+                      >
+                        Scegli data
+                      </button>
+                      <div
+                        class="date-popover"
+                        id="capture-from-popover"
+                        role="dialog"
+                        aria-label="Scegli la data iniziale"
+                        hidden
+                      ></div>
+                    </div>
                   </div>
                   <div class="field">
-                    <label for="capture-to">Al</label>
-                    <input class="input" id="capture-to" name="to" type="date" required />
+                    <label for="capture-to-display">Al</label>
+                    <div class="date-field">
+                      <input id="capture-to" name="to" type="hidden" />
+                      <button
+                        class="input date-trigger"
+                        id="capture-to-display"
+                        type="button"
+                        aria-haspopup="dialog"
+                        aria-expanded="false"
+                      >
+                        Scegli data
+                      </button>
+                      <div
+                        class="date-popover"
+                        id="capture-to-popover"
+                        role="dialog"
+                        aria-label="Scegli la data finale"
+                        hidden
+                      ></div>
+                    </div>
                   </div>
                   <div class="field">
                     <label for="capture-docs">Documenti / giorno</label>
@@ -1192,6 +1360,7 @@
             <div class="panel-body" id="capture-progress" hidden aria-live="polite">
               <div class="progress-top">
                 <strong id="capture-state-label">Cattura</strong>
+                <span class="badge" id="capture-task">Task API …</span>
                 <span class="progress-meta" id="capture-meta"></span>
               </div>
               <div class="progress-track" aria-hidden="true">
@@ -1199,6 +1368,7 @@
               </div>
               <ul class="totals" id="capture-totals"></ul>
               <div class="toolbar" style="padding: 0 0 10px; border: 0">
+                <button class="btn primary" id="capture-resume" type="button" hidden>Riprendi</button>
                 <button class="btn danger" id="capture-cancel" type="button">Annulla</button>
               </div>
               <div class="table-wrap log-scroll">
@@ -1206,18 +1376,36 @@
                   <thead>
                     <tr>
                       <th scope="col">Giorno</th>
-                      <th scope="col">Indice</th>
-                      <th scope="col">Form 4</th>
-                      <th scope="col">Doc</th>
+                      <th
+                        scope="col"
+                        title="Righe totali nell'indice giornaliero SEC, tutti i tipi di form"
+                      >
+                        Righe indice
+                      </th>
+                      <th scope="col" title="Depositi Form 4 / 4-A presenti nell'indice">
+                        Form 4
+                      </th>
+                      <th scope="col" title="Documenti Form 4 scaricati entro il limite giornaliero">
+                        Doc
+                      </th>
                       <th scope="col">Acquisti</th>
                       <th scope="col">Cand.</th>
                       <th scope="col">Segnali</th>
+                      <th scope="col" title="Tempo totale del giorno: indice + download + pipeline">
+                        Tempo
+                      </th>
                       <th scope="col">Esito</th>
                     </tr>
                   </thead>
                   <tbody id="capture-days"></tbody>
                 </table>
               </div>
+              <p class="hint" style="margin: 10px 0 0">
+                <b>Righe indice</b>: tutte le righe dell'indice giornaliero SEC (ogni tipo di
+                form). <b>Form 4</b>: quanti sono i Form 4/4-A. <b>Doc</b>: quanti documenti
+                sono stati scaricati, entro il limite per giorno. <b>Tempo</b>: indice +
+                download + pipeline agente.
+              </p>
             </div>
           </section>
 
@@ -1316,15 +1504,24 @@
       (() => {
         "use strict";
 
-        const number = new Intl.NumberFormat("it-IT");
-        const money = new Intl.NumberFormat("it-IT", {
+        const locale =
+          (navigator.languages && navigator.languages[0]) ||
+          navigator.language ||
+          document.documentElement.lang ||
+          "it-IT";
+        const number = new Intl.NumberFormat(locale);
+        const money = new Intl.NumberFormat(locale, {
           style: "currency",
           currency: "USD",
           maximumFractionDigits: 0,
         });
-        const dateTime = new Intl.DateTimeFormat("it-IT", {
+        const dateTime = new Intl.DateTimeFormat(locale, {
           dateStyle: "medium",
           timeStyle: "short",
+        });
+        const dayFormat = new Intl.DateTimeFormat(locale, {
+          dateStyle: "medium",
+          timeZone: "UTC",
         });
 
         const $ = (id) => document.getElementById(id);
@@ -1340,6 +1537,8 @@
         const captureDeliver = $("capture-deliver");
         const captureStart = $("capture-start");
         const captureCancel = $("capture-cancel");
+        const captureResume = $("capture-resume");
+        const captureTask = $("capture-task");
         const captureError = $("capture-error");
         const captureProgress = $("capture-progress");
         const captureStateLabel = $("capture-state-label");
@@ -1391,7 +1590,7 @@
         function fmtDay(value) {
           if (!value) return "—";
           const date = new Date(value + "T00:00:00.000Z");
-          return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("it-IT", { timeZone: "UTC" });
+          return Number.isNaN(date.getTime()) ? value : dayFormat.format(date);
         }
 
         function todayIso() {
@@ -1401,6 +1600,238 @@
         function daysAgoIso(days) {
           return new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
         }
+
+        function formatIsoDay(value) {
+          if (!value) return "";
+          const date = new Date(value + "T00:00:00.000Z");
+          return Number.isNaN(date.getTime()) ? value : dayFormat.format(date);
+        }
+
+        function fmtDuration(value) {
+          const ms = Number(value);
+          if (!Number.isFinite(ms) || ms <= 0) return "—";
+          const total = Math.round(ms / 1000);
+          if (total < 60) return total + "s";
+          const minutes = Math.floor(total / 60);
+          const seconds = total % 60;
+          if (minutes < 60) return minutes + "m " + String(seconds).padStart(2, "0") + "s";
+          const hours = Math.floor(minutes / 60);
+          return hours + "h " + String(minutes % 60).padStart(2, "0") + "m";
+        }
+
+        const firstDayOfWeek = (() => {
+          try {
+            const loc = new Intl.Locale(locale);
+            const info =
+              typeof loc.getWeekInfo === "function" ? loc.getWeekInfo() : loc.weekInfo;
+            return info && Number.isInteger(info.firstDay) ? info.firstDay : 1;
+          } catch {
+            return 1;
+          }
+        })();
+
+        const datePickers = [];
+
+        function closeAllDatePickers(except) {
+          for (const picker of datePickers) {
+            if (picker !== except) picker.close();
+          }
+        }
+
+        function setupDatePicker({ input, trigger, popover, maxToday }) {
+          const weekdayNames = [];
+          const sunday = Date.UTC(2024, 0, 7);
+          const weekdayFormat = new Intl.DateTimeFormat(locale, {
+            weekday: "short",
+            timeZone: "UTC",
+          });
+          for (let index = 0; index < 7; index += 1) {
+            weekdayNames.push(weekdayFormat.format(new Date(sunday + index * 86400000)));
+          }
+          const orderedWeekdays = [];
+          const firstIndex = firstDayOfWeek % 7;
+          for (let index = 0; index < 7; index += 1) {
+            orderedWeekdays.push(weekdayNames[(firstIndex + index) % 7]);
+          }
+
+          let viewYear = 2026;
+          let viewMonth = 0;
+          let open = false;
+
+          function syncTrigger() {
+            trigger.textContent = input.value ? formatIsoDay(input.value) : "Scegli data";
+          }
+
+          function setValue(iso) {
+            input.value = iso || "";
+            syncTrigger();
+            if (open) render();
+          }
+
+          function openPicker() {
+            const selected = input.value;
+            const base = selected ? new Date(selected + "T00:00:00.000Z") : new Date();
+            viewYear = base.getUTCFullYear();
+            viewMonth = base.getUTCMonth();
+            open = true;
+            popover.hidden = false;
+            trigger.setAttribute("aria-expanded", "true");
+            render();
+          }
+
+          function closePicker() {
+            open = false;
+            popover.hidden = true;
+            trigger.setAttribute("aria-expanded", "false");
+          }
+
+          function render() {
+            const today = todayIso();
+            const selected = input.value;
+            const maxIso = maxToday ? today : "";
+            popover.replaceChildren();
+
+            const head = el("div", "date-head");
+            const prev = el("button", "date-nav", "‹");
+            prev.type = "button";
+            prev.setAttribute("aria-label", "Mese precedente");
+            const title = el(
+              "strong",
+              "",
+              new Intl.DateTimeFormat(locale, {
+                month: "long",
+                year: "numeric",
+                timeZone: "UTC",
+              }).format(new Date(Date.UTC(viewYear, viewMonth, 1))),
+            );
+            const next = el("button", "date-nav", "›");
+            next.type = "button";
+            next.setAttribute("aria-label", "Mese successivo");
+            prev.addEventListener("click", () => {
+              viewMonth -= 1;
+              if (viewMonth < 0) {
+                viewMonth = 11;
+                viewYear -= 1;
+              }
+              render();
+            });
+            next.addEventListener("click", () => {
+              viewMonth += 1;
+              if (viewMonth > 11) {
+                viewMonth = 0;
+                viewYear += 1;
+              }
+              render();
+            });
+            head.append(prev, title, next);
+            popover.append(head);
+
+            const grid = el("div", "date-grid");
+            for (const name of orderedWeekdays) grid.append(el("span", "date-weekday", name));
+            const first = new Date(Date.UTC(viewYear, viewMonth, 1));
+            const startOffset = (first.getUTCDay() - firstIndex + 7) % 7;
+            const daysInMonth = new Date(Date.UTC(viewYear, viewMonth + 1, 0)).getUTCDate();
+            const daysInPreviousMonth = new Date(Date.UTC(viewYear, viewMonth, 0)).getUTCDate();
+            for (let cell = 0; cell < 42; cell += 1) {
+              let dayNumber;
+              let cellMonth = viewMonth;
+              let cellYear = viewYear;
+              let other = false;
+              if (cell < startOffset) {
+                dayNumber = daysInPreviousMonth - startOffset + cell + 1;
+                cellMonth = viewMonth - 1 < 0 ? 11 : viewMonth - 1;
+                cellYear = viewMonth - 1 < 0 ? viewYear - 1 : viewYear;
+                other = true;
+              } else if (cell >= startOffset + daysInMonth) {
+                dayNumber = cell - startOffset - daysInMonth + 1;
+                cellMonth = viewMonth + 1 > 11 ? 0 : viewMonth + 1;
+                cellYear = viewMonth + 1 > 11 ? viewYear + 1 : viewYear;
+                other = true;
+              } else {
+                dayNumber = cell - startOffset + 1;
+              }
+              const iso = `${cellYear}-${String(cellMonth + 1).padStart(2, "0")}-${String(
+                dayNumber,
+              ).padStart(2, "0")}`;
+              const classes =
+                "date-day" +
+                (other ? " other" : "") +
+                (iso === today ? " today" : "") +
+                (iso === selected ? " selected" : "");
+              const button = el("button", classes, String(dayNumber));
+              button.type = "button";
+              button.dataset.iso = iso;
+              button.setAttribute("aria-label", formatIsoDay(iso));
+              button.setAttribute("aria-pressed", iso === selected ? "true" : "false");
+              if (maxIso && iso > maxIso) button.disabled = true;
+              button.addEventListener("click", () => {
+                setValue(iso);
+                closePicker();
+                trigger.focus();
+              });
+              grid.append(button);
+            }
+            popover.append(grid);
+
+            const foot = el("div", "date-foot");
+            const todayButton = el("button", "btn ghost", "Oggi");
+            todayButton.type = "button";
+            todayButton.disabled = Boolean(maxIso && today > maxIso);
+            todayButton.addEventListener("click", () => {
+              setValue(today);
+              closePicker();
+              trigger.focus();
+            });
+            const clearButton = el("button", "btn ghost", "Cancella");
+            clearButton.type = "button";
+            clearButton.addEventListener("click", () => {
+              setValue("");
+              closePicker();
+              trigger.focus();
+            });
+            foot.append(todayButton, clearButton);
+            popover.append(foot);
+          }
+
+          trigger.addEventListener("click", (event) => {
+            event.stopPropagation();
+            if (open) {
+              closePicker();
+            } else {
+              closeAllDatePickers();
+              openPicker();
+            }
+          });
+          popover.addEventListener("click", (event) => event.stopPropagation());
+
+          const picker = {
+            setValue,
+            close: closePicker,
+            sync: syncTrigger,
+            isOpen: () => open,
+          };
+          datePickers.push(picker);
+          syncTrigger();
+          return picker;
+        }
+
+        document.addEventListener("click", () => closeAllDatePickers());
+        document.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") closeAllDatePickers();
+        });
+
+        const captureFromPicker = setupDatePicker({
+          input: captureFrom,
+          trigger: $("capture-from-display"),
+          popover: $("capture-from-popover"),
+          maxToday: false,
+        });
+        const captureToPicker = setupDatePicker({
+          input: captureTo,
+          trigger: $("capture-to-display"),
+          popover: $("capture-to-popover"),
+          maxToday: true,
+        });
 
         function badge(text, kind) {
           return el("span", "badge " + (kind || "info"), text);
@@ -1552,14 +1983,19 @@
           $("mode-text").textContent = data.mock_mode ? "Mock mode" : "Live";
           $("mode-dot").className = "dot " + (data.mock_mode ? "mock" : "live");
 
-          const limit = data.thresholds && data.thresholds.capture_max_documents_per_day;
-          if (limit && !captureDocs.value) {
-            captureDocs.max = String(limit);
-            captureDocs.value = String(limit);
+          const maxLimit =
+            data.thresholds && data.thresholds.capture_max_documents_per_day;
+          const defaultLimit =
+            data.thresholds && data.thresholds.capture_default_documents_per_day;
+          if (maxLimit) captureDocs.max = String(maxLimit);
+          if (defaultLimit && !captureDocs.value) {
+            captureDocs.value = String(defaultLimit);
           }
           if (data.mock_mode) {
             captureFrom.disabled = true;
             captureTo.disabled = true;
+            $("capture-from-display").disabled = true;
+            $("capture-to-display").disabled = true;
             captureDocs.disabled = true;
             captureForce.disabled = true;
             captureDeliver.disabled = true;
@@ -1570,6 +2006,8 @@
           } else {
             captureFrom.disabled = false;
             captureTo.disabled = false;
+            $("capture-from-display").disabled = false;
+            $("capture-to-display").disabled = false;
             captureDocs.disabled = false;
             captureForce.disabled = false;
             captureDeliver.disabled = false;
@@ -1602,9 +2040,15 @@
           const rows = purchaseRows.slice(start, start + PURCHASES_PER_PAGE);
 
           body.replaceChildren();
-          const noun = purchasesQuery ? "risultato" : "acquisto";
+          const noun = purchasesQuery
+            ? total === 1
+              ? "risultato"
+              : "risultati"
+            : total === 1
+              ? "acquisto"
+              : "acquisti";
           meta.textContent =
-            (total === 1 ? "1 " + noun : number.format(total) + " " + noun + (purchasesQuery ? "" : "i")) +
+            (total === 1 ? "1 " + noun : number.format(total) + " " + noun) +
             " · " +
             PURCHASES_PER_PAGE +
             " per pagina";
@@ -1624,7 +2068,7 @@
               el("td", "wrap", purchase.ownerName || "—"),
               el("td", "wrap", purchase.role || "—"),
               el("td", "num", money.format(purchase.value || 0)),
-              el("td", "mono", purchase.tradeDate || "—"),
+              el("td", "mono", fmtDay(purchase.tradeDate)),
             );
             body.append(row);
           }
@@ -1790,26 +2234,60 @@
           }
         }
 
+        function renderCaptureTask(task) {
+          captureTask.className = "badge";
+          if (!task || !task.available) {
+            captureTask.classList.add("info");
+            captureTask.textContent = "Task API n/d";
+            captureTask.title = "Fuori da uno Sprite il Task API non è disponibile.";
+            return;
+          }
+          if (task.error && !task.active) {
+            captureTask.classList.add("critical");
+            captureTask.textContent = "Task API errore";
+            captureTask.title = task.error;
+            return;
+          }
+          if (task.active) {
+            captureTask.classList.add("ok");
+            captureTask.textContent = "Task API attivo";
+            captureTask.title = task.expires_at
+              ? "Lease attivo fino a " + fmtDate(task.expires_at)
+              : "Lease attivo: lo Sprite non va in pausa.";
+            return;
+          }
+          captureTask.classList.add("warning");
+          captureTask.textContent = "Task API inattivo";
+          captureTask.title = "La cattura non ha un lease attivo.";
+        }
+
         function renderCapture(job) {
           if (!job) return;
           const running = job.state === "running";
           captureRunning = running;
           if (job.request) {
-            captureFrom.value = job.request.from;
-            captureTo.value = job.request.to;
+            captureFromPicker.setValue(job.request.from);
+            captureToPicker.setValue(job.request.to);
             captureDocs.value = String(job.request.maxDocumentsPerDay);
             captureForce.checked = Boolean(job.request.force);
             captureDeliver.checked = Boolean(job.request.deliver);
           }
           captureStart.disabled = running || (overview && overview.mock_mode);
           captureCancel.hidden = !running;
+          const canResume =
+            !running &&
+            Boolean(job.request) &&
+            (job.state === "interrupted" || job.state === "cancelled" || job.state === "failed");
+          captureResume.hidden = !canResume;
           if (job.state === "idle") {
             captureProgress.hidden = true;
             return;
           }
           captureProgress.hidden = false;
+          renderCaptureTask(job.task);
           const labels = {
             running: "Cattura in corso",
+            interrupted: "Cattura interrotta",
             completed: "Cattura completata",
             cancelled: "Cattura annullata",
             failed: "Cattura fallita",
@@ -1825,16 +2303,29 @@
               : job.error || "";
           captureTotals.replaceChildren();
           const result = job.result;
+          const timedDays = (job.days || []).filter((day) => Number(day.total_ms) > 0);
+          const averageMs = timedDays.length
+            ? Math.round(
+                timedDays.reduce((sum, day) => sum + Number(day.total_ms), 0) /
+                  timedDays.length,
+              )
+            : 0;
+          const maxMs = timedDays.reduce(
+            (max, day) => Math.max(max, Number(day.total_ms) || 0),
+            0,
+          );
           const values = [
-            ["Acquisti", result ? result.totals.purchases : sumDays(job.days, "purchases")],
-            ["Candidati", result ? result.totals.newCandidates : sumDays(job.days, "new_candidates")],
-            ["Segnali", result ? result.totals.newSignals : sumDays(job.days, "new_signals")],
-            ["Consegnati", result ? result.totals.delivered : sumDays(job.days, "delivered")],
-            ["Errori", result ? result.totals.errors.length : job.days.filter((day) => day.error).length],
+            ["Acquisti", number.format(result ? result.totals.purchases : sumDays(job.days, "purchases"))],
+            ["Candidati", number.format(result ? result.totals.newCandidates : sumDays(job.days, "new_candidates"))],
+            ["Segnali", number.format(result ? result.totals.newSignals : sumDays(job.days, "new_signals"))],
+            ["Consegnati", number.format(result ? result.totals.delivered : sumDays(job.days, "delivered"))],
+            ["Errori", number.format(result ? result.totals.errors.length : job.days.filter((day) => day.error).length)],
+            ["Tempo medio", fmtDuration(averageMs)],
+            ["Tempo max", fmtDuration(maxMs)],
           ];
-          for (const [label, value] of values) {
+          for (const [label, text] of values) {
             const item = el("li");
-            item.append(document.createTextNode(label + " "), el("b", "", number.format(value)));
+            item.append(document.createTextNode(label + " "), el("b", "", text));
             captureTotals.append(item);
           }
           if (job.error) {
@@ -1847,20 +2338,33 @@
           if (!days.length) {
             const row = el("tr");
             const cell = el("td", "empty", running ? "In attesa del primo giorno…" : "Nessun giorno registrato.");
-            cell.colSpan = 8;
+            cell.colSpan = 9;
             row.append(cell);
             captureDays.append(row);
           } else {
             for (const day of days) {
               const row = el("tr");
+              const docCell = el("td", "num");
+              docCell.append(document.createTextNode(number.format(day.documents)));
+              if (Number(day.document_errors) > 0) {
+                docCell.append(document.createTextNode(" "));
+                const errors = el(
+                  "span",
+                  "error-text",
+                  "(" + number.format(day.document_errors) + " err)",
+                );
+                errors.title = "Documenti non scaricati dopo i retry";
+                docCell.append(errors);
+              }
               row.append(
                 el("td", "mono", fmtDay(day.day)),
                 el("td", "num", number.format(day.index_rows)),
                 el("td", "num", number.format(day.form4_filings)),
-                el("td", "num", number.format(day.documents)),
+                docCell,
                 el("td", "num", number.format(day.purchases)),
                 el("td", "num", number.format(day.new_candidates)),
                 el("td", "num", number.format(day.new_signals)),
+                el("td", "num", fmtDuration(day.total_ms)),
               );
               const outcome = el("td", "wrap");
               if (day.error) {
@@ -1953,6 +2457,11 @@
         captureForm.addEventListener("submit", async (event) => {
           event.preventDefault();
           if (captureStart.disabled) return;
+          if (!captureFrom.value || !captureTo.value) {
+            captureError.hidden = false;
+            captureError.textContent = "Scegli la data iniziale e la data finale.";
+            return;
+          }
           captureStart.disabled = true;
           captureStart.setAttribute("aria-busy", "true");
           captureStart.textContent = "Avvio…";
@@ -1993,6 +2502,21 @@
             showError("Annullamento non riuscito: " + error.message);
           } finally {
             captureCancel.disabled = false;
+          }
+        });
+
+        captureResume.addEventListener("click", async () => {
+          captureResume.disabled = true;
+          captureResume.setAttribute("aria-busy", "true");
+          captureResume.textContent = "Riprendo…";
+          try {
+            renderCapture(await api("/api/admin/capture/resume", { method: "POST" }));
+          } catch (error) {
+            showError("Ripresa non riuscita: " + error.message);
+          } finally {
+            captureResume.removeAttribute("aria-busy");
+            captureResume.textContent = "Riprendi";
+            captureResume.disabled = false;
           }
         });
 
@@ -2045,9 +2569,8 @@
           void refreshAll();
         });
 
-        captureFrom.value = daysAgoIso(14);
-        captureTo.value = todayIso();
-        captureDocs.value = "200";
+        captureFromPicker.setValue(daysAgoIso(14));
+        captureToPicker.setValue(todayIso());
 
         void refreshAll().then(() => {
           void loadCapture();

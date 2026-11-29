@@ -114,6 +114,14 @@ DELETE /v1/tasks/outsiders-agent
 
 Viene creato prima di rispondere `202`, così lo Sprite non va in pausa mentre il poll gira. Viene rilasciato alla fine.
 
+I task usati dall'app sono tre, con nomi distinti:
+
+| Task | Chi lo prende | Scadenza |
+|---|---|---|
+| `outsiders-agent-job` | poll/eval (`AgentJobs`) | 5m, rinnovato ogni 60s |
+| `outsiders-agent-capture` | backfill `/admin` | 1h, rinnovato ogni 60s |
+| `outsiders-agent-command` | comandi Telegram | 2m |
+
 La scadenza predefinita è `5m`, rinnovata ogni 60 secondi se il job dura.
 
 Fuori da uno Sprite `/.sprite/api.sock` non esiste: il Task è un no-op.

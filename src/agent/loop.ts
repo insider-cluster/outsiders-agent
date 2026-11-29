@@ -93,6 +93,8 @@ export interface BackfillDay {
   index_rows: number;
   form4_filings: number;
   documents: number;
+  /** Documents that failed after retries; the rest of the day continues. */
+  document_errors: number;
   purchases: number;
   new_candidates: number;
   new_signals: number;
@@ -100,6 +102,11 @@ export interface BackfillDay {
   delivered: number;
   skipped: boolean;
   error: string | null;
+  /** Wall-clock breakdown for the day, in milliseconds. */
+  index_ms: number;
+  documents_ms: number;
+  pipeline_ms: number;
+  total_ms: number;
 }
 
 export interface BackfillProgress {
@@ -120,7 +127,8 @@ export interface BackfillResult {
 }
 
 export interface BackfillHooks {
-  onProgress?: (progress: BackfillProgress) => void;
+  /** May return a promise: the loop waits before starting the next day. */
+  onProgress?: (progress: BackfillProgress) => void | Promise<void>;
   isCancelled?: () => boolean;
 }
 
@@ -390,19 +398,21 @@ export class AgentLoop {
           cancelled = true;
           break;
         }
-        hooks.onProgress?.({
+        await hooks.onProgress?.({
           totalDays: days.length,
           completedDays: results.length,
           currentDay: day,
           result: null,
         });
 
+        const dayStartedAt = Date.now();
         let dayResult: BackfillDay;
         try {
           const batch = await this.edgar.captureDay(
             new Date(`${day}T00:00:00.000Z`),
             options.maxDocumentsPerDay,
           );
+          const fetchedAt = Date.now();
           if (options.force) {
             await this.db.forgetSeenFilings(batch.filings.map((filing) => filing.accession));
           }
@@ -410,19 +420,32 @@ export class AgentLoop {
             synthetic: false,
             deliver: options.deliver === true,
           });
+          const pipelineMs = Date.now() - fetchedAt;
           mergeSummary(totals, summary);
+          const fetchErrors =
+            batch.documentErrors > 0
+              ? `${batch.documentErrors} documenti non scaricati`
+              : null;
           dayResult = {
             day,
             index_rows: batch.indexRows,
             form4_filings: batch.form4Filings,
             documents: batch.documents,
+            document_errors: batch.documentErrors,
             purchases: batch.purchases.length,
             new_candidates: summary.newCandidates,
             new_signals: summary.newSignals,
             duplicates: summary.duplicates,
             delivered: summary.delivered,
             skipped: options.deliver !== true && summary.newSignals > 0,
-            error: summary.errors.length > 0 ? summary.errors.join("; ") : null,
+            error:
+              summary.errors.length > 0
+                ? summary.errors.join("; ")
+                : fetchErrors,
+            index_ms: batch.indexMs,
+            documents_ms: batch.documentsMs,
+            pipeline_ms: pipelineMs,
+            total_ms: Date.now() - dayStartedAt,
           };
         } catch (error) {
           const message = messageOf(error);
@@ -432,6 +455,7 @@ export class AgentLoop {
             index_rows: 0,
             form4_filings: 0,
             documents: 0,
+            document_errors: 0,
             purchases: 0,
             new_candidates: 0,
             new_signals: 0,
@@ -439,11 +463,15 @@ export class AgentLoop {
             delivered: 0,
             skipped: false,
             error: message,
+            index_ms: 0,
+            documents_ms: 0,
+            pipeline_ms: 0,
+            total_ms: Date.now() - dayStartedAt,
           };
           this.logger.warn("backfill day failed", { day, error: message });
         }
         results.push(dayResult);
-        hooks.onProgress?.({
+        await hooks.onProgress?.({
           totalDays: days.length,
           completedDays: results.length,
           currentDay: day,
@@ -456,6 +484,12 @@ export class AgentLoop {
     }
 
     const finishedAt = new Date().toISOString();
+    const measured = results.filter((day) => day.total_ms > 0);
+    const averageMs =
+      measured.length > 0
+        ? Math.round(measured.reduce((sum, day) => sum + day.total_ms, 0) / measured.length)
+        : 0;
+    const maxMs = measured.reduce((max, day) => Math.max(max, day.total_ms), 0);
     this.logger.info("backfill finished", {
       from: options.from,
       to: options.to,
@@ -464,6 +498,8 @@ export class AgentLoop {
       candidates: totals.newCandidates,
       signals: totals.newSignals,
       cancelled,
+      average_day_ms: averageMs,
+      max_day_ms: maxMs,
     });
     return {
       from: options.from,

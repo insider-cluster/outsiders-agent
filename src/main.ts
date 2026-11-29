@@ -18,6 +18,7 @@ import { AgentLoop } from "./agent/loop.ts";
 import { AgentJobs } from "./agent/jobs.ts";
 import { SecClient } from "./edgar/client.ts";
 import { createApp, serve } from "./server.ts";
+import { CaptureJobManager } from "./admin/capture-job.ts";
 import { seedDemo } from "./mock/seed.ts";
 
 async function main(): Promise<void> {
@@ -50,6 +51,7 @@ async function main(): Promise<void> {
       : new SecClient({
           userAgent: config.secUserAgent,
           maxRps: config.edgarMaxRps,
+          concurrency: config.edgarConcurrency,
           logger,
         });
 
@@ -63,6 +65,7 @@ async function main(): Promise<void> {
     edgar,
   });
   const jobs = new AgentJobs(config, loop, logger);
+  const capture = new CaptureJobManager({ config, loop, db, logger });
   const telegramCommands = new TelegramCommands({
     config,
     db,
@@ -98,6 +101,7 @@ async function main(): Promise<void> {
     loop,
     jobs,
     telegramCommands,
+    capture,
     logger,
   });
   const server = await serve(app, config.port, logger);
@@ -119,6 +123,7 @@ async function main(): Promise<void> {
     logger.info("shutting down", { signal });
     loop.stop();
     telegramCommands.stop();
+    await capture.shutdown();
     try {
       await server.close();
     } finally {

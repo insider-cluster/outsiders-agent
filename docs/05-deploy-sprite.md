@@ -298,6 +298,10 @@ macchina accesa da solo: al risveglio riparte. Il database resta su disco. Il
 piano gratuito di Hacksgiving è sufficiente per il demo e per pochi giorni di
 polling.
 
-Se ti serve che l'agent completi un lungo backfill senza andare in pausa, usa il
-meccanismo delle task di Sprites descritto nella documentazione ufficiale. Non è
-necessario per il flusso normale.
+Il backfill dalla console `/admin` acquisisce un lease del Task API
+(`outsiders-agent-capture`, rinnovato ogni minuto) prima di rispondere `202` e
+lo rilascia alla fine. Lo Sprite resta quindi sveglio anche con la tab chiusa.
+Lo stato della cattura è persistito in `app_state` dopo ogni giorno: dopo un
+riavvio la console mostra `interrotta` e permette di riprendere dal giorno
+successivo. Il flusso di polling normale usa un lease separato
+(`outsiders-agent-job`).

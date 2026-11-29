@@ -11,6 +11,12 @@ import { z } from "zod";
 
 export type LlmProvider = "openai" | "ollama" | "disabled";
 
+/**
+ * Effort sent to OpenAI-compatible reasoning models. `none` disables the
+ * reasoning trace entirely, which keeps the token budget for the JSON output.
+ */
+export type LlmReasoningEffort = "minimal" | "low" | "medium" | "high" | "none";
+
 export interface RulesConfig {
   clusterDays: number;
   clusterMinInsiders: number;
@@ -48,6 +54,7 @@ export interface LlmConfig {
   apiKey: string;
   model: string;
   sessionId: string;
+  reasoningEffort: LlmReasoningEffort;
   enabled: boolean;
 }
 
@@ -61,6 +68,9 @@ export interface AdminConfig {
   user: string;
   password: string;
   captureMaxDays: number;
+  /** Pre-filled value in the capture form. */
+  captureDefaultDocumentsPerDay: number;
+  /** Validation cap for a single capture day. */
   captureMaxDocumentsPerDay: number;
 }
 
@@ -87,6 +97,8 @@ export interface AppConfig {
   logLevel: "debug" | "info" | "warn" | "error";
   secUserAgent: string;
   edgarMaxRps: number;
+  /** Parallel Form 4 fetches, still bounded by edgarMaxRps globally. */
+  edgarConcurrency: number;
   pollIntervalSeconds: number;
   rules: RulesConfig;
   agent: AgentConfig;
@@ -143,6 +155,7 @@ const schema = z
 
     SEC_USER_AGENT: z.string().default(""),
     EDGAR_MAX_RPS: z.coerce.number().int().min(1).max(10).default(8),
+    EDGAR_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(4),
     POLL_INTERVAL_SECONDS: z.coerce.number().int().min(10).max(86_400).default(120),
 
     CLUSTER_DAYS: z.coerce.number().int().min(1).max(365).default(5),
@@ -182,7 +195,18 @@ const schema = z
     ADMIN_USER: z.string().default("admin"),
     ADMIN_PASSWORD: z.string().default(""),
     ADMIN_CAPTURE_MAX_DAYS: z.coerce.number().int().min(1).max(366).default(92),
-    ADMIN_CAPTURE_MAX_DOCUMENTS_PER_DAY: z.coerce.number().int().min(1).max(1000).default(200),
+    ADMIN_CAPTURE_DEFAULT_DOCUMENTS_PER_DAY: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(10_000)
+      .default(200),
+    ADMIN_CAPTURE_MAX_DOCUMENTS_PER_DAY: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(10_000)
+      .default(5000),
 
     SPRITES_GATEWAY_URL: z.string().url().default("https://api.sprites.dev/v1/gateway"),
     PINECONE_CONNECTION_ID: z.string().default(""),
@@ -197,6 +221,15 @@ const schema = z
     LLM_API_KEY: z.string().default(""),
     LLM_MODEL: z.string().default("gpt-4.1-mini"),
     LLM_SESSION_ID: z.string().default("outsiders-agent"),
+    LLM_REASONING_EFFORT: z.preprocess(
+      (value) => {
+        if (typeof value !== "string") return value;
+        const normalized = value.trim().toLowerCase();
+        if (normalized === "off") return "none";
+        return normalized.length > 0 ? normalized : undefined;
+      },
+      z.enum(["minimal", "low", "medium", "high", "none"]).default("minimal"),
+    ),
 
     TELEGRAM_GATEWAY_URL: z.string().default(""),
     TELEGRAM_BOT_TOKEN: z.string().default(""),
@@ -272,6 +305,7 @@ function buildConfig(env: Parsed): AppConfig {
     logLevel: env.LOG_LEVEL,
     secUserAgent: env.SEC_USER_AGENT,
     edgarMaxRps: env.EDGAR_MAX_RPS,
+    edgarConcurrency: env.EDGAR_CONCURRENCY,
     pollIntervalSeconds: env.POLL_INTERVAL_SECONDS,
     rules: {
       clusterDays: env.CLUSTER_DAYS,
@@ -303,6 +337,7 @@ function buildConfig(env: Parsed): AppConfig {
       user: env.ADMIN_USER.trim() || "admin",
       password: env.ADMIN_PASSWORD,
       captureMaxDays: env.ADMIN_CAPTURE_MAX_DAYS,
+      captureDefaultDocumentsPerDay: env.ADMIN_CAPTURE_DEFAULT_DOCUMENTS_PER_DAY,
       captureMaxDocumentsPerDay: env.ADMIN_CAPTURE_MAX_DOCUMENTS_PER_DAY,
     },
     jobs: {
@@ -330,6 +365,7 @@ function buildConfig(env: Parsed): AppConfig {
       apiKey: env.LLM_API_KEY,
       model: env.LLM_MODEL,
       sessionId: env.LLM_SESSION_ID,
+      reasoningEffort: env.LLM_REASONING_EFFORT,
       enabled:
         !env.MOCK_MODE && env.LLM_PROVIDER !== "disabled" && llmBaseUrl.length > 0,
     },

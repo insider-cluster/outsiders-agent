@@ -179,6 +179,12 @@ CREATE TABLE IF NOT EXISTS correlation_state (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS app_state (
+  state_key TEXT PRIMARY KEY,
+  payload TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS candidates (
   event_id TEXT PRIMARY KEY,
   payload TEXT NOT NULL,
@@ -789,6 +795,25 @@ export class PostgresDb implements AgentDb {
         input.expiresAt,
         now,
       ],
+    );
+  }
+
+  async getAppState(key: string): Promise<string | null> {
+    const row = await this.runner.get("SELECT payload FROM app_state WHERE state_key = ?", [key]);
+    return row ? str(row["payload"]) : null;
+  }
+
+  async setAppState(key: string, payload: string): Promise<void> {
+    const now = new Date().toISOString();
+    await this.runner.run(
+      `
+      INSERT INTO app_state (state_key, payload, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT (state_key) DO UPDATE SET
+        payload = excluded.payload,
+        updated_at = excluded.updated_at
+    `,
+      [key, payload, now],
     );
   }
 

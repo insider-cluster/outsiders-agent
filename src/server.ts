@@ -69,6 +69,7 @@ export interface AppDeps {
   loop: AgentLoop;
   jobs?: AgentJobs;
   telegramCommands?: TelegramCommands;
+  capture?: CaptureJobManager;
   logger: Logger;
   startedAt?: number;
 }
@@ -122,7 +123,8 @@ export function createApp(deps: AppDeps): Hono {
   const indexHtml = loadIndexHtml();
   const adminHtml = loadAdminHtml();
   const favicon = loadFavicon();
-  const capture = new CaptureJobManager({ config, loop, logger });
+  const capture =
+    deps.capture ?? new CaptureJobManager({ config, loop, db, logger });
   const adminEnabled = config.admin.password.length > 0;
   const app = new Hono();
 
@@ -385,6 +387,7 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   app.get("/api/admin/overview", async (c) => {
+    await capture.whenReady();
     const [stats, counts, lastRejections, purchases] = await Promise.all([
       db.stats(),
       db.adminCounts(),
@@ -424,6 +427,7 @@ export function createApp(deps: AppDeps): Hono {
         rules: config.rules,
         agent: config.agent,
         capture_max_days: config.admin.captureMaxDays,
+        capture_default_documents_per_day: config.admin.captureDefaultDocumentsPerDay,
         capture_max_documents_per_day: config.admin.captureMaxDocumentsPerDay,
       },
       recent_purchases: purchases,
@@ -529,9 +533,27 @@ export function createApp(deps: AppDeps): Hono {
     });
   });
 
-  app.get("/api/admin/capture", (c) => c.json(capture.status()));
+  app.get("/api/admin/capture", async (c) => {
+    await capture.whenReady();
+    return c.json(capture.status());
+  });
 
-  app.post("/api/admin/capture/cancel", (c) => c.json(capture.cancel()));
+  app.post("/api/admin/capture/cancel", async (c) => {
+    await capture.whenReady();
+    return c.json(capture.cancel());
+  });
+
+  app.post("/api/admin/capture/resume", async (c) => {
+    try {
+      const snapshot = await capture.resume();
+      return c.json(snapshot, 202);
+    } catch (error) {
+      if (error instanceof CaptureError) {
+        return c.json({ error: error.code, detail: error.message }, error.status);
+      }
+      throw error;
+    }
+  });
 
   app.post("/api/admin/capture", async (c) => {
     let body: Record<string, unknown> = {};
@@ -544,7 +566,7 @@ export function createApp(deps: AppDeps): Hono {
       body = {};
     }
     try {
-      const snapshot = capture.start(body);
+      const snapshot = await capture.start(body);
       return c.json(snapshot, 202);
     } catch (error) {
       if (error instanceof CaptureError) {

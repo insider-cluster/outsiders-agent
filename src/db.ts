@@ -275,6 +275,12 @@ CREATE TABLE IF NOT EXISTS correlation_state (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS app_state (
+  state_key TEXT PRIMARY KEY,
+  payload TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS candidates (
   event_id TEXT PRIMARY KEY,
   payload TEXT NOT NULL,
@@ -831,6 +837,26 @@ export class OutsidersDb {
         input.expiresAt,
         now,
       );
+  }
+
+  getAppState(key: string): string | null {
+    const row = this.db
+      .prepare("SELECT payload FROM app_state WHERE state_key = ?")
+      .get(key) as Row | undefined;
+    return row ? String(row["payload"]) : null;
+  }
+
+  setAppState(key: string, payload: string): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(`
+        INSERT INTO app_state (state_key, payload, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT (state_key) DO UPDATE SET
+          payload = excluded.payload,
+          updated_at = excluded.updated_at
+      `)
+      .run(key, payload, now);
   }
 
   // --------------------------------------------------------------- candidates

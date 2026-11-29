@@ -73,11 +73,17 @@ test("admin overview explains a silent pipeline and lists counters", async () =>
       mock_mode: boolean;
       diagnostics: { headline: string; items: Array<{ code: string }> };
       counts: { candidates: Record<string, number> };
-      thresholds: { capture_max_days: number };
+      thresholds: {
+        capture_max_days: number;
+        capture_default_documents_per_day: number;
+        capture_max_documents_per_day: number;
+      };
     };
     assert.equal(body.mock_mode, true);
     assert.ok(body.diagnostics.items.some((item) => item.code === "mock_mode"));
     assert.equal(body.thresholds.capture_max_days, 92);
+    assert.equal(body.thresholds.capture_default_documents_per_day, 200);
+    assert.equal(body.thresholds.capture_max_documents_per_day, 5000);
   } finally {
     db.close();
   }
@@ -139,6 +145,14 @@ test("capture validation rejects bad dates and mock mode", async () => {
       body: JSON.stringify({ from: "2026-11-01", to: "2026-11-20" }),
     });
     assert.equal(mock.status, 409);
+
+    const resume = await app.request("/api/admin/capture/resume", {
+      method: "POST",
+      headers: { Authorization: AUTH },
+    });
+    assert.equal(resume.status, 409);
+    const resumeBody = (await resume.json()) as { error: string };
+    assert.equal(resumeBody.error, "nothing_to_resume");
   } finally {
     db.close();
   }

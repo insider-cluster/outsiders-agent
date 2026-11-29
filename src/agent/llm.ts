@@ -294,6 +294,9 @@ class HttpClientLlm implements LlmClient {
             messages,
             temperature: 0.2,
             max_tokens: maxTokens,
+            // Reasoning models can spend the whole token budget before writing
+            // the JSON answer. `none` or `minimal` keeps it for the content.
+            reasoning_effort: this.config.reasoningEffort,
             stream: false,
           };
 
@@ -330,6 +333,7 @@ class HttpClientLlm implements LlmClient {
     schema: ZodType<T>,
     options: JsonOptions = {},
   ): Promise<JsonCompletion<T>> {
+    const startedAt = Date.now();
     const timeoutMs = options.timeoutMs ?? DEFAULT_JSON_TIMEOUT_MS;
     const maxTokens = options.maxTokens ?? DEFAULT_JSON_MAX_TOKENS;
     const first = await this.chat(request, maxTokens, timeoutMs);
@@ -337,6 +341,12 @@ class HttpClientLlm implements LlmClient {
     if (firstParsed !== null) {
       const validation = schema.safeParse(firstParsed);
       if (validation.success) {
+        this.logger.debug("model json completion", {
+          duration_ms: Date.now() - startedAt,
+          repaired: false,
+          max_tokens: maxTokens,
+          reasoning_effort: this.config.reasoningEffort,
+        });
         return { value: validation.data, raw: first, repaired: false, error: null };
       }
     }
@@ -355,11 +365,21 @@ class HttpClientLlm implements LlmClient {
     if (secondParsed !== null) {
       const validation = schema.safeParse(secondParsed);
       if (validation.success) {
+        this.logger.debug("model json completion repaired", {
+          duration_ms: Date.now() - startedAt,
+          max_tokens: maxTokens,
+          reasoning_effort: this.config.reasoningEffort,
+        });
         return { value: validation.data, raw: second, repaired: true, error: null };
       }
     }
+    const raw = second ?? first ?? "";
     this.logger.warn("model returned invalid JSON, using deterministic fallback", {
       first_error: firstError,
+      duration_ms: Date.now() - startedAt,
+      max_tokens: maxTokens,
+      reasoning_effort: this.config.reasoningEffort,
+      raw_preview: truncate(raw, 400),
     });
     return {
       value: null,

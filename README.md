@@ -350,9 +350,15 @@ Le risposte non contengono token, URL di gateway o variabili d'ambiente.
 2. **Quali messaggi sono usciti?** Ogni segnale mostra il testo Telegram
    composto, lo stato per chunk, il `message_id` e l'eventuale errore.
 3. **Posso ricatturare un periodo?** Il replay usa l'indice giornaliero EDGAR:
-   si scelgono data iniziale, data finale e limite di documenti al giorno. Per
-   default non invia nulla su Telegram e salta i filing già visti; `force`
-   ignora il dedup dell'intervallo, `deliver` abilita l'invio.
+   si scelgono data iniziale, data finale e limite di documenti al giorno. Il
+   default resta 200 documenti/giorno, ma il tetto è 5.000: un giorno recente ha
+   circa 1.300-1.400 Form 4. Per default non invia nulla su Telegram e salta i
+   filing già visti; `force` ignora il dedup dell'intervallo, `deliver` abilita
+   l'invio. Lo stato viene salvato dopo ogni giorno: se il servizio si riavvia,
+   la cattura torna `interrotta` e si riprende dal giorno successivo con il
+   pulsante **Riprendi**. Per tutta la durata viene tenuto un lease del Task API
+   (`outsiders-agent-capture`), così lo Sprite non va in pausa nemmeno chiudendo
+   la tab.
 
 Le credenziali stanno nel `.env` dello Sprite, con permessi `600` e mai
 committato:

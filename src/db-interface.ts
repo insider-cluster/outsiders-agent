@@ -73,6 +73,10 @@ export interface AgentDb {
     expiresAt: string;
   }): Awaitable<void>;
 
+  /** Opaque application state, used to resume long jobs across restarts. */
+  getAppState(key: string): Awaitable<string | null>;
+  setAppState(key: string, payload: string): Awaitable<void>;
+
   insertCandidate(input: {
     event: SignalEvent;
     baseScore: number;
