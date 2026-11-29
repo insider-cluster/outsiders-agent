@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /api/admin
+Disallow: /internal
+
+# Machine-readable surface, not a crawler target.
+Disallow: /api/

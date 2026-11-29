@@ -60,6 +60,58 @@ function loadFavicon(): string {
   }
 }
 
+const FALLBACK_ROBOTS = "User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/admin\n";
+
+function loadRobots(): string {
+  try {
+    return readFileSync(new URL("../public/robots.txt", import.meta.url), "utf8");
+  } catch {
+    return FALLBACK_ROBOTS;
+  }
+}
+
+function loadOgImage(): Buffer | null {
+  try {
+    return readFileSync(new URL("../public/og.png", import.meta.url));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Open Graph, canonical links and the sitemap need absolute URLs, but the
+ * deployment may not know its own public origin. Prefer PUBLIC_BASE_URL, then
+ * the proxy headers, then the scheme the request actually arrived with.
+ */
+function resolveBaseUrl(config: AppConfig, headers: Headers, requestUrl?: string): string {
+  if (config.jobs.publicBaseUrl) return config.jobs.publicBaseUrl;
+  const host =
+    headers.get("x-forwarded-host") ??
+    headers.get("host") ??
+    "outsiders-agent.sprites.app";
+  const forwardedProto = headers.get("x-forwarded-proto");
+  if (forwardedProto) {
+    const proto = forwardedProto.split(",")[0]?.trim() || "https";
+    return `${proto}://${host}`;
+  }
+  const proto = requestUrl?.startsWith("https:") ? "https" : "http";
+  return `${proto}://${host}`;
+}
+
+function renderIndex(html: string, baseUrl: string): string {
+  return html.replaceAll("{{BASE_URL}}", baseUrl);
+}
+
+function buildSitemap(baseUrl: string): string {
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    `  <url><loc>${baseUrl}/</loc><changefreq>hourly</changefreq><priority>1.0</priority></url>`,
+    "</urlset>",
+    "",
+  ].join("\n");
+}
+
 export interface AppDeps {
   config: AppConfig;
   db: AgentDb;
@@ -123,6 +175,7 @@ export function createApp(deps: AppDeps): Hono {
   const indexHtml = loadIndexHtml();
   const adminHtml = loadAdminHtml();
   const favicon = loadFavicon();
+  const ogImage = loadOgImage();
   const capture =
     deps.capture ?? new CaptureJobManager({ config, loop, db, logger });
   const adminEnabled = config.admin.password.length > 0;
@@ -167,7 +220,7 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get("/", (c) => {
     c.header("Cache-Control", "no-store");
-    return c.html(indexHtml);
+    return c.html(renderIndex(indexHtml, resolveBaseUrl(config, c.req.raw.headers, c.req.url)));
   });
 
   app.get("/admin", (c) => {
@@ -187,6 +240,27 @@ export function createApp(deps: AppDeps): Hono {
     c.header("Content-Type", "image/svg+xml; charset=utf-8");
     c.header("Cache-Control", "public, max-age=86400");
     return c.body(favicon);
+  });
+
+  // Social card for link previews on X, LinkedIn and Telegram. Optional: when
+  // the file is missing the page still renders, it just has no preview image.
+  app.get("/og.png", (c) => {
+    if (!ogImage) return c.text("not_found", 404);
+    c.header("Content-Type", "image/png");
+    c.header("Cache-Control", "public, max-age=86400");
+    return c.body(new Uint8Array(ogImage));
+  });
+
+  app.get("/robots.txt", (c) => {
+    c.header("Content-Type", "text/plain; charset=utf-8");
+    c.header("Cache-Control", "public, max-age=3600");
+    return c.body(loadRobots());
+  });
+
+  app.get("/sitemap.xml", (c) => {
+    c.header("Content-Type", "application/xml; charset=utf-8");
+    c.header("Cache-Control", "public, max-age=3600");
+    return c.body(buildSitemap(resolveBaseUrl(config, c.req.raw.headers, c.req.url)));
   });
 
   app.get("/healthz", async (c) => {
