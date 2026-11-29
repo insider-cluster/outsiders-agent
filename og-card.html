@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Outsiders OG card</title>
+    <style>
+      @page { size: 1200px 630px; margin: 0; }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { width: 1200px; height: 630px; }
+      body {
+        background:
+          radial-gradient(760px 420px at 88% -12%, rgba(111, 211, 162, 0.16), transparent 62%),
+          radial-gradient(620px 380px at 2% -6%, rgba(242, 179, 93, 0.12), transparent 58%),
+          #07110f;
+        color: #e9f2ee;
+        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        padding: 56px 64px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        border-top: 8px solid #f2b35d;
+      }
+      .top { display: flex; align-items: center; gap: 18px; }
+      .mark {
+        width: 64px; height: 64px; border-radius: 17px; flex: none;
+        background: #0d1a17; border: 1px solid #2c4a42;
+        display: grid; place-items: center;
+        font-size: 34px; font-weight: 800; color: #f2b35d;
+      }
+      .wordmark { font-size: 30px; font-weight: 750; letter-spacing: -0.4px; }
+      .wordmark span { display: block; font-size: 16px; font-weight: 500; color: #94aaa2; letter-spacing: 0.2px; margin-top: 2px; }
+      .pill {
+        margin-left: auto; display: flex; align-items: center; gap: 9px;
+        border: 1px solid #1e352f; background: #0d1a17; border-radius: 999px;
+        padding: 10px 18px; font-size: 16px; color: #94aaa2;
+      }
+      .dot { width: 10px; height: 10px; border-radius: 50%; background: #6fd3a2; box-shadow: 0 0 12px #6fd3a2; }
+      h1 {
+        font-size: 62px; line-height: 1.06; letter-spacing: -1.6px; font-weight: 800;
+        max-width: 940px; margin-top: 26px;
+      }
+      h1 em { font-style: normal; color: #f2b35d; }
+      .chips { display: flex; gap: 14px; margin-top: 34px; }
+      .chip {
+        background: #11221e; border: 1px solid #1e352f; border-radius: 16px;
+        padding: 16px 22px; min-width: 190px;
+      }
+      .chip .k { font-size: 14px; text-transform: uppercase; letter-spacing: 1.2px; color: #94aaa2; }
+      .chip .v { font-size: 34px; font-weight: 780; margin-top: 4px; letter-spacing: -0.6px; }
+      .chip .v.a { color: #f2b35d; }
+      .chip .v.g { color: #6fd3a2; }
+      .chip .v.w { color: #e9f2ee; }
+      .bottom { display: flex; align-items: flex-end; justify-content: space-between; gap: 30px; }
+      .foot { font-size: 17px; color: #94aaa2; max-width: 560px; line-height: 1.45; }
+      .foot b { color: #cfe0d9; font-weight: 600; }
+      svg { flex: none; }
+    </style>
+  </head>
+  <body>
+    <div>
+      <div class="top">
+        <div class="mark">O</div>
+        <div class="wordmark">Outsiders<span>SEC insider signals</span></div>
+        <div class="pill"><span class="dot"></span>Live · real mode</div>
+      </div>
+      <h1>Insiders buy.<br />We explain <em>why it matters</em>.</h1>
+      <div class="chips">
+        <div class="chip"><div class="k">Signals</div><div class="v a">32</div></div>
+        <div class="chip"><div class="k">Alerts delivered</div><div class="v g">17</div></div>
+        <div class="chip"><div class="k">Insider buys tracked</div><div class="v w">$250M</div></div>
+      </div>
+    </div>
+    <div class="bottom">
+      <div class="foot">
+        <b>SEC Form 4</b> filings, triaged by an agent, explained on Telegram,<br />
+        measured against <b>SPY</b> at 1, 5, 20 and 60 days.
+      </div>
+      <svg width="250" height="96" viewBox="0 0 250 96" fill="none" aria-hidden="true">
+        <path d="M2 86 L28 74 L54 78 L80 60 L106 66 L132 48 L158 52 L184 34 L210 30 L246 10"
+              stroke="#f2b35d" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M2 86 L28 74 L54 78 L80 60 L106 66 L132 48 L158 52 L184 34 L210 30 L246 10 L246 96 L2 96 Z"
+              fill="url(#g)" opacity="0.22" />
+        <circle cx="246" cy="10" r="6" fill="#f2b35d" />
+        <defs>
+          <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#f2b35d" />
+            <stop offset="100%" stop-color="#07110f" stop-opacity="0" />
+          </linearGradient>
+        </defs>
+      </svg>
+    </div>
+  </body>
+</html>
