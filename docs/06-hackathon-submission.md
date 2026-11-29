@@ -16,3 +16,6 @@ This shows an agent that does not limit itself to calling a model: it uses the
 model for judgment, keeps the numbers in the code and knows what to do when the
 model is missing. In mock mode the whole flow is reproducible without
 credentials with `npm run demo:agent`.
+
+The evaluation and feedback path exists in the code, but production evaluations
+are out of scope for this demo: no live performance result is claimed.

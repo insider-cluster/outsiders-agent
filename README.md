@@ -28,9 +28,11 @@ connectors are configured.
    splitting.
 
 Rules decide **whether** an event exists. The agent decides what to investigate,
-which news to use, what to publish and how to rank future candidates. Every model
-output is validated with Zod; if the model is missing or wrong, the deterministic
-fallback takes over.
+which news to use, what to publish and how to rank future candidates. Structured
+model outputs for triage, news filtering and the final decision are JSON
+validated with Zod; free-text explanations have a token limit and always keep the
+deterministic numbers alongside them. If the model is missing or wrong, the
+deterministic fallback takes over.
 
 The public page is read-only. The operational console `/admin` (HTTP Basic)
 explains why a run produced no trigger, shows composed messages and can replay a
@@ -93,9 +95,9 @@ SEC EDGAR → Form 4 parser → cluster / single-trade rules → candidates
 ```
 
 Everything runs in a single Node process: HTTP server, agent loop and scheduler.
-SQLite on the Sprite's persistent filesystem keeps candidates, signals, news,
-decisions, deliveries and weights between wake-ups. In production the database
-can be Supabase Postgres; mock mode and tests use SQLite.
+Mock mode and tests use SQLite on the Sprite filesystem. The deployed Sprite uses
+Supabase Postgres through `DATABASE_URL`, so candidates, signals, news, decisions,
+deliveries and weights survive wake-ups and are shared by multiple processes.
 
 Architecture details: [`docs/01-architecture.md`](docs/01-architecture.md).
 Decision layer: [`docs/10-decision-agent.md`](docs/10-decision-agent.md).
@@ -119,6 +121,8 @@ The essential Sprite settings:
 | `POLL_SECRET` | long secret | auth for `/internal/poll` and `/internal/eval` |
 | `MOCK_MODE` | `false` | real SEC capture |
 | `SEC_USER_AGENT` | name and email | mandatory for SEC EDGAR |
+| `DATABASE_URL` | Supabase Postgres URL | durable shared database |
+| `DB_PATH` | SQLite path | used only when `DATABASE_URL` is empty |
 
 Copy `.env.example` to `.env` only for real mode, then `chmod 600 .env`. Startup
 validation fails fast with the name of the missing variable and the remedy.

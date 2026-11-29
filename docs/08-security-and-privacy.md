@@ -9,9 +9,9 @@ information by law.
 | Data | Nature | Where it lives |
 |---|---|---|
 | Raw Form 4 | public | not stored in full, only normalized fields |
-| Purchases and sales | public, derived | SQLite |
-| Signals | derived, public | SQLite and Telegram |
-| Valuations | derived, synthetic in mock | SQLite |
+| Purchases and sales | public, derived | SQLite (mock/tests) or Supabase Postgres (production) |
+| Signals | derived, public | same database and Telegram |
+| Valuations | derived, synthetic in mock | same database |
 | Tokens and keys | secrets | `.env` or Sprites connectors |
 | Logs | operational | stdout and `/.sprite/logs/` |
 
@@ -62,16 +62,23 @@ data, but the channel becomes a free preview. That is acceptable for the demo.
 If the content is paid in the future, the URL must become private again or be
 protected by authentication.
 
-The public status page is read-only. There are no forms, uploads, logins or
-endpoints that write. The only input is the `ticker` and `kind` filter, passed to
-parameterized queries.
+The public status page is read-only. There are no forms, uploads or logins. The
+page reads `/healthz` and `/api/signals`; the only user input is the `ticker`
+and `kind` filter, passed to parameterized queries. `/healthz` does expose
+detection thresholds, scheduler state and connector status: that is operational
+metadata, not credentials.
+
+The API also has `POST /api/feedback/apply`, which applies feedback for
+evaluations already stored in the database. It is idempotent, cannot create
+signals and does not accept arbitrary weights, but it is a write endpoint and
+should be protected if the public URL is exposed to untrusted traffic.
 
 The `/admin` console is separate and protected by HTTP Basic with `ADMIN_USER`
 and `ADMIN_PASSWORD`. If `ADMIN_PASSWORD` is empty, both the page and the
 `/api/admin/*` APIs respond `503`: there is no open default. Credential
 comparison uses hashes and `timingSafeEqual`. Admin APIs expose counters,
 reasons and message text, never tokens, gateway URLs or environment variables.
-The historical replay is the only write action: it requires authentication, is
+The historical replay is the main write action: it requires authentication, is
 serialized with the scheduler and does not send to Telegram unless `deliver` is
 explicit.
 
@@ -98,9 +105,10 @@ malicious instructions. The prompt says to use only the data and not to invent,
 but the real defense is architectural:
 
 - the model has no tools and cannot call APIs;
-- it cannot change the rules, the `event_id` or the priority;
+- it cannot change the rules, the `event_id`, the amounts or the dates;
+- the priority it proposes is validated and clamped by the code;
 - its output is escaped and published as text;
-- if the model fails, the template is used.
+- if the model fails, the deterministic fallback is used.
 
 For a public version, a content filter and a length limit will also be needed.
 
@@ -119,7 +127,9 @@ no external calls, so the risk is contained. Before a public launch, add:
 
 The bot can write only to the configured channel. If the token is stolen, whoever
 holds it can send messages in the bot's name. Remedy: revoke it from BotFather and
-issue a new token. The bot does not read private messages and has no webhook.
+issue a new token. The webhook is protected by `TELEGRAM_WEBHOOK_SECRET`; when the
+webhook is not configured, the bot uses long polling. Commands are answered only
+in authorized chats.
 
 ### Connectors
 
@@ -141,11 +151,13 @@ Production dependencies:
 
 - `hono`;
 - `zod`;
-- `fast-xml-parser`.
+- `fast-xml-parser`;
+- `pg`.
 
-Development dependencies: TypeScript and the Node types. The lockfile is
-committed and the deploy uses `npm ci`. There are no `postinstall` scripts,
-native binaries or exotic packages. Run `npm audit` and update carefully.
+Development dependencies: TypeScript, the Node types and the `pg` types. The
+lockfile is committed and the deploy uses `npm ci`. There are no `postinstall`
+scripts, native binaries or exotic packages. Run `npm audit` and update
+carefully.
 
 ### Network
 
@@ -155,25 +167,25 @@ In real mode the process contacts:
 - `api.telegram.org` or the Sprites gateway;
 - `api.sprites.dev` for the connectors;
 - `query1.finance.yahoo.com` for prices;
+- the Supabase pooler host for Postgres;
 - the configured LLM endpoint.
 
 There are no calls in mock mode. If you want to restrict egress, these are the
 hosts to allow.
 
-## Organization confidentiality
+## Repository confidentiality
 
-The `insider-cluster/outsiders-agent` repository stays **private**. Do not create
-public repositories, public forks or gists with code or configuration.
+The `insider-cluster/outsiders-agent` repository is **public**. Never commit
+`.env`, tokens, connection ids, gateway URLs with credentials or database dumps.
+The `.gitignore` covers `.env`, `data/`, `dist/` and `.tmp/`.
 
-For the submission:
+- Keep credentials in the Sprite's `.env` and in the Sprites connectors.
+- Do not put secrets in issues, screenshots or commit messages.
+- If an archive is shared, exclude `.env`, `data/`, `dist/` and `.tmp/`.
+- If a secret is committed by mistake, rotate it first, then clean the history.
 
-- share access with the judges according to the organizers' instructions;
-- do not make the repository public just for convenience;
-- do not upload screenshots with tokens, connection ids or gateway URLs;
-- if an archive is needed, exclude `.env`, `data/`, `dist/` and `.tmp/`.
-
-The public status page does not reveal the organization, the repository or the
-connectors beyond the provider name.
+The public status page does not reveal the organization or the connectors beyond
+the provider name.
 
 ## Synthetic data
 
@@ -185,11 +197,12 @@ labeled `source: "synthetic"`. They must not be presented as real results.
 
 - The database grows by a few kilobytes per signal. There is no automatic
   expiry.
-- Signals can be deleted manually from the SQLite file.
+- Signals can be deleted from Supabase in production or from the SQLite file in
+  mock/local mode.
 - Telegram keeps messages according to its own rules.
 - Sprite logs stay in `/.sprite/logs/services/` and can be rotated or deleted.
-- Sprites checkpoints include the filesystem and therefore `.env` and the
-  database. They must be treated as sensitive material and deleted when no
+- Sprites checkpoints include the filesystem and therefore `.env`; the Supabase
+  database is external. Treat checkpoints as sensitive and delete them when no
   longer needed.
 
 ## Incident reporting

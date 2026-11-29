@@ -64,7 +64,7 @@ Hono offers routing, JSON, HTML and in-memory tests. It does not include a Node
 server, but the needed adapter is just a few dozen lines: it converts
 `IncomingMessage` into `Request`, calls `app.fetch()` and rewrites the response,
 streaming included. Avoiding `@hono/node-server` keeps the production dependency
-list at three packages.
+list at four packages (`hono`, `zod`, `fast-xml-parser`, `pg`).
 
 Express or Fastify would have added surface and middleware without solving
 anything specific. For SSE and JSON the standard web objects are enough.
@@ -89,9 +89,9 @@ clear what happens and makes the tests predictable.
 
 ## Tests with `node:test`
 
-No additional framework. The tests cover the two parts that can generate costly
-errors: the rule thresholds and the Form 4 parser. The XML fixtures are
-versioned. No test uses the network or credentials.
+No additional framework. The tests cover the rule thresholds and the Form 4
+parser, plus the agent pipeline, the API, the admin surface and the connectors.
+The XML fixtures are versioned. No test uses the network or credentials.
 
 ## Telegram as the main channel
 
@@ -100,7 +100,8 @@ versioned. No test uses the network or credentials.
 - The project already publishes to a Telegram channel. There is no frontend to
   host, no domain to buy and no app to get approved.
 - It works on mobile, desktop and web without installation.
-- The judges can open the channel and see a real signal, not a screenshot.
+- The channel is already public, so anyone can open it and see a real signal, not
+  a screenshot.
 - HTML formatting is enough for priority, amounts, reasons and SEC links.
 - Deduplication and the 4096-character split are already a solved problem in the
   reference.
@@ -115,9 +116,9 @@ versioned. No test uses the network or credentials.
 ## Read-only status page
 
 The status page serves two purposes: to prove that the service is alive and to
-give a public URL to show in the submission. It has no login, does not write and
-does not expose configuration. It is an HTML file without a framework, served by
-the same process.
+give a public URL for the demo. It has no login, does not write and does not
+expose configuration. It is an HTML file without a framework, served by the same
+process.
 
 ## Why a PWA is deferred
 
@@ -135,8 +136,8 @@ would introduce costs higher than the benefits:
   retention and deletion. Today we only handle public SEC data.
 - **Security surface**: login, per-user APIs, upload, local state. Every piece
   has to be designed and tested.
-- **Time**: the Hacksgiving week is better spent on rules, connectors and the
-  demo than on a frontend that is not yet validated.
+- **Time**: project time is better spent on rules, connectors and the demo than
+  on a frontend that is not yet validated.
 
 ### What would justify a PWA
 
@@ -159,11 +160,12 @@ the agent's value.
 
 ## Determinism before the LLM
 
-The rules decide whether a signal exists. The LLM only writes the explanation and
-cannot change thresholds, amounts or priority. If the model is down, slow or
-answers badly, the signal is published anyway with a deterministic explanation.
-This makes the system testable and prevents a hallucination from becoming a
-signal.
+The rules decide whether a signal exists. The model only chooses what to
+investigate, which news to keep and whether to alert, watchlist or stay silent.
+It cannot change thresholds, amounts, dates, URLs or the `event_id`. If the model
+is down, slow or answers badly, the pipeline continues with deterministic
+ranking and thresholds. This makes the system testable and prevents a
+hallucination from becoming a signal.
 
 ## What it is not
 

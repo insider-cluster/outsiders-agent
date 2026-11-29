@@ -23,7 +23,7 @@ The internal `setInterval` stays in the code, but is disabled on Sprite with:
 SCHEDULER_ENABLED=false
 ```
 
-On Fly or locally it can stay active.
+On a local always-on machine it can stay active.
 
 ## Endpoints
 
@@ -71,7 +71,9 @@ loop.evaluateRecent(EVAL_BATCH_SIZE)
 
 Status: `202 Accepted`.
 
-It serves a separate, future Fly Scheduled Machine dedicated to evaluation.
+It serves a separate, future Fly Scheduled Machine dedicated to evaluation. That
+machine has not been created; production evaluation is out of scope for this
+demo.
 
 With:
 
@@ -195,7 +197,7 @@ roughly 2–5 hours. One run per hour stays within the window, with margin.
 
 The only risk is spikes: if more than 1000
 filings occur in one hour, the oldest ones leave the window before the next run.
-That is why the Telegram `/check_now` machine stays available as a manual
+That is why the Telegram `/check_now` command stays available as a manual
 trigger.
 
 The command is in [`scripts/poll-once.sh`](../scripts/poll-once.sh), the same
@@ -299,7 +301,7 @@ receives `401` and the external poll stops:
 
 ```bash
 # 1. Sprite: new value in .env (chmod 600), then service restart
-sprite-env services restart outsiders-agent
+sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && sprite-env services restart outsiders-agent'
 
 # 2. Fly app: overwrites the secret, without touching the machine
 fly secrets set POLL_SECRET="<new-value>" -a outsiders-agent

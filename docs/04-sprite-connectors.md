@@ -17,8 +17,9 @@ The request leaves the Sprite without an `Authorization` header. The gateway
 identifies the Sprite, checks the policy and forwards to the provider with the
 correct credential.
 
-This is why the repository contains no keys and why `.env.example` only has empty
-fields. A connector without a policy cannot be used by any Sprite.
+This is why the repository contains no keys and why `.env.example` only has
+placeholders and non-sensitive defaults. A connector without a policy cannot be
+used by any Sprite.
 
 ## Which connectors Outsiders uses
 
@@ -26,14 +27,13 @@ fields. A connector without a policy cannot be used by any Sprite.
 |---|---|---|---|
 | Pinecone | memory of similar signals | no | no-op |
 | Exa | news about the ticker | no | no-op |
-| Ollama | explanation with a model | no | deterministic template |
+| Ollama | model for triage, news and decision | no | deterministic fallback |
 | Telegram | signal delivery | no | simulated delivery in mock |
 | Custom API | alternative for Telegram | no | disabled |
 
-For the Hacksgiving rule, **at least one connector** is enough. Pinecone and Exa
-are Sprites connectors and are integrated in the code. Telegram is the main
-channel, but it is not in the list of first-party connectors: it is covered
-further below.
+Pinecone and Exa are Sprites connectors and are integrated in the code. Telegram
+is the main channel, but it is not in the list of first-party connectors: it is
+covered further below.
 
 ## Pinecone
 
@@ -47,7 +47,7 @@ nearest ones. The Telegram message shows the "Already seen" section.
 
 The code supports two ways.
 
-#### A. Direct Pinecone (recommended on Fly.io)
+#### A. Direct Pinecone (recommended locally)
 
 1. Create an account at <https://app.pinecone.io>.
 2. Create a project and a **classic vector** index:
@@ -79,7 +79,7 @@ https://<PINECONE_HOST>/vectors/upsert
 
 with the `Api-Key` header.
 
-#### B. Pinecone through the Sprites gateway
+#### B. Pinecone through the Sprites gateway (used on the Sprite)
 
 1. In the Fly.io dashboard open the organization, then **Sprites**,
    **Connectors**, **Add connection**.
@@ -123,7 +123,7 @@ message.
 
 ### Configuration
 
-On Fly.io or locally the direct API key is enough:
+On the Sprite use the connector; locally the direct API key is enough:
 
 1. Create an account at <https://dashboard.exa.ai>.
 2. Open <https://dashboard.exa.ai/api-keys> and create a new API key.
@@ -173,9 +173,13 @@ title/snippet and ticker, issuer, insider names.
 
 ### Why
 
-The default explanation is deterministic. A model can add context in two or three
-sentences, for example by linking the insiders' role or a recent news item. It
+The model adds context and judgement. It can choose which candidates to
+investigate, propose search queries, filter news and propose the final action. It
 cannot change the rules.
+
+The deployed Sprite uses an **online OpenAI-compatible endpoint** (for example
+OpenCode Go) through `LLM_BASE_URL` and `LLM_API_KEY`. The Ollama connector below
+is an optional first-party path; both feed the same client.
 
 ### Configuration
 
@@ -218,7 +222,7 @@ LLM_SESSION_ID=outsiders-agent
 
 The client automatically adds `x-opencode-session` when the base URL contains
 `opencode.ai`: the Go API requires it for routing and caching. The OpenCode token
-must not be committed; on Fly it must be set with `fly secrets set`.
+must not be committed; on the Sprite it lives in `.env` with `600` permissions.
 
 If the model is slow, returns an error or returns empty text, the loop uses the
 template explanation. The signal is never lost because of the LLM.
@@ -252,8 +256,8 @@ first-party list. The Bot API puts the token in the URL path, not in a header:
 https://api.telegram.org/bot<TOKEN>/sendMessage
 ```
 
-This makes the token harder to hide with a generic connector. For the hackathon
-there are two paths.
+This makes the token harder to hide with a generic connector. There are two
+paths.
 
 ### Path A: token in the Sprite env file
 
@@ -303,10 +307,11 @@ signal stays in the database and on the status page.
 
 ### Commands
 
-The bot reads commands with long polling and replies only to authorized chats.
-On startup it registers the `/` menu with `setMyCommands`. Available commands:
-`/help`, `/status`, `/signals`, `/watchlist`, `/decisions`, `/candidates`,
-`/weights`, `/config`, `/ping`.
+The bot accepts commands through the webhook when it is configured, and falls
+back to long polling otherwise. It replies only to authorized chats. On startup
+it registers the `/` menu with `setMyCommands`. Available commands:
+`/help`, `/start`, `/status`, `/signals`, `/watchlist`, `/decisions`,
+`/candidates`, `/weights`, `/config`, `/check_now`, `/ping`.
 
 The allowlist is `TELEGRAM_ALLOWED_CHAT_IDS` (comma-separated). If it is empty
 only `TELEGRAM_CHAT_ID` applies. The commands are read-only and do not change

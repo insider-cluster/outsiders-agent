@@ -9,7 +9,7 @@ not always-on Linux machine, and it must be demonstrable without credentials.
 Two requirements guide the architecture:
 
 - **a single process**: HTTP server, agent loop and scheduler share the same
-  Node 24 runtime and the same SQLite file;
+  Node 24 runtime and the same database (SQLite in mock, Postgres in production);
 - **controlled degradation**: every external dependency is optional and has an
   explicit state, visible in `/healthz`.
 
@@ -80,7 +80,9 @@ Two requirements guide the architecture:
 
 1. `loadConfig()` validates the environment. If `MOCK_MODE=false` and a valid SEC
    User-Agent is missing, the process exits before opening the database.
-2. SQLite is opened. The schema is idempotent and is created on the first start.
+2. The database backend is opened (SQLite in mock, Supabase Postgres when
+   `DATABASE_URL` is set). The schema is idempotent and is created on the first
+   start.
 3. The connectors are built. Each one logs a line with the reason why it is
    active or disabled.
 4. In mock mode, if the database is empty, `seedDemo()` inserts the fixtures and
@@ -88,8 +90,11 @@ Two requirements guide the architecture:
    simulated delivery. This way `/api/signals` and `/api/decisions` are populated
    before the HTTP port is opened.
 5. The server starts on `0.0.0.0:PORT`.
-6. In real mode the EDGAR scheduler starts. In mock mode it stays off.
-7. On `SIGINT` or `SIGTERM`, scheduler and server stop, then SQLite is closed.
+6. In real mode the EDGAR scheduler starts, unless `SCHEDULER_ENABLED=false` as on
+   the Sprite, where the poll comes from the external Fly machine. In mock mode it
+   stays off.
+7. On `SIGINT` or `SIGTERM`, scheduler and server stop, then the database is
+   closed.
 
 ## Data model
 
@@ -107,6 +112,7 @@ Two requirements guide the architecture:
 | `weights` | weight, samples and update per reason code |
 | `weight_history` | history of every weight update |
 | `feedback_applied` | `(event_id, horizon)` pairs already applied |
+| `app_state` | persisted backfill progress and other small JSON state |
 
 `purchases` was not in the track's minimal list, but it is essential to reproduce
 the correlator semantics: a cluster is computed over all the transactions in the
@@ -150,7 +156,7 @@ simplifies:
 The limit is that it does not scale horizontally. For the current volume, one
 Form 4 every few minutes and one Telegram channel, it is not a problem. If the
 product grew, the first step would be to separate the poller from the server and
-move SQLite to Postgres, not to add an orchestrator.
+run several readers against Postgres, not to add an orchestrator.
 
 ## Scheduler and concurrency
 
@@ -158,9 +164,10 @@ The loop has a `running` flag. If a poll is still in progress, the next one is
 skipped and logged. This avoids two concurrent writes on the same correlation
 state. In mock mode the scheduler is disabled and there are no active timers.
 
-Return evaluation runs after publication and then again on signals that have
-fewer than four horizons. In real mode, stock exchange days not yet elapsed
-simply produce no rows.
+Return evaluation runs after publication when evaluation is enabled, and again on
+signals that have fewer than four horizons. With `EVAL_ON_POLL=false` it runs only
+through `/internal/eval`. In real mode, stock exchange days not yet elapsed simply
+produce no rows.
 
 ## SSE and status page
 
@@ -191,8 +198,10 @@ the sources and destinations change.
 
 ## Deploy
 
-The Sprite runs `node --env-file-if-exists=.env dist/src/main.js` as a service
-with `--http-port 3000`. The filesystem keeps `data/outsiders.db`. Secrets live
-in the Sprites connectors, not in the repository and not in the status page.
+The Sprite runs `node --env-file-if-exists=.env dist/src/main.js` as a service.
+Mock mode and tests keep SQLite in `data/outsiders.db`; the deployed Sprite uses
+Supabase Postgres through `DATABASE_URL`. Secrets live in the Sprite's `.env`
+and, for first-party providers, in the Sprites connectors. They never appear in
+the repository or on the status page.
 
 The step-by-step guide is in [`05-sprite-deploy.md`](05-sprite-deploy.md).

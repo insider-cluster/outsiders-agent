@@ -110,13 +110,12 @@ independent information reach the same conclusion in the same window.
 
 ## Single large purchase rule
 
-A single purchase is significant when it exceeds `BIG_TRADE` and satisfies at
+A single purchase is significant when it is at least `BIG_TRADE` and satisfies at
 least one of the three conditions:
 
 - **first purchase in 12 months**: there is no previous purchase by the same
   insider on the same issuer, or the last one is older than 365 days;
-- **stake jump**: the personal stake grows by at least `STAKE_JUMP_PCT`
-  percentage points;
+- **stake jump**: the personal stake grows by at least `STAKE_JUMP_PCT` percent;
 - **company top executive**: role or title contains CEO, chief executive, CFO,
   chief financial, president or chair.
 
@@ -192,9 +191,13 @@ The 0 to 100 score measures the strength of the signal, it is not advice:
 
 Priority: `HIGH` from 70, `MEDIUM` from 45, `LOW` below 45.
 
-The one-month decline is implemented but depends on a price enrichment that is
-not wired in this scaffold. Without that datum the reason does not appear and the
-points are not awarded.
+The one-month decline is computed by the price enrichment (`src/market/prices.ts`)
+from Yahoo Finance: it compares the latest close with the close about 21 trading
+sessions earlier. Without a price (`PRICE_ENRICH_ENABLED=false`, timeout or
+missing ticker) the reason does not appear and the points are not awarded.
+
+The market-cap bonus is implemented, but the public chart endpoint does not
+expose `marketCap`, so in practice those 5 points are never awarded.
 
 ## Signal payload
 

@@ -1,7 +1,8 @@
 # Telegram Commands
 
 The agent exposes a set of read-only commands in the configured Telegram chat.
-The commands use long polling (`getUpdates`), so no webhook is needed.
+The bot uses the webhook when `TELEGRAM_WEBHOOK_URL` is set and falls back to
+long polling (`getUpdates`) otherwise.
 
 ## List
 
@@ -29,9 +30,10 @@ Examples:
 
 ## Native `/` menu
 
-At startup the app calls `setMyCommands` with the list above. When you type
-`/` in the chat, Telegram shows the menu with the descriptions. If the menu does not
-appear right away, restart the app or wait a few seconds.
+At startup the app calls `setMyCommands` with the registered commands. When you
+type `/` in the chat, Telegram shows the menu with the descriptions. `/start` is
+accepted as an alias of `/help` and is not listed separately in the menu. If the
+menu does not appear right away, restart the app or wait a few seconds.
 
 The menu is **global** for the bot: if the same bot is used in other chats,
 they will see the list but the commands will only respond to authorized chats.
@@ -68,20 +70,19 @@ TELEGRAM_ALLOWED_CHAT_IDS=<chat id 1>,<chat id 2>
 - Commands from unauthorized chats are ignored and logged.
 - In `MOCK_MODE=true` the command bot is disabled: it makes no network calls.
 
-On Fly:
+On the Sprite, the values live in `.env`:
 
 ```bash
-fly secrets set TELEGRAM_BOT_TOKEN="..." -a outsiders-agent
-fly secrets set TELEGRAM_CHAT_ID="..." -a outsiders-agent
-fly secrets set TELEGRAM_ALLOWED_CHAT_IDS="..." -a outsiders-agent
+sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && chmod 600 .env'
+sprite file edit outsiders-agent:/home/sprite/outsiders-agent/.env
 ```
 
-`TELEGRAM_ALLOWED_CHAT_IDS` is not a credential, but it can stay a secret if
-you prefer not to expose it.
+`TELEGRAM_ALLOWED_CHAT_IDS` is not a credential, but it can stay private if you
+prefer not to expose it.
 
-## Webhook
+## Polling conflict
 
-The app uses long polling or webhook.
+The app uses the webhook when configured, otherwise long polling.
 
 If a webhook is set on the bot, `getUpdates` returns `409 Conflict`.
 In that case:
@@ -99,5 +100,6 @@ automatically at startup.
 - The commands are read-only: they do not change thresholds, weights or configuration.
 - There is no command to publish signals manually.
 - The allowlist must be set before making the bot public.
-- The bot token stays in a secret, not in the status page and not in the logs.
+- The bot token stays in `.env` or a secret store, not in the status page and not
+  in the logs.
 - The responses include only data already present in the DB and public SEC links.

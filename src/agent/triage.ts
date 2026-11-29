@@ -739,7 +739,7 @@ export async function triagePending(deps: TriageDeps): Promise<TriageSummary> {
         action: "rejected",
         priority: candidate.event.priority,
         confidence: 0,
-        rationale: `errore interno durante la pipeline: ${message}`.slice(0, MAX_RATIONALE),
+        rationale: `internal pipeline error: ${message}`.slice(0, MAX_RATIONALE),
         model: "deterministic",
         promptVersion: PROMPT_VERSION,
         fallback: true,

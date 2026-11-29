@@ -11,8 +11,8 @@ is missing.
   malformed input.
 - Cluster and single purchase rules with tests on thresholds, deduplication and
   stability of the `event_id`.
-- SQLite persistence with transactions, status, per-chunk deliveries and
-  evaluations.
+- SQLite for mock/tests and Supabase Postgres in production, with status,
+  per-chunk deliveries and evaluations.
 - Persistent candidates, triage with mock LLM or deterministic fallback, filtered
   Exa news, alert/watchlist/silence decision and per-stage audit.
 - Reason code weights updated from realized returns, with clamp, minimum sample
@@ -21,23 +21,26 @@ is missing.
   simulated delivery, synthetic evaluation and feedback.
 - Hono server with status page, health, API, SSE and clean shutdown.
 - Sprites connectors with explicit status and degradation without exceptions.
-- Smoke and demo scripts.
+- Admin console with diagnostics, paginated purchases and historical backfill.
+- Smoke and demo scripts, plus GitHub Actions CI.
 
 ## Deliberately simplified
 
 ### EDGAR polling
 
-`edgar/client.ts` reads the Atom feed and the daily index, but does not yet
-implement:
+`edgar/client.ts` reads the Atom feed with pagination
+(`EDGAR_MAX_PAGES`, 100 entries per page) and the daily index for the `/admin`
+backfill. `seen_filings` deduplicates accessions across runs.
 
-- recovery of the last hours at startup;
-- pagination beyond the first 100 filings;
-- backfill of a range of days;
-- handling of `4/A` documents as corrections;
-- resumption from a persistent cursor.
+It does not yet implement:
 
-It is enough to demonstrate the flow, not for continuous ingestion. The first
-step is to save the last processed accession and add a recovery job.
+- a persistent cursor: every poll starts from the newest Atom page;
+- a guaranteed window beyond `EDGAR_MAX_PAGES` (about 1000 entries), so a spike
+  can skip older filings;
+- semantic handling of `4/A` documents as corrections (they are parsed as `4`);
+- a per-day retry queue for failed documents during a backfill.
+
+The first step is a persistent cursor and a recovery job for the last hours.
 
 ### Pinecone
 
@@ -65,9 +68,9 @@ true.
 ### LLM
 
 The model now has four roles: triage, query planning, news filter and final
-decision, in addition to the explanation. Every response is JSON validated with
-Zod, with one repair attempt and a timeout. If it is missing, the flow continues
-with ranking, keyword match and deterministic thresholds.
+decision, in addition to the free-text explanation. Structured responses are JSON
+validated with Zod, with one repair attempt and a timeout. If it is missing, the
+flow continues with ranking, keyword match and deterministic thresholds.
 
 There is not yet:
 
@@ -86,7 +89,8 @@ it must be treated as untrusted input.
 
 The `DROP_PCT` rule now receives `change1m` from Yahoo Finance
 (`src/market/prices.ts`): percentage change between the last close and the one
-about 21 trading sessions earlier, in percentage points (for example `-18.4`).
+about 21 trading sessions earlier, in percent (for example `-18.4` for an 18.4%
+decline).
 
 The enrichment is conservative:
 
@@ -141,14 +145,15 @@ deterministic one over a historical period.
 
 ### Telegram
 
-The channel is a single one. There are no commands, per-ticker subscriptions,
-threads or preferences. Direct delivery with a token is acceptable for a demo,
-but for a product the Custom API connector or a relay is needed.
+The channel is a single one. The bot has read-only commands (`/status`,
+`/signals`, `/watchlist`, `/decisions`, `/candidates`, `/weights`, `/config`,
+`/check_now`, `/ping`), but there are no per-ticker subscriptions, threads or
+preferences. Direct delivery with a token is acceptable for a demo, but for a
+product the Custom API connector or a relay is needed.
 
 To do:
 
-- webhook for the `/start`, `/stop`, `/watch` commands;
-- subscription tables;
+- subscription tables and per-user preferences;
 - per-user rate limit;
 - different templates for channel and private message;
 - delivery metrics.
@@ -162,11 +167,9 @@ or per-event detail.
 ### Persistence and migrations
 
 The schema is created with `CREATE TABLE IF NOT EXISTS`. There is no database
-version. Before a destructive change you need:
-
-- `PRAGMA user_version`;
-- numbered and idempotent migrations;
-- migration tests from a copy of the database.
+version. Before a destructive change you need numbered and idempotent migrations:
+`PRAGMA user_version` for SQLite and a migration table for Postgres, plus tests
+from a copy of the database.
 
 ### PWA
 
@@ -174,21 +177,18 @@ Postponed. The conditions that would justify it are in
 [`02-technical-choices.md`](02-technical-choices.md). It should not be built
 before having users, retention or an explicit request.
 
-## Next steps, in order
+## Remaining work, in order
 
 | Priority | Work | Acceptance criterion |
 |---|---|---|
-| 1 | Real verification on Sprite | a real Form 4 generates a signal and a Telegram message |
-| 2 | Pinecone connector | query and upsert work with the real index |
-| 3 | Price enrichment (done) | `change1m` from Yahoo, drop rule visible |
-| 4 | EDGAR recovery | persistent cursor and 5-day backfill |
-| 5 | Real evaluations | four horizons saved after 60 trading days |
-| 6 | SQLite migrations | `user_version` and upgrade tests |
-| 7 | Weight calibration | walk-forward and comparison with the deterministic ranking |
-| 8 | Protected API | token or basic auth if the URL is public |
-| 9 | CI | GitHub Actions with typecheck, test and smoke |
-| 10 | Metrics | counts per outcome, latency, errors per connector |
-| 11 | PWA | only if the listed conditions are met |
+| 1 | Pinecone end-to-end | query and upsert work with the real index |
+| 2 | EDGAR recovery | persistent cursor, `4/A` corrections and a safe window |
+| 3 | Real evaluations | four horizons saved after 60 trading days |
+| 4 | Postgres migrations | numbered and tested schema changes |
+| 5 | Weight calibration | walk-forward and comparison with the deterministic ranking |
+| 6 | API protection | rate limit and auth for `/api/feedback/apply` if the URL is public |
+| 7 | Metrics | counts per outcome, latency, errors per connector |
+| 8 | PWA | only if the listed conditions are met |
 
 ## Non-urgent ideas
 
@@ -218,7 +218,7 @@ before having users, retention or an explicit request.
 
 - Do not add an ORM for a few queries.
 - Do not add a frontend framework for one page.
-- Do not move to Postgres without a measured reason.
+- Do not change the database backend again without a measured reason.
 - Do not use the LLM to decide whether a signal exists.
 - Do not promise returns.
-- Do not publish the repository without approval.
+- Do not commit `.env`, credentials or private infrastructure details.

@@ -8,7 +8,7 @@ The principle is simple:
 
 - numbers and facts come from the code and from the SEC;
 - the model adds judgement, not data;
-- every model response is JSON validated with Zod;
+- every structured model response is JSON validated with Zod;
 - if the model is missing, times out or returns invalid JSON, there is always a
   deterministic fallback;
 - no financial advice, no price targets, no invented data.
@@ -68,9 +68,10 @@ flag prevents overlaps between poll and triage.
 | `feedback_applied` | PK `(event_id, horizon)`, makes the feedback idempotent |
 | `signals` | new column `status TEXT NOT NULL DEFAULT 'alert'` |
 
-The `signals.status` migration is idempotent: the constructor reads
-`PRAGMA table_info(signals)` and adds the column only if it is missing. Signals
-that already exist stay `alert`.
+The `signals.status` migration is idempotent in both backends: SQLite reads
+`PRAGMA table_info(signals)`, Postgres uses
+`ALTER TABLE signals ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'alert'`.
+Signals that already exist stay `alert`.
 
 `candidates` uses `INSERT OR IGNORE`: the same `event_id` is not reinserted,
 even if it had previously been discarded.
@@ -252,9 +253,9 @@ the ranking factor stays `1.0`. This is a deliberate choice: it prevents one or
 two random returns from changing the order of the candidates. The default is 1
 in mock to show the effect immediately and 5 in real mode to reduce the noise.
 
-The weights influence only the ranking of the candidates and the priority. They
-do not change detection: the rules still decide whether an event is a cluster or
-a large purchase.
+The weights influence the ranking of the candidates and the priority chosen by
+the deterministic fallback. They do not change detection: the rules still decide
+whether an event is a cluster or a large purchase.
 
 ## API
 

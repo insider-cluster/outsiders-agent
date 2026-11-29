@@ -1,8 +1,8 @@
 # Sprite deployment
 
 This guide takes the repository onto a Fly.io Sprite and runs it as a service
-that restarts after a pause. You need a Fly.io account and, for the private
-repository, GitHub access.
+that restarts after a pause. You need a Fly.io account and access to the
+`insider-cluster/outsiders-agent` repository (public).
 
 ## 1. Prerequisites
 
@@ -53,26 +53,12 @@ sprite exec -- npm --version
 
 ## 4. Get the code onto the Sprite
 
-### Option A: clone with a deploy key
+### Option A: clone from GitHub
 
-Create a dedicated SSH key, add it as a **read-only deploy key** to the GitHub
-repository and upload it to the Sprite:
+The repository is public:
 
 ```bash
-ssh-keygen -t ed25519 -C "outsiders-agent-sprite" -f ~/.ssh/outsiders_deploy
-# add ~/.ssh/outsiders_deploy.pub as a read-only deploy key on GitHub
-sprite exec -- mkdir -p /home/sprite/.ssh
-sprite file push ~/.ssh/outsiders_deploy /home/sprite/.ssh/outsiders_deploy
-sprite exec -- chmod 600 /home/sprite/.ssh/outsiders_deploy
-sprite exec -- bash -c 'cat > /home/sprite/.ssh/config <<EOF
-Host github.com
-  HostName github.com
-  User git
-  IdentityFile /home/sprite/.ssh/outsiders_deploy
-  IdentitiesOnly yes
-EOF
-chmod 600 /home/sprite/.ssh/config'
-sprite exec -- git clone git@github.com:insider-cluster/outsiders-agent.git /home/sprite/outsiders-agent
+sprite exec -- git clone https://github.com/insider-cluster/outsiders-agent.git /home/sprite/outsiders-agent
 ```
 
 ### Option B: local copy
@@ -109,8 +95,8 @@ Minimum values for real mode:
 ```env
 MOCK_MODE=false
 PORT=3000
-DB_PATH=./data/outsiders.db
 SEC_USER_AGENT=Outsiders Agent name.surname@example.com
+DATABASE_URL=postgresql://outsiders_agent.<project-ref>:<password>@aws-0-eu-west-1.pooler.supabase.com:6543/postgres
 TELEGRAM_BOT_TOKEN=<token>
 TELEGRAM_CHAT_ID=@outsiders_segnali
 PINECONE_CONNECTION_ID=<connection id>
@@ -121,7 +107,18 @@ LLM_BASE_URL=https://opencode.ai/zen/go/v1
 LLM_API_KEY=<api key>
 LLM_MODEL=deepseek-v4.1-flash
 SPRITES_GATEWAY_URL=https://api.sprites.dev/v1/gateway
+SCHEDULER_ENABLED=false
+EVAL_ON_POLL=false
+POLL_SECRET=<secret>
+PUBLIC_BASE_URL=https://<sprite-url>
 ```
+
+`DATABASE_URL` selects Supabase Postgres. If it is empty, real mode falls back to
+`DB_PATH` and a local SQLite file.
+
+With `SCHEDULER_ENABLED=false` the internal scheduler is off and the poll comes
+from the Fly Scheduled Machine in [`13-scheduler-polling.md`](13-scheduler-polling.md).
+`PUBLIC_BASE_URL` is the Sprite URL used by the scheduler and the sitemap.
 
 The agent calls an **online OpenAI-compatible endpoint** configured with
 `LLM_BASE_URL` and `LLM_API_KEY`. `LLM_PROVIDER=openai` selects the protocol, not
@@ -221,8 +218,8 @@ Before making it public check that:
 - the Telegram channel is the intended one.
 
 The status page is read-only and has no login. If the repository or the data
-become sensitive, go back to `--url-auth sprite` and share access with the judges
-explicitly.
+become sensitive, go back to `--url-auth sprite` and use the Sprite's access
+controls.
 
 After the demo you can restore:
 
@@ -268,10 +265,14 @@ sprite checkpoint list
 sprite restore <version>
 ```
 
-The checkpoint saves the filesystem, including the database. It is useful before
-a risky change, but it does not replace a data backup.
+The checkpoint saves the filesystem, including `.env` and a local SQLite file. It
+does not include the Supabase database used by the deployed Sprite. It is useful
+before a risky change, but it does not replace a data backup.
 
 ## 11. Database backup
+
+The deployed Sprite uses Supabase Postgres: use the Supabase dashboard or its
+scheduled backups. The commands below apply only to a local SQLite fallback:
 
 ```bash
 sprite file pull outsiders-agent:/home/sprite/outsiders-agent/data/outsiders.db ./outsiders.db
@@ -297,13 +298,14 @@ sprite exec -- sprite-env services start outsiders-agent
 | EDGAR responds 403 | User-Agent missing or fake | set a real name and email |
 | Telegram does not deliver | bot not an administrator or wrong chat id | check with `getMe` and the channel permissions |
 | Pinecone 404 | different data plane path | check the connector page |
-| the database is empty after a restore | checkpoint older than the seed | restart in mock or rerun the poll |
+| the local SQLite fallback is empty after a restore | checkpoint older than the seed | restart in mock or rerun the poll |
 | the phone does not open the URL | `--url-auth sprite` | use `public` only for the demo |
 
 ## 13. Costs and pause
 
 The Sprite pauses when it receives no traffic. The service does not keep the
-machine running by itself: it restarts on wake. The database stays on disk. The
+machine running by itself: it restarts on wake. The Supabase database is external
+and unaffected by the pause; a local SQLite fallback stays on disk. The
 Hacksgiving free plan is enough for the demo and for a few days of polling.
 
 The backfill from the `/admin` console acquires a lease of the Task API
