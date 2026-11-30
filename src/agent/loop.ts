@@ -634,7 +634,7 @@ export class AgentLoop {
     }
 
     if (!this.config.agent.enabled) {
-      await this.processLegacySignal(event, decision, summary, options);
+      await this.processLegacySignal(event, decision, purchase, summary, options);
       return;
     }
 
@@ -647,6 +647,8 @@ export class AgentLoop {
       weightedScore: weighted,
       reasonCodes: codes,
       accession: event.accession,
+      tradeDate: purchase.tradeDate,
+      filed: purchase.filed,
       status: "pending",
     });
     if (!inserted) {
@@ -672,6 +674,7 @@ export class AgentLoop {
   private async processLegacySignal(
     event: SignalEvent,
     decision: RuleDecision,
+    purchase: Purchase,
     summary: RunSummary,
     options: ProcessOptions,
   ): Promise<void> {
@@ -682,6 +685,8 @@ export class AgentLoop {
       weightedScore: event.score,
       reasonCodes: codes,
       accession: event.accession,
+      tradeDate: purchase.tradeDate,
+      filed: purchase.filed,
       status: "alert",
     });
 

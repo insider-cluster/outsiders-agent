@@ -597,6 +597,8 @@ export function createApp(deps: AppDeps): Hono {
         weighted_score: candidate.weightedScore,
         reason_codes: candidate.reasonCodes,
         reasons: candidate.event.reasons,
+        trade_date: candidate.tradeDate,
+        filed: candidate.filed,
         created_at: candidate.createdAt,
         updated_at: candidate.updatedAt,
         sec_url: candidate.event.sec_url,

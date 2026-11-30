@@ -237,3 +237,31 @@ test("forgetSeenFilings removes only the selected accessions", async () => {
     db.close();
   }
 });
+
+test("admin candidates expose the trade and filing dates", async () => {
+  const { app, db } = setup();
+  try {
+    const event = makeSignal({ trade_date: "2026-11-24" });
+    db.insertCandidate({
+      event,
+      baseScore: 70,
+      weightedScore: 70,
+      reasonCodes: event.reason_codes ?? [],
+      tradeDate: "2026-11-24",
+      filed: "2026-11-25",
+    });
+    const response = await app.request("/api/admin/candidates", {
+      headers: { Authorization: AUTH },
+    });
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as {
+      candidates: Array<{ event_id: string; trade_date: string; filed: string }>;
+    };
+    const candidate = body.candidates.find((item) => item.event_id === event.event_id);
+    assert.ok(candidate);
+    assert.equal(candidate.trade_date, "2026-11-24");
+    assert.equal(candidate.filed, "2026-11-25");
+  } finally {
+    db.close();
+  }
+});

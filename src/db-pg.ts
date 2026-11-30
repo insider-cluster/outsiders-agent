@@ -28,7 +28,7 @@ import type {
 } from "./db.ts";
 import type { AgentDb } from "./db-interface.ts";
 import type { Logger } from "./logger.ts";
-import { normalizePriority, REASON_CODES } from "./rules/types.ts";
+import { latestTradeDate, normalizePriority, REASON_CODES } from "./rules/types.ts";
 import type {
   CandidateStatus,
   CorrelationState,
@@ -192,6 +192,8 @@ CREATE TABLE IF NOT EXISTS candidates (
   weighted_score INTEGER NOT NULL,
   reason_codes TEXT NOT NULL,
   accession TEXT NOT NULL,
+  trade_date TEXT NOT NULL DEFAULT '',
+  filed TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
   updated_at TEXT NOT NULL
@@ -322,6 +324,15 @@ export class PostgresDb implements AgentDb {
       await db.pool.query(PG_SCHEMA);
       await db.pool.query(
         "ALTER TABLE signals ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'alert'",
+      );
+      await db.pool.query(
+        "ALTER TABLE candidates ADD COLUMN IF NOT EXISTS trade_date TEXT NOT NULL DEFAULT ''",
+      );
+      await db.pool.query(
+        "ALTER TABLE candidates ADD COLUMN IF NOT EXISTS filed TEXT NOT NULL DEFAULT ''",
+      );
+      await db.pool.query(
+        "CREATE INDEX IF NOT EXISTS idx_candidates_filed ON candidates (filed DESC, trade_date DESC)",
       );
       await db.ensureDefaultWeights();
       logger.info("Supabase Postgres ready", { backend: "postgres", schema: "outsiders_agent" });
@@ -841,6 +852,8 @@ export class PostgresDb implements AgentDb {
       weightedScore: num(row["weighted_score"]),
       reasonCodes: codes,
       accession: str(row["accession"]),
+      tradeDate: str(row["trade_date"]) || latestTradeDate(event),
+      filed: str(row["filed"]),
       createdAt: str(row["created_at"]),
       status: str(row["status"] || "pending") as CandidateStatus,
       updatedAt: str(row["updated_at"]),
@@ -853,6 +866,8 @@ export class PostgresDb implements AgentDb {
     weightedScore: number;
     reasonCodes: readonly ReasonCode[];
     accession?: string;
+    tradeDate?: string;
+    filed?: string;
     status?: CandidateStatus;
   }): Promise<boolean> {
     const now = new Date().toISOString();
@@ -860,8 +875,8 @@ export class PostgresDb implements AgentDb {
       `
       INSERT INTO candidates (
         event_id, payload, base_score, weighted_score, reason_codes, accession,
-        created_at, status, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        trade_date, filed, created_at, status, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (event_id) DO NOTHING
     `,
       [
@@ -871,6 +886,8 @@ export class PostgresDb implements AgentDb {
         Math.round(input.weightedScore),
         JSON.stringify(input.reasonCodes),
         input.accession ?? input.event.accession,
+        input.tradeDate ?? latestTradeDate(input.event),
+        input.filed ?? "",
         now,
         input.status ?? "pending",
         now,
@@ -885,20 +902,28 @@ export class PostgresDb implements AgentDb {
   }
 
   async listCandidates(status?: CandidateStatus, limit = 100): Promise<CandidateRow[]> {
+    const order =
+      "COALESCE(NULLIF(filed, ''), substr(created_at, 1, 10)) DESC, " +
+      "trade_date DESC, created_at DESC, event_id DESC";
     const rows = status
       ? await this.runner.all(
-          "SELECT * FROM candidates WHERE status = ? ORDER BY weighted_score DESC, created_at ASC LIMIT ?",
+          `SELECT * FROM candidates WHERE status = ? ORDER BY ${order} LIMIT ?`,
           [status, limit],
         )
       : await this.runner.all(
-          "SELECT * FROM candidates ORDER BY weighted_score DESC, created_at ASC LIMIT ?",
+          `SELECT * FROM candidates ORDER BY ${order} LIMIT ?`,
           [limit],
         );
     return rows.map((row) => this.mapCandidate(row));
   }
 
   async pendingCandidates(limit = 20): Promise<CandidateRow[]> {
-    return this.listCandidates("pending", limit);
+    const rows = await this.runner.all(
+      "SELECT * FROM candidates WHERE status = 'pending' " +
+        "ORDER BY weighted_score DESC, created_at ASC, event_id ASC LIMIT ?",
+      [limit],
+    );
+    return rows.map((row) => this.mapCandidate(row));
   }
 
   async requeueSelectedCandidates(): Promise<number> {

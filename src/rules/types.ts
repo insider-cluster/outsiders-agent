@@ -130,10 +130,25 @@ export interface SignalEvent {
   similar?: SimilarSignal[];
   accession: string;
   sec_url: string;
+  /** Latest trade date covered by the signal (YYYY-MM-DD). */
+  trade_date?: string;
   synthetic?: boolean;
   delivered?: boolean;
   /** Final decision for agent-created signals; legacy signals are `alert`. */
   status?: "alert" | "watchlist";
+}
+
+/**
+ * Trade date shown to operators and in Telegram. New events carry it
+ * explicitly; older payloads fall back to the latest member purchase.
+ */
+export function latestTradeDate(event: SignalEvent): string {
+  if (event.trade_date) return event.trade_date;
+  let latest = "";
+  for (const member of event.members) {
+    if (member.lastDate > latest) latest = member.lastDate;
+  }
+  return latest;
 }
 
 export interface RuleOptions {
