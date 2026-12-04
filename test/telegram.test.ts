@@ -58,6 +58,37 @@ test("formatEvent escapes HTML and includes the SEC link and disclaimer", () => 
   assert.ok(text.includes(DISCLAIMER));
 });
 
+test("formatEvent includes the trade date from the event", () => {
+  const text = formatEvent(signal({ trade_date: "2026-11-19" }));
+  assert.ok(text.includes("Trade date: 11/19/2026"));
+});
+
+test("formatEvent falls back to the latest member trade date", () => {
+  const text = formatEvent(
+    signal({
+      members: [
+        {
+          ownerCik: "1",
+          ownerName: "Jane Doe",
+          role: "CEO",
+          value: 300_000,
+          lastDate: "2026-11-18",
+          accession: "0001-26-000001",
+        },
+        {
+          ownerCik: "2",
+          ownerName: "Marco Rossi",
+          role: "Director",
+          value: 200_000,
+          lastDate: "2026-11-20",
+          accession: "0001-26-000002",
+        },
+      ],
+    }),
+  );
+  assert.ok(text.includes("Trade date: 11/20/2026"));
+});
+
 test("splitMessage keeps every chunk under the Telegram limit", () => {
   const text = Array.from({ length: 40 }, (_, index) => `line ${index} ${"x".repeat(180)}`).join(
     "\n",

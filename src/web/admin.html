@@ -1437,13 +1437,15 @@
                   <tr>
                     <th scope="col">Ticker</th>
                     <th scope="col">Status</th>
+                    <th scope="col">Trade date</th>
+                    <th scope="col">Filed</th>
                     <th scope="col">Score</th>
                     <th scope="col">Reasons</th>
                     <th scope="col">Created</th>
                   </tr>
                 </thead>
                 <tbody id="candidates-body">
-                  <tr><td colspan="5" class="empty">Loading…</td></tr>
+                  <tr><td colspan="7" class="empty">Loading…</td></tr>
                 </tbody>
               </table>
             </div>
@@ -2182,7 +2184,7 @@
           if (!state.rows.length) {
             const row = el("tr");
             const cell = el("td", "empty", "No candidates for this filter.");
-            cell.colSpan = 5;
+            cell.colSpan = 7;
             row.append(cell);
             candidatesBody.append(row);
           } else {
@@ -2191,6 +2193,8 @@
               const ticker = el("td", "mono", candidate.ticker || "—");
               const statusCell = el("td");
               statusCell.append(badge(candidate.status || "—", candidate.status));
+              const tradeDate = el("td", "mono", fmtDay(candidate.trade_date));
+              const filed = el("td", "mono", fmtDay(candidate.filed));
               const score = el("td", "num");
               score.textContent = number.format(candidate.base_score) + " → " + number.format(candidate.weighted_score);
               const reasons = el("td", "wrap");
@@ -2198,7 +2202,7 @@
               const first = (candidate.reasons || [])[0] || "";
               reasons.textContent = [codes, first].filter(Boolean).join(" · ") || "—";
               const created = el("td", "mono", fmtDate(candidate.created_at));
-              row.append(ticker, statusCell, score, reasons, created);
+              row.append(ticker, statusCell, tradeDate, filed, score, reasons, created);
               candidatesBody.append(row);
             }
           }
