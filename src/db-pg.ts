@@ -618,17 +618,18 @@ export class PostgresDb implements AgentDb {
     return num(row?.["count"]);
   }
 
-  async signalsNeedingEval(limit = 25): Promise<SignalEvent[]> {
+  async signalsNeedingEval(minInsiders: number, limit = 25): Promise<SignalEvent[]> {
     const rows = await this.runner.all(
       `
       SELECT s.payload FROM signals s
       LEFT JOIN evals e ON e.event_id = s.event_id
+      WHERE s.insider_count >= ?
       GROUP BY s.event_id, s.payload
       HAVING COUNT(e.horizon) < 4
       ORDER BY MIN(s.generated_at) ASC
       LIMIT ?
     `,
-      [limit],
+      [minInsiders, limit],
     );
     return rows.map((row) => JSON.parse(str(row["payload"])) as SignalEvent);
   }

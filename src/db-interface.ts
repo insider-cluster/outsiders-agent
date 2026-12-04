@@ -49,7 +49,7 @@ export interface AgentDb {
   ): Awaitable<SignalEvent[]>;
   getSignal(eventId: string): Awaitable<SignalEvent | null>;
   signalCount(): Awaitable<number>;
-  signalsNeedingEval(limit?: number): Awaitable<SignalEvent[]>;
+  signalsNeedingEval(minInsiders: number, limit?: number): Awaitable<SignalEvent[]>;
 
   markSeenFilings(
     filings: ReadonlyArray<{ accession: string; formType?: string; filed?: string }>,

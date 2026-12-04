@@ -10,6 +10,7 @@ import { createLlm } from "../src/agent/llm.ts";
 import { AgentLoop } from "../src/agent/loop.ts";
 import { parseForm4 } from "../src/edgar/form4.ts";
 import { demoDataset } from "../src/mock/seed.ts";
+import { makeSignal } from "./helpers.ts";
 
 function rollinsFiling(indirect: boolean) {
   const owner = indirect ? "R. Randall Rollins Voting Trust" : "LOR INC";
@@ -103,15 +104,28 @@ test("AGENT_ENABLED=false keeps the legacy immediate alert behaviour", async () 
     assert.equal(summary.newCandidates, 0);
     assert.equal(summary.delivered, 2);
     assert.equal(summary.triaged, 0);
+    assert.equal(summary.evaluated, 4);
 
     const signals = db.listSignals(10);
     assert.equal(signals.length, 2);
     assert.ok(signals.every((signal) => signal.status === "alert"));
     assert.ok(signals.every((signal) => signal.delivered === true));
+    for (const signal of signals) {
+      assert.equal(db.evalsForEvent(signal.event_id).length, signal.kind === "cluster_usa" ? 4 : 0);
+    }
     assert.equal(db.pendingCandidates(10).length, 0);
     const candidates = db.listCandidates(undefined, 10);
     assert.equal(candidates.length, 2);
     assert.ok(candidates.every((candidate) => candidate.status === "alert"));
+
+    const olderPair = makeSignal({ generated_at: "2026-11-19T12:00:00.000Z" });
+    const eligibleCluster = makeSignal({ insider_count: 3 });
+    db.insertSignal(olderPair);
+    db.insertSignal(eligibleCluster);
+
+    assert.equal(await loop.evaluateRecent(1), 4);
+    assert.equal(db.evalsForEvent(olderPair.event_id).length, 0);
+    assert.equal(db.evalsForEvent(eligibleCluster.event_id).length, 4);
   } finally {
     db.close();
   }

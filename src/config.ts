@@ -159,7 +159,7 @@ const schema = z
     POLL_INTERVAL_SECONDS: z.coerce.number().int().min(10).max(86_400).default(120),
 
     CLUSTER_DAYS: z.coerce.number().int().min(1).max(365).default(5),
-    CLUSTER_MIN_INSIDERS: z.coerce.number().int().min(2).max(50).default(2),
+    CLUSTER_MIN_INSIDERS: z.coerce.number().int().min(3).max(50).default(3),
     MIN_BUY_CLUSTER: z.coerce.number().nonnegative().default(10_000),
     MIN_TOTAL: z.coerce.number().nonnegative().default(500_000),
     BIG_TRADE: z.coerce.number().nonnegative().default(1_000_000),

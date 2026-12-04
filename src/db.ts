@@ -679,17 +679,18 @@ export class OutsidersDb {
     return Number(row["count"] ?? 0);
   }
 
-  signalsNeedingEval(limit = 25): SignalEvent[] {
+  signalsNeedingEval(minInsiders: number, limit = 25): SignalEvent[] {
     const rows = this.db
       .prepare(`
         SELECT s.payload FROM signals s
         LEFT JOIN evals e ON e.event_id = s.event_id
+        WHERE s.insider_count >= ?
         GROUP BY s.event_id
         HAVING COUNT(e.horizon) < 4
         ORDER BY s.generated_at ASC
         LIMIT ?
       `)
-      .all(limit);
+      .all(minInsiders, limit);
     return asRows<Row>(rows).map((row) => JSON.parse(String(row["payload"])) as SignalEvent);
   }
 

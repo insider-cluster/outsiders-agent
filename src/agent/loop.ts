@@ -877,6 +877,7 @@ export class AgentLoop {
     try {
       const rows = await evaluateSignal(event, {
         mockMode: this.config.mockMode,
+        minInsiders: this.config.rules.clusterMinInsiders,
         priceApiUrl: this.config.priceApiUrl,
         logger: this.logger,
         fetchImpl: this.fetchImpl,
@@ -895,7 +896,7 @@ export class AgentLoop {
 
   async evaluateRecent(limit = 10): Promise<number> {
     let written = 0;
-    for (const event of await this.db.signalsNeedingEval(limit)) {
+    for (const event of await this.db.signalsNeedingEval(this.config.rules.clusterMinInsiders, limit)) {
       written += await this.evaluateSignalRows(event);
     }
     return written;
