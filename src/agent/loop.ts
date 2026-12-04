@@ -26,9 +26,11 @@ import type { TriageSummary } from "./triage.ts";
 import { applyFeedback, weightFactor, weightedScore } from "./weights.ts";
 import {
   evaluatePurchase,
+  isIndirectReportOf,
   issuerKeyOf,
   ownerKeyOf,
-  previousBuyDate,
+  secUrlOf,
+  singleEventId,
 } from "../rules/cluster.ts";
 import { isPurchaseRecord } from "../edgar/form4.ts";
 import type { Enrichment, Purchase, RuleDecision, SignalEvent } from "../rules/types.ts";
@@ -524,6 +526,7 @@ export class AgentLoop {
       (purchase) => isPurchaseRecord(purchase) && purchase.issuerCik,
     );
     summary.purchases = relevant.length;
+    const batchOwnershipReports = relevant.filter((purchase) => purchase.ownership);
     const groups = new Map<string, Purchase[]>();
     for (const purchase of relevant) {
       const key = purchase.accession || `accessionless:${purchase.ownerCik}:${purchase.tradeDate}`;
@@ -544,7 +547,7 @@ export class AgentLoop {
       const ordered = [...group].sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
       for (const purchase of ordered) {
         try {
-          await this.processPurchase(purchase, summary, options);
+          await this.processPurchase(purchase, summary, options, batchOwnershipReports);
         } catch (error) {
           const message = messageOf(error);
           summary.errors.push(message);
@@ -572,20 +575,15 @@ export class AgentLoop {
   private async decide(
     purchase: Purchase,
     history: readonly Purchase[],
+    batchOwnershipReports: readonly Purchase[],
   ): Promise<RuleDecision | null> {
     const issuerKey = issuerKeyOf(purchase);
-    const previous = previousBuyDate(
-      history,
-      ownerKeyOf(purchase),
-      purchase.issuerCik,
-      purchase.tradeDate,
-    );
     const clusterState = await this.db.getState(`cluster:${issuerKey}`);
 
     const evaluate = async (enrichment: Enrichment | null): Promise<RuleDecision | null> => {
       let decision = evaluatePurchase(purchase, history, this.config.rules, {
         state: clusterState,
-        previousBuyDate: previous,
+        batchOwnershipReports,
         enrichment,
       });
       if (decision?.event.kind === "single_usa") {
@@ -593,7 +591,7 @@ export class AgentLoop {
         if (singleState) {
           decision = evaluatePurchase(purchase, history, this.config.rules, {
             state: singleState,
-            previousBuyDate: previous,
+            batchOwnershipReports,
             enrichment,
           });
         }
@@ -622,15 +620,29 @@ export class AgentLoop {
     purchase: Purchase,
     summary: RunSummary,
     options: ProcessOptions,
+    batchOwnershipReports: readonly Purchase[],
   ): Promise<void> {
     const history = await this.db.allPurchasesForIssuer(purchase.issuerCik);
-    const decision = await this.decide(purchase, history);
+    const decision = await this.decide(purchase, history, batchOwnershipReports);
     if (!decision) return;
 
     const event = decision.event;
     if ((await this.db.getSignal(event.event_id)) || (await this.db.getCandidate(event.event_id))) {
       summary.duplicates += 1;
       return;
+    }
+
+    // The indirect form can arrive in an earlier poll and qualify on its own.
+    // Once the direct form arrives, don't send a second alert for that trade.
+    if (event.kind === "single_usa" && purchase.ownership?.type === "D") {
+      for (const report of history.filter((row) => isIndirectReportOf(row, purchase))) {
+        const id = singleEventId(event.ticker, ownerKeyOf(report), report.tradeDate);
+        const prior = await this.db.getSignal(id) ?? (await this.db.getCandidate(id))?.event;
+        if (prior?.sec_url === secUrlOf(report) && prior.trigger_value === report.value) {
+          summary.duplicates += 1;
+          return;
+        }
+      }
     }
 
     if (!this.config.agent.enabled) {

@@ -69,6 +69,11 @@ export interface Purchase {
   price: number;
   acquiredDisposed: string;
   sharesAfter: number;
+  ownership?: {
+    type: "D" | "I";
+    nature: string;
+    security: string;
+  };
   plan10b5_1: boolean;
   market: string;
   value: number;
@@ -165,6 +170,8 @@ export interface RuleContext {
   now?: Date;
   state?: CorrelationState | null;
   previousBuyDate?: string | null;
+  /** Filings with ownership details that may not have been persisted yet. */
+  batchOwnershipReports?: readonly Purchase[];
   enrichment?: Enrichment | null;
 }
 
