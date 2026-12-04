@@ -129,9 +129,29 @@ function samePurchase(a: Purchase, b: Purchase): boolean {
   );
 }
 
-function withPurchase(history: readonly Purchase[], purchase: Purchase): Purchase[] {
-  if (history.some((candidate) => samePurchase(candidate, purchase))) return [...history];
-  return [...history, purchase];
+function normalizedOwnerName(name: string): string {
+  return name.replace(/\s+\(\+\d+\)$/, "").toLowerCase().replace(/[.,]/g, "").trim()
+    .replace(/\s+/g, " ");
+}
+
+/** Require an explicit ownership link as well as matching economics. */
+export function isIndirectReportOf(indirect: Purchase, direct: Purchase): boolean {
+  if (indirect.ownership?.type !== "I" || direct.ownership?.type !== "D") return false;
+  const holder = /^(?:held\s+)?(?:indirectly\s+)?(?:through|by)\s+(.+)$/i
+    .exec(indirect.ownership.nature.trim())?.[1];
+  const security = indirect.ownership.security.trim().toLowerCase();
+  return Boolean(holder && security &&
+    indirect.accession && direct.accession && indirect.accession !== direct.accession &&
+    ownerKeyOf(indirect) !== ownerKeyOf(direct) &&
+    normalizedOwnerName(holder) === normalizedOwnerName(direct.ownerName) &&
+    security === direct.ownership.security.trim().toLowerCase() &&
+    indirect.issuerCik === direct.issuerCik &&
+    indirect.tradeDate === direct.tradeDate &&
+    indirect.code === direct.code &&
+    indirect.acquiredDisposed === direct.acquiredDisposed &&
+    indirect.shares > 0 && indirect.shares === direct.shares &&
+    indirect.price > 0 && indirect.price === direct.price &&
+    indirect.sharesAfter > 0 && indirect.sharesAfter === direct.sharesAfter);
 }
 
 interface BuyerAccumulator {
@@ -274,7 +294,19 @@ export function evaluatePurchase(
   const endDate = /^\d{4}-\d{2}-\d{2}$/.test(purchase.tradeDate)
     ? purchase.tradeDate
     : now.toISOString().slice(0, 10);
-  const all = withPurchase(history, purchase);
+  const batchReports = context.batchOwnershipReports ?? [];
+  const reported = history.filter((candidate) => !samePurchase(candidate, purchase)).map((candidate) => {
+    if (candidate.ownership) return candidate;
+    const ownership = batchReports.find((report) => samePurchase(report, candidate))?.ownership;
+    return ownership ? { ...candidate, ownership } : candidate;
+  });
+  reported.push(purchase);
+  const directReports = [...reported, ...batchReports]
+    .filter((report) => report.ownership?.type === "D");
+  const isMirror = (report: Purchase): boolean =>
+    report.ownership?.type === "I" && directReports.some((direct) => isIndirectReportOf(report, direct));
+  if (isMirror(purchase)) return null;
+  const all = reported.filter((report) => !isMirror(report));
   const issuerKey = issuerKeyOf(purchase);
   const issuerName = purchase.issuerName || purchase.issuerCik;
   const ticker = purchase.ticker.toUpperCase();

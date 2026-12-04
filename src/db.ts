@@ -199,6 +199,7 @@ CREATE TABLE IF NOT EXISTS purchases (
   price REAL NOT NULL,
   acquired_disposed TEXT NOT NULL,
   shares_after REAL NOT NULL,
+  ownership_json TEXT,
   plan_10b5_1 INTEGER NOT NULL,
   market TEXT NOT NULL,
   value REAL NOT NULL,
@@ -373,6 +374,10 @@ export class OutsidersDb {
     this.db.exec(SCHEMA);
     this.migrateSignalsStatus();
     this.migrateCandidateDates();
+    const purchaseColumns = asRows<Row>(this.db.prepare("PRAGMA table_info(purchases)").all());
+    if (!purchaseColumns.some((column) => column["name"] === "ownership_json")) {
+      this.db.exec("ALTER TABLE purchases ADD COLUMN ownership_json TEXT");
+    }
     this.ensureDefaultWeights();
   }
 
@@ -450,15 +455,20 @@ export class OutsidersDb {
         id, accession, filed, issuer_cik, issuer_name, ticker, owner_cik, owner_name,
         role, officer_title, is_director, is_officer, is_ten_percent, trade_date,
         code, shares, price, acquired_disposed, shares_after, plan_10b5_1, market,
-        value, stake_change_pct, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        value, stake_change_pct, created_at, ownership_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const addOwnership = this.db.prepare(`
+      UPDATE purchases SET ownership_json = ? WHERE id = ? AND ownership_json IS NULL
     `);
     const now = new Date().toISOString();
     return this.transaction(() => {
       let inserted = 0;
       for (const purchase of purchases) {
+        const id = purchaseId(purchase);
+        const ownership = purchase.ownership ? JSON.stringify(purchase.ownership) : null;
         const result = statement.run(
-          purchaseId(purchase),
+          id,
           purchase.accession,
           purchase.filed,
           purchase.issuerCik,
@@ -482,8 +492,10 @@ export class OutsidersDb {
           purchase.value,
           purchase.stakeChangePct,
           now,
+          ownership,
         );
         inserted += Number(result.changes);
+        if (!result.changes && ownership) addOwnership.run(ownership, id);
       }
       return inserted;
     });
@@ -509,6 +521,9 @@ export class OutsidersDb {
       price: Number(row["price"] ?? 0),
       acquiredDisposed: String(row["acquired_disposed"] ?? ""),
       sharesAfter: Number(row["shares_after"] ?? 0),
+      ...(typeof row["ownership_json"] === "string" ? {
+        ownership: JSON.parse(row["ownership_json"]) as NonNullable<Purchase["ownership"]>,
+      } : {}),
       plan10b5_1: Number(row["plan_10b5_1"] ?? 0) === 1,
       market: String(row["market"] ?? "US"),
       value: Number(row["value"] ?? 0),

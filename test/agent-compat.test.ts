@@ -8,7 +8,76 @@ import { SignalBus } from "../src/bus.ts";
 import { createConnectors } from "../src/connectors/base.ts";
 import { createLlm } from "../src/agent/llm.ts";
 import { AgentLoop } from "../src/agent/loop.ts";
+import { parseForm4 } from "../src/edgar/form4.ts";
 import { demoDataset } from "../src/mock/seed.ts";
+
+function rollinsFiling(indirect: boolean) {
+  const owner = indirect ? "R. Randall Rollins Voting Trust" : "LOR INC";
+  const [purchase] = parseForm4(`
+    <ownershipDocument>
+      <issuer>
+        <issuerCik>0000084839</issuerCik><issuerTradingSymbol>ROL</issuerTradingSymbol>
+      </issuer>
+      <reportingOwner><reportingOwnerId>
+        <rptOwnerCik>${indirect ? "0001820515" : "0001212243"}</rptOwnerCik>
+        <rptOwnerName>${owner}</rptOwnerName>
+      </reportingOwnerId></reportingOwner>
+      <nonDerivativeTable><nonDerivativeTransaction>
+        <securityTitle><value>Rollins, Inc. Common Stock, $1 Par Value</value></securityTitle>
+        <transactionDate><value>2026-10-29</value></transactionDate>
+        <transactionCoding><transactionCode>P</transactionCode></transactionCoding>
+        <transactionAmounts>
+          <transactionShares><value>1444402</value></transactionShares>
+          <transactionPricePerShare><value>34.5864</value></transactionPricePerShare>
+          <transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode>
+        </transactionAmounts>
+        <postTransactionAmounts>
+          <sharesOwnedFollowingTransaction><value>146728468</value></sharesOwnedFollowingTransaction>
+        </postTransactionAmounts>
+        <ownershipNature>
+          <directOrIndirectOwnership><value>${indirect ? "I" : "D"}</value></directOrIndirectOwnership>
+          ${indirect ? "<natureOfOwnership><value>Held indirectly through LOR, Inc.</value></natureOfOwnership>" : ""}
+        </ownershipNature>
+      </nonDerivativeTransaction></nonDerivativeTable>
+    </ownershipDocument>
+  `, { accession: `0001104659-26-12150${indirect ? "3" : "2"}` });
+  assert.ok(purchase);
+  return purchase;
+}
+
+test("ROL direct and indirect Forms 4 produce one single-purchase alert", async () => {
+  const direct = rollinsFiling(false);
+  const indirect = rollinsFiling(true);
+  assert.equal(indirect.ownership?.nature, "Held indirectly through LOR, Inc.");
+  const config = loadConfig({ MOCK_MODE: "true", AGENT_ENABLED: "false" });
+  const logger = createLogger("error");
+
+  for (const scenario of ["same batch", "direct first", "indirect first", "legacy replay"]) {
+    const db = new OutsidersDb(":memory:");
+    try {
+      const connectors = createConnectors({ config, db, logger });
+      const llm = createLlm(config, logger);
+      const loop = new AgentLoop({ config, db, connectors, llm, logger, bus: new SignalBus() });
+      if (scenario === "direct first") await loop.processPurchases([direct], { synthetic: true });
+      if (scenario === "indirect first") await loop.processPurchases([indirect], { synthetic: true });
+      if (scenario === "legacy replay") {
+        const { ownership: _indirectOwnership, ...legacyIndirect } = indirect;
+        const { ownership: _directOwnership, ...legacyDirect } = direct;
+        db.insertPurchases([legacyIndirect, legacyDirect]);
+      }
+      await loop.processPurchases([indirect, direct], { synthetic: true });
+      const signals = db.listSignals(10);
+      assert.equal(signals.length, 1, scenario);
+      assert.equal(signals[0]?.kind, "single_usa", scenario);
+      assert.equal(signals[0]?.insider_count, 1, scenario);
+      assert.equal(signals[0]?.total_value, 49_956_665.33, scenario);
+      const stored = db.allPurchasesForIssuer(direct.issuerCik);
+      assert.deepEqual(stored.map((purchase) => purchase.ownership?.type), ["D", "I"], scenario);
+    } finally {
+      db.close();
+    }
+  }
+});
 
 test("AGENT_ENABLED=false keeps the legacy immediate alert behaviour", async () => {
   const config = loadConfig({

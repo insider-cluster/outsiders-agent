@@ -109,6 +109,19 @@ test("cluster of two insiders above thresholds is significant", () => {
   assert.ok(decision.event.reasons.some((reason) => reason.includes("cluster of 2 insiders")));
 });
 
+test("identical trade amounts still count separately without a matching ownership link", () => {
+  const first = buyer("0007654321", "Buyer Inc", 300_000, {
+    ownership: { type: "D", nature: "", security: "Common stock" },
+  });
+  const second = buyer("0007654322", "Marco Rossi", 300_000, {
+    accession: "0001-26-000002",
+    ownership: { type: "I", nature: "Held indirectly through Other Inc.", security: "Common stock" },
+  });
+  const decision = evaluatePurchase(second, [first], OPTIONS, recentContext);
+  assert.equal(decision?.event.insider_count, 2);
+  assert.equal(decision?.event.total_value, 600_000);
+});
+
 test("cluster below the total threshold is ignored", () => {
   const first = buyer("0007654321", "Jane Doe", 200_000);
   const second = buyer("0007654322", "Marco Rossi", 200_000);

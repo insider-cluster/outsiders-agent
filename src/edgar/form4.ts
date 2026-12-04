@@ -167,6 +167,8 @@ export function parseForm4(text: string, options: ParseForm4Options = {}): Purch
       "sharesOwnedFollowingTransaction",
     ]);
     const value = Math.round(shares * price * 100) / 100;
+    const ownershipType = pathText(transaction, ["ownershipNature", "directOrIndirectOwnership"])
+      .toUpperCase();
 
     purchases.push({
       accession: options.accession ?? "",
@@ -187,6 +189,13 @@ export function parseForm4(text: string, options: ParseForm4Options = {}): Purch
       price,
       acquiredDisposed,
       sharesAfter,
+      ...(ownershipType === "D" || ownershipType === "I" ? {
+        ownership: {
+          type: ownershipType,
+          nature: pathText(transaction, ["ownershipNature", "natureOfOwnership"]),
+          security: pathText(transaction, ["securityTitle"]),
+        },
+      } : {}),
       plan10b5_1,
       market: options.market ?? "US",
       value,

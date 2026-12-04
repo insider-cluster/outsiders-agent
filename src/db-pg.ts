@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS purchases (
   price DOUBLE PRECISION NOT NULL,
   acquired_disposed TEXT NOT NULL,
   shares_after DOUBLE PRECISION NOT NULL,
+  ownership_json JSONB,
   plan_10b5_1 INTEGER NOT NULL,
   market TEXT NOT NULL,
   value DOUBLE PRECISION NOT NULL,
@@ -322,6 +323,7 @@ export class PostgresDb implements AgentDb {
     const db = new PostgresDb(connectionString, logger);
     try {
       await db.pool.query(PG_SCHEMA);
+      await db.pool.query("ALTER TABLE purchases ADD COLUMN IF NOT EXISTS ownership_json JSONB");
       await db.pool.query(
         "ALTER TABLE signals ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'alert'",
       );
@@ -389,18 +391,20 @@ export class PostgresDb implements AgentDb {
     return this.transaction(async (tx) => {
       let inserted = 0;
       for (const purchase of purchases) {
-        inserted += await tx.run(
+        const id = purchaseId(purchase);
+        const ownership = purchase.ownership ? JSON.stringify(purchase.ownership) : null;
+        const changes = await tx.run(
           `
           INSERT INTO purchases (
             id, accession, filed, issuer_cik, issuer_name, ticker, owner_cik, owner_name,
             role, officer_title, is_director, is_officer, is_ten_percent, trade_date,
             code, shares, price, acquired_disposed, shares_after, plan_10b5_1, market,
-            value, stake_change_pct, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            value, stake_change_pct, created_at, ownership_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (id) DO NOTHING
         `,
           [
-            purchaseId(purchase),
+            id,
             purchase.accession,
             purchase.filed,
             purchase.issuerCik,
@@ -424,8 +428,16 @@ export class PostgresDb implements AgentDb {
             purchase.value,
             purchase.stakeChangePct,
             now,
+            ownership,
           ],
         );
+        inserted += changes;
+        if (!changes && ownership) {
+          await tx.run(
+            "UPDATE purchases SET ownership_json = ? WHERE id = ? AND ownership_json IS NULL",
+            [ownership, id],
+          );
+        }
       }
       return inserted;
     });
@@ -451,6 +463,9 @@ export class PostgresDb implements AgentDb {
       price: num(row["price"]),
       acquiredDisposed: str(row["acquired_disposed"]),
       sharesAfter: num(row["shares_after"]),
+      ...(row["ownership_json"] ? {
+        ownership: row["ownership_json"] as NonNullable<Purchase["ownership"]>,
+      } : {}),
       plan10b5_1: num(row["plan_10b5_1"]) === 1,
       market: str(row["market"]) || "US",
       value: num(row["value"]),
