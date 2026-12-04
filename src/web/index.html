@@ -247,11 +247,11 @@
         gap: 16px;
       }
 
-      .signals-more {
+      .ranked-more {
         margin-top: 8px;
       }
 
-      .signals-more summary {
+      .ranked-more summary {
         width: fit-content;
         padding: 10px 12px;
         border-radius: 8px;
@@ -261,16 +261,16 @@
         cursor: pointer;
       }
 
-      .signals-more summary:hover {
+      .ranked-more summary:hover {
         background: var(--accent-soft);
       }
 
-      .signals-more summary:focus-visible {
+      .ranked-more summary:focus-visible {
         outline: 2px solid var(--accent);
         outline-offset: 2px;
       }
 
-      .signals-more .grid {
+      .ranked-more > :is(.grid, .decisions) {
         margin-top: 8px;
       }
 
@@ -652,6 +652,10 @@
           </div>
         </div>
         <div class="decisions" id="decisions" aria-live="polite"></div>
+        <details class="ranked-more" id="decisions-more" hidden>
+          <summary>More...</summary>
+          <div class="decisions" id="additional-decisions"></div>
+        </details>
       </section>
 
       <section aria-labelledby="signals-title">
@@ -666,7 +670,7 @@
           <div class="skeleton"></div>
           <div class="skeleton"></div>
         </div>
-        <details class="signals-more" id="signals-more" hidden>
+        <details class="ranked-more" id="signals-more" hidden>
           <summary>More...</summary>
           <div class="grid" id="additional-signals"></div>
         </details>
@@ -703,13 +707,15 @@
           timeStyle: "short",
         });
         const number = new Intl.NumberFormat("en-US");
-        const topSignalCount = 6;
+        const topEntryCount = 6;
         const signalsEl = document.getElementById("signals");
-        const moreEl = document.getElementById("signals-more");
+        const signalsMoreEl = document.getElementById("signals-more");
         const additionalSignalsEl = document.getElementById("additional-signals");
         const metaEl = document.getElementById("signals-meta");
         const updatedEl = document.getElementById("updated-at");
         const decisionsEl = document.getElementById("decisions");
+        const decisionsMoreEl = document.getElementById("decisions-more");
+        const additionalDecisionsEl = document.getElementById("additional-decisions");
         const decisionsMetaEl = document.getElementById("decisions-meta");
         const statusText = document.getElementById("status-text");
         const statusDot = document.getElementById("status-dot");
@@ -805,15 +811,15 @@
           currentSignals = signals;
           // Equal scores retain the feed's newest-first order.
           const ranked = signals.toSorted((a, b) => (b.score || 0) - (a.score || 0));
-          const remaining = ranked.slice(topSignalCount);
-          moreEl.hidden = remaining.length === 0;
+          const remaining = ranked.slice(topEntryCount);
+          signalsMoreEl.hidden = remaining.length === 0;
           additionalSignalsEl.replaceChildren(...remaining.map(renderCard));
           if (!signals.length) {
             signalsEl.replaceChildren(
               el("div", "empty", "No signals yet. In mock mode the demo starts at boot."),
             );
           } else {
-            signalsEl.replaceChildren(...ranked.slice(0, topSignalCount).map(renderCard));
+            signalsEl.replaceChildren(...ranked.slice(0, topEntryCount).map(renderCard));
           }
           metaEl.textContent =
             signals.length === 1 ? "1 signal" : number.format(signals.length) + " signals";
@@ -821,18 +827,20 @@
         }
 
         function renderDecisions(decisions) {
-          decisionsEl.replaceChildren();
           const finals = decisions.filter(
             (decision) => decision.stage === "final" && decision.action !== "rejected",
           );
+          // Equal confidence retains the API's newest-first order.
+          finals.sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
+          const remaining = finals.slice(topEntryCount);
+          decisionsMoreEl.hidden = remaining.length === 0;
+          additionalDecisionsEl.replaceChildren(...remaining.map(renderDecision));
           if (!finals.length) {
-            decisionsEl.append(
+            decisionsEl.replaceChildren(
               el("div", "empty", "No decisions recorded yet. Triage runs on the first cycle."),
             );
           } else {
-            const fragment = document.createDocumentFragment();
-            for (const decision of finals.slice(0, 20)) fragment.append(renderDecision(decision));
-            decisionsEl.append(fragment);
+            decisionsEl.replaceChildren(...finals.slice(0, topEntryCount).map(renderDecision));
           }
           decisionsMetaEl.textContent =
             finals.length === 1 ? "1 decision" : number.format(finals.length) + " decisions";
@@ -880,6 +888,7 @@
             const body = await response.json();
             renderDecisions(Array.isArray(body.decisions) ? body.decisions : []);
           } catch {
+            decisionsMoreEl.hidden = true;
             decisionsEl.replaceChildren(
               el("div", "error", "Could not load decisions. Try again shortly."),
             );
@@ -922,7 +931,7 @@
             const body = await response.json();
             renderSignals(Array.isArray(body.signals) ? body.signals : []);
           } catch {
-            moreEl.hidden = true;
+            signalsMoreEl.hidden = true;
             signalsEl.replaceChildren(
               el("div", "error", "Could not load signals. Try again shortly."),
             );
