@@ -7,7 +7,7 @@ This page describes the trigger layer of the Sprite deployment.
 ```text
 external cron / Telegram / admin
         │
-        │ POST /internal/poll or /check_now
+│ POST /api/poll or /check_now
         ▼
 AgentJobs
   ├── single-flight lock
@@ -27,7 +27,11 @@ On a local always-on machine it can stay active.
 
 ## Endpoints
 
-### `POST /internal/poll`
+### `POST /api/poll`
+
+The legacy `/internal/poll` route also calls this handler. Use `/api/poll` for
+the Fly scheduled machine because Sprite gateway authentication can intercept
+requests to `/internal/poll`.
 
 Protected by:
 
@@ -146,7 +150,7 @@ AGENT_TRIAGE_MAX_CANDIDATES=50
 ## External cron example
 
 ```bash
-curl -fsS -X POST "https://<sprite-url>/internal/poll" \
+curl -fsS -X POST "https://<sprite-url>/api/poll" \
   -H "Authorization: Bearer $POLL_SECRET" \
   -H "Content-Type: application/json" \
   -d '{"reason":"external"}'
@@ -171,7 +175,7 @@ env:       SPRITE_URL, POLL_SECRET
 Command:
 
 ```bash
-curl -fsS -m 30 -X POST "$SPRITE_URL/internal/poll" \
+curl -fsS -m 30 -X POST "${SPRITE_URL%/}/api/poll" \
   -H "Authorization: Bearer $POLL_SECRET" \
   -H "Content-Type: application/json" \
   -d '{"reason":"external"}'
@@ -201,7 +205,7 @@ That is why the Telegram `/check_now` command stays available as a manual
 trigger.
 
 The command is in [`scripts/poll-once.sh`](../scripts/poll-once.sh), the same
-source used to create the Machine: it does `POST /internal/poll` with
+source used to create the Machine: it does `POST /api/poll` with
 `reason: "external"`, prints the HTTP code and does not return the body.
 
 On `2xx` the process exits with `0`, the machine stops and restarts at the next
@@ -266,7 +270,7 @@ at the scheduled time. The resulting config is the one currently in production:
 `restart policy: on-failure` with `max_retries: 3`, guest `shared` 1 CPU /
 256 MB, `schedule: hourly`, no HTTP service, no variable in `env`.
 An immediate run at creation is harmless: the poll is single-flight.
-To force a run there is `/check_now` on Telegram or `POST /internal/poll` by hand.
+To force a run there is `/check_now` on Telegram or `POST /api/poll` by hand.
 
 4. Verify that the schedule is registered and that the secrets arrive:
 

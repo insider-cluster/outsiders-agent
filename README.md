@@ -130,7 +130,7 @@ Decision layer: [`docs/10-decision-agent.md`](docs/10-decision-agent.md).
 
 The app runs on the Sprite. There is no `fly.toml` and no `fly deploy`: on Fly
 only a scheduled `poll-cron` Machine exists, an HTTP client that calls the
-Sprite's `/internal/poll` endpoint every hour and then stops.
+Sprite's `/api/poll` endpoint every hour and then stops.
 
 - Full Sprite procedure: [`docs/05-sprite-deploy.md`](docs/05-sprite-deploy.md).
 - Fly scheduled machine, secrets and verification:
@@ -197,7 +197,7 @@ read-only and unauthorized chats are ignored. Details:
 | GET | `/api/decisions` | decision audit; filters `limit`, `action`, `stage` |
 | GET | `/api/weights` | reason weights, samples and update |
 | POST | `/api/feedback/apply` | apply returns feedback, optional `{"horizon":20}` |
-| POST | `/internal/poll` | start an async poll, secret `POLL_SECRET` |
+| POST | `/api/poll` | start an async poll, secret `POLL_SECRET` (`/internal/poll` is a legacy alias) |
 | POST | `/internal/eval` | start an async eval, secret `POLL_SECRET` |
 | POST | `/telegram/webhook` | Telegram webhook with secret header |
 | GET | `/api/events` | SSE stream of new alerts |
