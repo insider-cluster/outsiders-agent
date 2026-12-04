@@ -6,7 +6,7 @@
  * - signals: published signal payloads, one row per deterministic event id;
  * - seen_filings: accession-level ingestion dedup;
  * - deliveries: per-chunk Telegram delivery state, so retries resume;
- * - evals: 1/5/20/60 trading day returns;
+ * - evals: 20/40/60 trading day returns;
  * - correlation_state: cluster/single dedup with expiry.
  *
  * The schema is idempotent and created on open. Tests use :memory:.
@@ -26,6 +26,7 @@ import type {
   ReasonCode,
   SignalEvent,
 } from "./rules/types.ts";
+import { EVAL_HORIZONS_SQL, HORIZONS, type Horizon } from "./eval/returns.ts";
 
 type SqlValue = string | number | bigint | null | Uint8Array;
 type Row = Record<string, SqlValue>;
@@ -62,6 +63,7 @@ export interface DeliveryInput {
 }
 
 export interface EvalRow {
+  filingDate?: string;
   eventId: string;
   ticker: string;
   horizon: number;
@@ -72,6 +74,12 @@ export interface EvalRow {
   excessPct: number | null;
   source: "yahoo" | "synthetic";
   evaluatedAt: string;
+}
+
+export interface EvalSummary {
+  total: number;
+  comparable: number;
+  p95Excess: number | null;
 }
 
 export interface DbStats {
@@ -224,6 +232,7 @@ CREATE TABLE IF NOT EXISTS signals (
   payload TEXT NOT NULL,
   synthetic INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'alert',
+  eval_checked_at TEXT,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_signals_generated ON signals (generated_at DESC);
@@ -253,6 +262,7 @@ CREATE TABLE IF NOT EXISTS evals (
   event_id TEXT NOT NULL,
   ticker TEXT NOT NULL,
   horizon INTEGER NOT NULL,
+  filing_date TEXT,
   entry_date TEXT NOT NULL,
   entry_price REAL NOT NULL,
   return_pct REAL,
@@ -262,6 +272,7 @@ CREATE TABLE IF NOT EXISTS evals (
   evaluated_at TEXT NOT NULL,
   PRIMARY KEY (event_id, horizon)
 );
+CREATE INDEX IF NOT EXISTS idx_evals_horizon_recent ON evals (horizon, evaluated_at DESC, event_id);
 
 CREATE TABLE IF NOT EXISTS correlation_state (
   state_key TEXT PRIMARY KEY,
@@ -368,6 +379,14 @@ export class OutsidersDb {
     this.db.exec("PRAGMA busy_timeout = 5000;");
     if (path !== ":memory:") this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec(SCHEMA);
+    const signalColumns = asRows<Row>(this.db.prepare("PRAGMA table_info(signals)").all());
+    if (!signalColumns.some((column) => column["name"] === "eval_checked_at")) {
+      this.db.exec("ALTER TABLE signals ADD COLUMN eval_checked_at TEXT");
+    }
+    const evalColumns = asRows<Row>(this.db.prepare("PRAGMA table_info(evals)").all());
+    if (!evalColumns.some((column) => column["name"] === "filing_date")) {
+      this.db.exec("ALTER TABLE evals ADD COLUMN filing_date TEXT");
+    }
     this.migrateSignalsStatus();
     this.migrateCandidateDates();
     const purchaseColumns = asRows<Row>(this.db.prepare("PRAGMA table_info(purchases)").all());
@@ -676,19 +695,42 @@ export class OutsidersDb {
     return Number(row["count"] ?? 0);
   }
 
-  signalsNeedingEval(minInsiders: number, limit = 25): SignalEvent[] {
+  signalsNeedingEval(minInsiders: number, limit = 25, filedBefore?: string): SignalEvent[] {
     const rows = this.db
       .prepare(`
-        SELECT s.payload FROM signals s
-        LEFT JOIN evals e ON e.event_id = s.event_id
-        WHERE s.insider_count >= ?
-        GROUP BY s.event_id
-        HAVING COUNT(e.horizon) < 4
-        ORDER BY s.generated_at ASC
+        WITH signal_filings AS (
+          SELECT event_id, payload, generated_at, eval_checked_at, synthetic,
+            CASE WHEN json_extract(payload, '$.sec_url') LIKE '%/__________-__-______.txt'
+              THEN substr(json_extract(payload, '$.sec_url'), -24, 20)
+              ELSE json_extract(payload, '$.accession') END AS trigger_accession
+          FROM signals
+          WHERE insider_count >= ? AND UPPER(TRIM(ticker)) NOT IN ('', 'N/A')
+        ), signals_with_dates AS (
+          SELECT s.*, COALESCE(NULLIF(json_extract(s.payload, '$.filing_date'), ''),
+              NULLIF(f.filed, ''),
+              (SELECT MAX(NULLIF(p.filed, '')) FROM purchases p WHERE p.accession = s.trigger_accession)
+            ) AS filing_date
+          FROM signal_filings s
+          LEFT JOIN seen_filings f ON f.accession = s.trigger_accession
+        )
+        SELECT s.payload, s.filing_date FROM signals_with_dates s
+        WHERE (? IS NULL OR (s.synthetic = 0 AND s.filing_date < ?))
+          AND (SELECT COUNT(*) FROM evals e WHERE e.event_id = s.event_id AND e.source = ?
+            AND e.horizon IN (${EVAL_HORIZONS_SQL})
+            AND (e.source = 'synthetic' OR e.filing_date = s.filing_date)) < ${HORIZONS.length}
+        ORDER BY s.eval_checked_at ASC NULLS FIRST, COALESCE(s.filing_date, s.generated_at), s.event_id
         LIMIT ?
       `)
-      .all(minInsiders, limit);
-    return asRows<Row>(rows).map((row) => JSON.parse(String(row["payload"])) as SignalEvent);
+      .all(minInsiders, filedBefore ?? null, filedBefore ?? null, filedBefore ? "yahoo" : "synthetic", limit);
+    return asRows<Row>(rows).map((row) => {
+      const event = JSON.parse(String(row["payload"])) as SignalEvent;
+      if (row["filing_date"]) event.filing_date = String(row["filing_date"]);
+      return event;
+    });
+  }
+
+  markSignalEvalChecked(eventId: string, checkedAt: string): void {
+    this.db.prepare("UPDATE signals SET eval_checked_at = ? WHERE event_id = ?").run(checkedAt, eventId);
   }
 
   // --------------------------------------------------------------- seen files
@@ -788,8 +830,8 @@ export class OutsidersDb {
     const statement = this.db.prepare(`
       INSERT INTO evals (
         event_id, ticker, horizon, entry_date, entry_price, return_pct, spy_return_pct,
-        excess_pct, source, evaluated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        excess_pct, source, evaluated_at, filing_date
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (event_id, horizon) DO UPDATE SET
         ticker = excluded.ticker,
         entry_date = excluded.entry_date,
@@ -798,7 +840,8 @@ export class OutsidersDb {
         spy_return_pct = excluded.spy_return_pct,
         excess_pct = excluded.excess_pct,
         source = excluded.source,
-        evaluated_at = excluded.evaluated_at
+        evaluated_at = excluded.evaluated_at,
+        filing_date = excluded.filing_date
     `);
     return this.transaction(() => {
       let written = 0;
@@ -814,6 +857,7 @@ export class OutsidersDb {
           row.excessPct,
           row.source,
           row.evaluatedAt,
+          row.filingDate ?? null,
         );
         written += 1;
       }
@@ -823,9 +867,43 @@ export class OutsidersDb {
 
   evalsForEvent(eventId: string): EvalRow[] {
     const rows = this.db
-      .prepare("SELECT * FROM evals WHERE event_id = ? ORDER BY horizon ASC")
+      .prepare(`SELECT * FROM evals WHERE event_id = ? AND horizon IN (${EVAL_HORIZONS_SQL})
+        AND (source <> 'yahoo' OR filing_date IS NOT NULL) ORDER BY horizon ASC`)
       .all(eventId);
-    return asRows<Row>(rows).map((row) => ({
+    return asRows<Row>(rows).map(this.mapEval);
+  }
+
+  recentEvals(limit: number, horizon?: Horizon, offset = 0): EvalRow[] {
+    const rows = this.db.prepare(
+      `SELECT * FROM evals WHERE horizon IN (${EVAL_HORIZONS_SQL}) AND (? IS NULL OR horizon = ?)
+        AND (source <> 'yahoo' OR filing_date IS NOT NULL)
+        ORDER BY evaluated_at DESC, event_id ASC, horizon ASC LIMIT ? OFFSET ?`,
+    ).all(horizon ?? null, horizon ?? null, limit, offset);
+    return asRows<Row>(rows).map(this.mapEval);
+  }
+
+  evaluationSummary(horizon: Horizon): EvalSummary {
+    const row = this.db.prepare(`
+      WITH results AS (
+        SELECT excess_pct FROM evals WHERE horizon = ? AND (source <> 'yahoo' OR filing_date IS NOT NULL)
+      ), ranked AS (
+        SELECT excess_pct, ROW_NUMBER() OVER (ORDER BY excess_pct) AS rank,
+          COUNT(*) OVER () AS sample_size FROM results WHERE excess_pct IS NOT NULL
+      )
+      SELECT (SELECT COUNT(*) FROM results) AS total, COALESCE(MAX(sample_size), 0) AS comparable,
+        MAX(CASE WHEN rank = (sample_size * 95 + 99) / 100 THEN excess_pct END) AS p95_excess
+      FROM ranked
+    `).get(horizon) as Row;
+    return {
+      total: Number(row["total"]),
+      comparable: Number(row["comparable"]),
+      p95Excess: row["p95_excess"] === null ? null : Number(row["p95_excess"]),
+    };
+  }
+
+  private mapEval(row: Row): EvalRow {
+    return {
+      ...(row["filing_date"] ? { filingDate: String(row["filing_date"]) } : {}),
       eventId: String(row["event_id"]),
       ticker: String(row["ticker"]),
       horizon: Number(row["horizon"]),
@@ -836,7 +914,7 @@ export class OutsidersDb {
       excessPct: row["excess_pct"] === null ? null : Number(row["excess_pct"]),
       source: String(row["source"]) as "yahoo" | "synthetic",
       evaluatedAt: String(row["evaluated_at"]),
-    }));
+    };
   }
 
   // ---------------------------------------------------------- correlation state
@@ -1201,7 +1279,8 @@ export class OutsidersDb {
         SELECT e.* FROM evals e
         JOIN signals s ON s.event_id = e.event_id
         WHERE e.horizon = ?
-          AND e.excess_pct IS NOT NULL
+          AND e.excess_pct IS NOT NULL AND e.horizon IN (${EVAL_HORIZONS_SQL})
+          AND (e.source <> 'yahoo' OR e.filing_date IS NOT NULL)
           AND s.status IN ('alert', 'watchlist')
           AND NOT EXISTS (
             SELECT 1 FROM feedback_applied f
@@ -1210,18 +1289,7 @@ export class OutsidersDb {
         ORDER BY e.evaluated_at ASC
       `)
       .all(horizon);
-    return asRows<Row>(rows).map((row) => ({
-      eventId: String(row["event_id"]),
-      ticker: String(row["ticker"]),
-      horizon: Number(row["horizon"]),
-      entryDate: String(row["entry_date"]),
-      entryPrice: Number(row["entry_price"]),
-      returnPct: row["return_pct"] === null ? null : Number(row["return_pct"]),
-      spyReturnPct: row["spy_return_pct"] === null ? null : Number(row["spy_return_pct"]),
-      excessPct: row["excess_pct"] === null ? null : Number(row["excess_pct"]),
-      source: String(row["source"]) as "yahoo" | "synthetic",
-      evaluatedAt: String(row["evaluated_at"]),
-    }));
+    return asRows<Row>(rows).map(this.mapEval);
   }
 
   feedbackApplied(eventId: string, horizon: number): boolean {
@@ -1374,7 +1442,8 @@ export class OutsidersDb {
           (SELECT COUNT(*) FROM purchases) AS purchases,
           (SELECT COUNT(*) FROM seen_filings) AS seen_filings,
           (SELECT COUNT(DISTINCT event_id) FROM deliveries WHERE status IN ('sent', 'mock')) AS delivered_signals,
-          (SELECT COUNT(*) FROM evals) AS evals,
+          (SELECT COUNT(*) FROM evals WHERE horizon IN (${EVAL_HORIZONS_SQL})
+            AND (source <> 'yahoo' OR filing_date IS NOT NULL)) AS evals,
           (SELECT COUNT(*) FROM candidates) AS candidates,
           (SELECT COUNT(*) FROM candidates WHERE status = 'pending') AS pending_candidates,
           (SELECT COUNT(*) FROM agent_decisions) AS decisions,

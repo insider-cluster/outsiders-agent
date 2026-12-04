@@ -72,7 +72,7 @@ Two requirements guide the architecture:
 | `agent/llm.ts` | OpenAI-compatible, Ollama and mock client, validated JSON |
 | `agent/prompt.ts` | system and user prompt |
 | `connectors/*` | external capabilities with `ready`, `mock`, `disabled` state |
-| `eval/returns.ts` | 1, 5, 20, 60 day returns against SPY |
+| `eval/returns.ts` | 20-, 40- and 60-trading-day returns against SPY |
 | `mock/seed.ts` | two fictional scenarios for `npm run demo` |
 | `demo-agent.ts` | offline demo of the decision flow |
 
@@ -164,10 +164,11 @@ The loop has a `running` flag. If a poll is still in progress, the next one is
 skipped and logged. This avoids two concurrent writes on the same correlation
 state. In mock mode the scheduler is disabled and there are no active timers.
 
-Return evaluation runs after publication when evaluation is enabled, and again on
-signals that have fewer than four horizons. With `EVAL_ON_POLL=false` it runs only
-through `/internal/eval`. In real mode, stock exchange days not yet elapsed simply
-produce no rows.
+Live return evaluation runs separately from publication. The Fly Machine
+triggers `/api/eval` three hours after the NYSE close. In real mode, trading
+horizons are anchored to the triggering Form 4's filing date, not the date
+the agent published the signal. No row is written until both instruments
+have closes for the same entry and exit sessions.
 
 ## SSE and status page
 

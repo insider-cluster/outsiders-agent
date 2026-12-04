@@ -116,9 +116,10 @@ PUBLIC_BASE_URL=https://<sprite-url>
 `DATABASE_URL` selects Supabase Postgres. If it is empty, real mode falls back to
 `DB_PATH` and a local SQLite file.
 
-With `SCHEDULER_ENABLED=false` the internal scheduler is off and the poll comes
-from the Fly Scheduled Machine in [`13-scheduler-polling.md`](13-scheduler-polling.md).
-`PUBLIC_BASE_URL` is the Sprite URL used by the scheduler and the sitemap.
+With `SCHEDULER_ENABLED=false`, separate Fly Scheduled Machines trigger hourly
+polling and return evaluation three hours after the NYSE close. See
+[`13-scheduler-polling.md`](13-scheduler-polling.md) for setup.
+`PUBLIC_BASE_URL` is the Sprite URL used by the schedulers and the sitemap.
 
 The agent calls an **online OpenAI-compatible endpoint** configured with
 `LLM_BASE_URL` and `LLM_API_KEY`. `LLM_PROVIDER=openai` selects the protocol, not

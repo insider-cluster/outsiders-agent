@@ -104,14 +104,14 @@ test("AGENT_ENABLED=false keeps the legacy immediate alert behaviour", async () 
     assert.equal(summary.newCandidates, 0);
     assert.equal(summary.delivered, 2);
     assert.equal(summary.triaged, 0);
-    assert.equal(summary.evaluated, 4);
+    assert.equal(summary.evaluated, 3);
 
     const signals = db.listSignals(10);
     assert.equal(signals.length, 2);
     assert.ok(signals.every((signal) => signal.status === "alert"));
     assert.ok(signals.every((signal) => signal.delivered === true));
     for (const signal of signals) {
-      assert.equal(db.evalsForEvent(signal.event_id).length, signal.kind === "cluster_usa" ? 4 : 0);
+      assert.equal(db.evalsForEvent(signal.event_id).length, signal.kind === "cluster_usa" ? 3 : 0);
     }
     assert.equal(db.pendingCandidates(10).length, 0);
     const candidates = db.listCandidates(undefined, 10);
@@ -123,9 +123,9 @@ test("AGENT_ENABLED=false keeps the legacy immediate alert behaviour", async () 
     db.insertSignal(olderPair);
     db.insertSignal(eligibleCluster);
 
-    assert.equal(await loop.evaluateRecent(1), 4);
+    assert.equal(await loop.evaluateRecent(1), 3);
     assert.equal(db.evalsForEvent(olderPair.event_id).length, 0);
-    assert.equal(db.evalsForEvent(eligibleCluster.event_id).length, 4);
+    assert.equal(db.evalsForEvent(eligibleCluster.event_id).length, 3);
   } finally {
     db.close();
   }

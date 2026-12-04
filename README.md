@@ -44,11 +44,8 @@ range of SEC dates.
 
 ## Scope of this demo
 
-> **Evaluation is out of scope for this demo.** The code for returns, SPY
-> comparison and weight learning is present, but no production evaluation has
-> been run and no scheduled eval machine exists. Numbers shown in mock mode are
-> synthetic. Until real evaluations accumulate, the reason weights stay at their
-> defaults and performance claims should not be made.
+> The daily evaluation job records returns versus SPY as each trading horizon
+> becomes available. Numbers shown in mock mode are synthetic.
 
 The demo focuses on the full decision pipeline: detection, triage, news,
 decision and Telegram delivery. See the [roadmap](docs/07-roadmap.md) for what
@@ -118,7 +115,7 @@ SEC EDGAR → Form 4 parser → cluster / single-trade rules → candidates
           → triage → news (Exa) → decision → Telegram (alerts only)
 ```
 
-Everything runs in a single Node process: HTTP server, agent loop and scheduler.
+The HTTP server and agent loop run in a single Node process on the Sprite.
 Mock mode and tests use SQLite on the Sprite filesystem. The deployed Sprite uses
 Supabase Postgres through `DATABASE_URL`, so candidates, signals, news, decisions,
 deliveries and weights survive wake-ups and are shared by multiple processes.
@@ -128,9 +125,9 @@ Decision layer: [`docs/10-decision-agent.md`](docs/10-decision-agent.md).
 
 ## Deploy
 
-The app runs on the Sprite. There is no `fly.toml` and no `fly deploy`: on Fly
-only a scheduled `poll-cron` Machine exists, an HTTP client that calls the
-Sprite's `/api/poll` endpoint every hour and then stops.
+The app runs on the Sprite. Two scheduled Fly Machines act as HTTP clients:
+`poll-cron` calls `/api/poll` hourly and `eval-cron` calls `/api/eval` three hours
+after the NYSE close on trading days.
 
 - Full Sprite procedure: [`docs/05-sprite-deploy.md`](docs/05-sprite-deploy.md).
 - Fly scheduled machine, secrets and verification:
@@ -141,8 +138,7 @@ The essential Sprite settings:
 | Variable | Value | Why |
 |---|---|---|
 | `SCHEDULER_ENABLED` | `false` | the poll comes from the Fly machine |
-| `EVAL_ON_POLL` | `false` | evaluation is separate (out of scope here) |
-| `POLL_SECRET` | long secret | auth for `/internal/poll` and `/internal/eval` |
+| `POLL_SECRET` | long secret | auth for `/api/poll` and `/api/eval` |
 | `MOCK_MODE` | `false` | real SEC capture |
 | `SEC_USER_AGENT` | name and email | mandatory for SEC EDGAR |
 | `DATABASE_URL` | Supabase Postgres URL | durable shared database |
@@ -194,14 +190,16 @@ read-only and unauthorized chats are ignored. Details:
 | GET | `/healthz` | status, counters, connectors, scheduler |
 | GET | `/api/signals` | published signals; filters `limit`, `ticker` |
 | GET | `/api/signals/:id` | signal and evaluations |
+| GET | `/api/evaluations` | recent 20-, 40- and 60-trading-day return evaluations |
 | GET | `/api/decisions` | decision audit; filters `limit`, `action`, `stage` |
 | GET | `/api/weights` | reason weights, samples and update |
 | POST | `/api/feedback/apply` | apply returns feedback, optional `{"horizon":20}` |
 | POST | `/api/poll` | start an async poll, secret `POLL_SECRET` (`/internal/poll` is a legacy alias) |
-| POST | `/internal/eval` | start an async eval, secret `POLL_SECRET` |
+| POST | `/api/eval` | start an async eval, secret `POLL_SECRET` |
 | POST | `/telegram/webhook` | Telegram webhook with secret header |
 | GET | `/api/events` | SSE stream of new alerts |
 | GET | `/admin` | operations console, HTTP Basic |
+| GET | `/admin/evaluations` | returns, current rules and advisory rule proposals, HTTP Basic |
 | GET | `/api/admin/overview` | silence diagnostics and pipeline counters |
 | GET | `/api/admin/messages` | composed Telegram messages and errors |
 | GET | `/api/admin/purchases` | recent purchases; query `q`, `limit` |
@@ -225,8 +223,8 @@ The values that matter most:
 | `SEC_USER_AGENT` | empty | mandatory outside mock |
 | `EDGAR_MAX_RPS` | `8` | maximum 10, SEC limit |
 | `SCHEDULER_ENABLED` | `true` | internal interval; `false` on a Sprite |
-| `EVAL_ON_POLL` | `true` | `false` for an external eval trigger |
-| `POLL_SECRET` | empty | secret for `/internal/poll` and `/internal/eval` |
+| `EVAL_ON_POLL` | `true` | generate synthetic evaluations on poll in mock mode only |
+| `POLL_SECRET` | empty | secret for `/api/poll` and `/api/eval` |
 | `AGENT_ENABLED` | `true` | `false` restores the legacy rule-only path |
 | `ADMIN_USER` | `admin` | HTTP Basic user for `/admin` |
 | `ADMIN_PASSWORD` | empty | empty disables `/admin` |
@@ -253,9 +251,9 @@ path really runs, from rules to simulated delivery. Real mode needs credentials
 and has not been exercised over a long period. The weights are heuristic and can
 overfit with few samples.
 
-Known gaps: production evaluations are out of scope for this demo, the Pinecone
-connector path is only partially verified, and long-running EDGAR capture still
-needs operational tuning. Details: [`docs/07-roadmap.md`](docs/07-roadmap.md).
+Known gaps: the Pinecone connector path is only partially verified, and
+long-running EDGAR capture still needs operational tuning. Details:
+[`docs/07-roadmap.md`](docs/07-roadmap.md).
 
 No financial advice: the signals describe public SEC data.
 

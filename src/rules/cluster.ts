@@ -442,6 +442,7 @@ export function evaluatePurchase(
     title,
     summary: summaryLines.join("\n"),
     accession: latestAccession,
+    ...(purchase.filed ? { filing_date: purchase.filed } : {}),
     sec_url: secUrlOf(purchase),
     trade_date: endDate,
   };

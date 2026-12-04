@@ -20,7 +20,7 @@ import type { FetchLike } from "../http.ts";
 import type { Logger } from "../logger.ts";
 import type { SignalBus } from "../bus.ts";
 import { buildSystemPrompt, buildUserPrompt } from "./prompt.ts";
-import { evaluateSignal } from "../eval/returns.ts";
+import { evaluateSignal, HORIZONS, lastCompletedMarketDay, loadEvaluationBenchmark, type PriceBar } from "../eval/returns.ts";
 import { emptyTriageSummary, triagePending } from "./triage.ts";
 import type { TriageSummary } from "./triage.ts";
 import { applyFeedback, weightFactor, weightedScore } from "./weights.ts";
@@ -565,7 +565,7 @@ export class AgentLoop {
     }
 
     if (!options.synthetic && this.config.jobs.evalOnPoll) {
-      summary.evaluated += await this.evaluateRecent();
+      summary.evaluated += await this.evaluatePending(10);
     }
     if (this.config.agent.enabled) await this.drainTriageInto(summary, options);
     await this.applyFeedbackInto(summary);
@@ -752,7 +752,9 @@ export class AgentLoop {
       if (delivery.error) summary.errors.push(`telegram: ${delivery.error}`);
     }
 
-    summary.evaluated += await this.evaluateSignalRows(event);
+    if (this.config.jobs.evalOnPoll) {
+      summary.evaluated += await this.evaluateSignalRows(event);
+    }
   }
 
   private mergeTriage(summary: RunSummary, triage: TriageSummary): void {
@@ -873,18 +875,25 @@ export class AgentLoop {
     return last;
   }
 
-  private async evaluateSignalRows(event: SignalEvent): Promise<number> {
+  private async evaluateSignalRows(event: SignalEvent, now = new Date(), benchmark?: readonly PriceBar[]): Promise<number> {
     try {
+      const source = this.config.mockMode ? "synthetic" : "yahoo";
+      const filingDate = event.filing_date?.slice(0, 10);
+      const existing = await this.db.evalsForEvent(event.event_id);
+      const missingHorizons = HORIZONS.filter((horizon) => !existing.some((saved) =>
+        saved.horizon === horizon && saved.source === source && saved.filingDate === filingDate,
+      ));
       const rows = await evaluateSignal(event, {
         mockMode: this.config.mockMode,
         minInsiders: this.config.rules.clusterMinInsiders,
         priceApiUrl: this.config.priceApiUrl,
         logger: this.logger,
         fetchImpl: this.fetchImpl,
+        now,
+        benchmark,
+        missingHorizons,
       });
-      if (rows.length === 0) return 0;
-      await this.db.upsertEvals(rows);
-      return rows.length;
+      return this.db.upsertEvals(rows);
     } catch (error) {
       this.logger.warn("return evaluation failed", {
         event_id: event.event_id,
@@ -895,9 +904,32 @@ export class AgentLoop {
   }
 
   async evaluateRecent(limit = 10): Promise<number> {
+    if (this.running) throw new Error("agent loop is already running");
+    this.running = true;
+    try {
+      return await this.evaluatePending(limit);
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async evaluatePending(limit: number): Promise<number> {
+    const now = new Date();
+    const filedBefore = this.config.mockMode ? undefined : lastCompletedMarketDay(now);
+    const events = await this.db.signalsNeedingEval(this.config.rules.clusterMinInsiders, limit, filedBefore);
+    const oldestFiling = filedBefore
+      ? events.map((event) => event.filing_date?.slice(0, 10) ?? "").filter(Boolean).sort()[0]
+      : undefined;
+    const benchmark = oldestFiling
+      ? await loadEvaluationBenchmark(oldestFiling, now, {
+          priceApiUrl: this.config.priceApiUrl,
+          fetchImpl: this.fetchImpl,
+        })
+      : undefined;
     let written = 0;
-    for (const event of await this.db.signalsNeedingEval(this.config.rules.clusterMinInsiders, limit)) {
-      written += await this.evaluateSignalRows(event);
+    for (const event of events) {
+      written += await this.evaluateSignalRows(event, now, benchmark);
+      if (filedBefore) await this.db.markSignalEvalChecked(event.event_id, now.toISOString());
     }
     return written;
   }

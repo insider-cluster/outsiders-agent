@@ -144,6 +144,34 @@ test("POST /api/feedback/apply applies pending evaluations once", async () => {
   }
 });
 
+test("GET /api/evaluations lists the newest saved horizons without credentials", async () => {
+  const { app, db } = setup();
+  try {
+    const event = makeSignal();
+    db.insertSignal(event);
+    const row = {
+      eventId: event.event_id,
+      ticker: event.ticker,
+      horizon: 20,
+      filingDate: "2026-11-20",
+      entryDate: "2026-11-20",
+      entryPrice: 100,
+      returnPct: 0.1,
+      spyReturnPct: null,
+      excessPct: null,
+      source: "yahoo",
+      evaluatedAt: "2026-11-24T12:00:00.000Z",
+    } as const;
+    const newest = { ...row, horizon: 40, evaluatedAt: "2026-11-30T12:00:00.000Z" };
+    db.upsertEvals([row, newest]);
+    const response = await app.request("/api/evaluations?limit=1");
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { evals: [newest], count: 1 });
+  } finally {
+    db.close();
+  }
+});
+
 test("POST /api/feedback/apply rejects an out-of-range horizon", async () => {
   const { app, db } = setup();
   try {

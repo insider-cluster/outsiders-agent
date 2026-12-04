@@ -209,6 +209,13 @@ class MockLlm implements LlmClient {
           .filter((index) => !relevantIndexes.has(index))
           .map((index) => ({ index, reason: "mock: no keyword match" })),
       };
+    } else if (request.system.includes("[TASK:RULE_PROPOSALS]") && payload) {
+      output = { ideas: [{
+        title: "Test a stricter buying cluster",
+        rule: "Compare requiring seven distinct buyers in a cluster with the active insider minimum.",
+        rationale: "A stricter threshold may reduce noise but will also reduce coverage. Mock returns cannot show whether either effect holds in live data.",
+        validation: "Replay the same filings under both rules, then compare excess returns and the number of signals in an untouched date range.",
+      }] };
     } else if (request.system.includes("[TASK:DECISION]") && payload) {
       const weighted = numberField(payload, "weighted_score");
       const base = numberField(payload, "base_score");

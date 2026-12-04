@@ -21,6 +21,7 @@ import type {
   DeliveryInput,
   DeliveryRow,
   EvalRow,
+  EvalSummary,
   FeedbackApplication,
   NewsRow,
   WeightChange,
@@ -37,6 +38,7 @@ import type {
   ReasonCode,
   SignalEvent,
 } from "./rules/types.ts";
+import { EVAL_HORIZONS_SQL, HORIZONS, type Horizon } from "./eval/returns.ts";
 
 type Row = QueryResultRow;
 type SqlValue = string | number | bigint | null | Uint8Array;
@@ -126,6 +128,7 @@ CREATE TABLE IF NOT EXISTS signals (
   payload TEXT NOT NULL,
   synthetic INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'alert',
+  eval_checked_at TEXT,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_signals_generated ON signals (generated_at DESC);
@@ -155,6 +158,7 @@ CREATE TABLE IF NOT EXISTS evals (
   event_id TEXT NOT NULL,
   ticker TEXT NOT NULL,
   horizon INTEGER NOT NULL,
+  filing_date TEXT,
   entry_date TEXT NOT NULL,
   entry_price DOUBLE PRECISION NOT NULL,
   return_pct DOUBLE PRECISION,
@@ -164,6 +168,7 @@ CREATE TABLE IF NOT EXISTS evals (
   evaluated_at TEXT NOT NULL,
   PRIMARY KEY (event_id, horizon)
 );
+CREATE INDEX IF NOT EXISTS idx_evals_horizon_recent ON evals (horizon, evaluated_at DESC, event_id);
 
 CREATE TABLE IF NOT EXISTS correlation_state (
   state_key TEXT PRIMARY KEY,
@@ -332,6 +337,8 @@ export class PostgresDb implements AgentDb {
       await db.pool.query(
         "CREATE INDEX IF NOT EXISTS idx_candidates_filed ON candidates (filed DESC, trade_date DESC)",
       );
+      await db.pool.query("ALTER TABLE signals ADD COLUMN IF NOT EXISTS eval_checked_at TEXT");
+      await db.pool.query("ALTER TABLE evals ADD COLUMN IF NOT EXISTS filing_date TEXT");
       await db.ensureDefaultWeights();
       logger.info("Supabase Postgres ready", { backend: "postgres", schema: "outsiders_agent" });
       return db;
@@ -615,20 +622,43 @@ export class PostgresDb implements AgentDb {
     return num(row?.["count"]);
   }
 
-  async signalsNeedingEval(minInsiders: number, limit = 25): Promise<SignalEvent[]> {
+  async signalsNeedingEval(minInsiders: number, limit = 25, filedBefore?: string): Promise<SignalEvent[]> {
     const rows = await this.runner.all(
       `
-      SELECT s.payload FROM signals s
-      LEFT JOIN evals e ON e.event_id = s.event_id
-      WHERE s.insider_count >= ?
-      GROUP BY s.event_id, s.payload
-      HAVING COUNT(e.horizon) < 4
-      ORDER BY MIN(s.generated_at) ASC
+      WITH signal_filings AS (
+        SELECT event_id, payload, generated_at, eval_checked_at, synthetic,
+          CASE WHEN payload::jsonb->>'sec_url' LIKE '%/__________-__-______.txt'
+            THEN LEFT(RIGHT(payload::jsonb->>'sec_url', 24), 20)
+            ELSE payload::jsonb->>'accession' END AS trigger_accession
+        FROM signals
+        WHERE insider_count >= ? AND UPPER(TRIM(ticker)) NOT IN ('', 'N/A')
+      ), signals_with_dates AS (
+        SELECT s.*, COALESCE(NULLIF(s.payload::jsonb->>'filing_date', ''),
+            NULLIF(f.filed, ''),
+            (SELECT MAX(NULLIF(p.filed, '')) FROM purchases p WHERE p.accession = s.trigger_accession)
+          ) AS filing_date
+        FROM signal_filings s
+        LEFT JOIN seen_filings f ON f.accession = s.trigger_accession
+      )
+      SELECT s.payload, s.filing_date FROM signals_with_dates s
+      WHERE (CAST(? AS TEXT) IS NULL OR (s.synthetic = 0 AND s.filing_date < ?))
+        AND (SELECT COUNT(*) FROM evals e WHERE e.event_id = s.event_id AND e.source = ?
+          AND e.horizon IN (${EVAL_HORIZONS_SQL})
+          AND (e.source = 'synthetic' OR e.filing_date = s.filing_date)) < ${HORIZONS.length}
+      ORDER BY s.eval_checked_at ASC NULLS FIRST, COALESCE(s.filing_date, s.generated_at), s.event_id
       LIMIT ?
     `,
-      [minInsiders, limit],
+      [minInsiders, filedBefore ?? null, filedBefore ?? null, filedBefore ? "yahoo" : "synthetic", limit],
     );
-    return rows.map((row) => JSON.parse(str(row["payload"])) as SignalEvent);
+    return rows.map((row) => {
+      const event = JSON.parse(str(row["payload"])) as SignalEvent;
+      if (row["filing_date"]) event.filing_date = str(row["filing_date"]);
+      return event;
+    });
+  }
+
+  async markSignalEvalChecked(eventId: string, checkedAt: string): Promise<void> {
+    await this.runner.run("UPDATE signals SET eval_checked_at = ? WHERE event_id = ?", [checkedAt, eventId]);
   }
 
   // --------------------------------------------------------------- seen files
@@ -737,8 +767,8 @@ export class PostgresDb implements AgentDb {
           `
           INSERT INTO evals (
             event_id, ticker, horizon, entry_date, entry_price, return_pct, spy_return_pct,
-            excess_pct, source, evaluated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            excess_pct, source, evaluated_at, filing_date
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (event_id, horizon) DO UPDATE SET
             ticker = excluded.ticker,
             entry_date = excluded.entry_date,
@@ -747,7 +777,8 @@ export class PostgresDb implements AgentDb {
             spy_return_pct = excluded.spy_return_pct,
             excess_pct = excluded.excess_pct,
             source = excluded.source,
-            evaluated_at = excluded.evaluated_at
+            evaluated_at = excluded.evaluated_at,
+            filing_date = excluded.filing_date
         `,
           [
             row.eventId,
@@ -760,6 +791,7 @@ export class PostgresDb implements AgentDb {
             row.excessPct,
             row.source,
             row.evaluatedAt,
+            row.filingDate ?? null,
           ],
         );
         written += 1;
@@ -770,10 +802,46 @@ export class PostgresDb implements AgentDb {
 
   async evalsForEvent(eventId: string): Promise<EvalRow[]> {
     const rows = await this.runner.all(
-      "SELECT * FROM evals WHERE event_id = ? ORDER BY horizon ASC",
+      `SELECT * FROM evals WHERE event_id = ? AND horizon IN (${EVAL_HORIZONS_SQL})
+        AND (source <> 'yahoo' OR filing_date IS NOT NULL) ORDER BY horizon ASC`,
       [eventId],
     );
-    return rows.map((row) => ({
+    return rows.map(this.mapEval);
+  }
+
+  async recentEvals(limit: number, horizon?: Horizon, offset = 0): Promise<EvalRow[]> {
+    const rows = await this.runner.all(
+      `SELECT * FROM evals WHERE horizon IN (${EVAL_HORIZONS_SQL})
+        AND (CAST(? AS INTEGER) IS NULL OR horizon = ?)
+        AND (source <> 'yahoo' OR filing_date IS NOT NULL)
+        ORDER BY evaluated_at DESC, event_id ASC, horizon ASC LIMIT ? OFFSET ?`,
+      [horizon ?? null, horizon ?? null, limit, offset],
+    );
+    return rows.map(this.mapEval);
+  }
+
+  async evaluationSummary(horizon: Horizon): Promise<EvalSummary> {
+    const row = await this.runner.get(`
+      WITH results AS (
+        SELECT excess_pct FROM evals WHERE horizon = ? AND (source <> 'yahoo' OR filing_date IS NOT NULL)
+      ), ranked AS (
+        SELECT excess_pct, ROW_NUMBER() OVER (ORDER BY excess_pct) AS rank,
+          COUNT(*) OVER () AS sample_size FROM results WHERE excess_pct IS NOT NULL
+      )
+      SELECT (SELECT COUNT(*) FROM results) AS total, COALESCE(MAX(sample_size), 0) AS comparable,
+        MAX(CASE WHEN rank = (sample_size * 95 + 99) / 100 THEN excess_pct END) AS p95_excess
+      FROM ranked
+    `, [horizon]);
+    return {
+      total: num(row?.["total"]),
+      comparable: num(row?.["comparable"]),
+      p95Excess: nullableNum(row?.["p95_excess"]),
+    };
+  }
+
+  private mapEval(row: Row): EvalRow {
+    return {
+      ...(row["filing_date"] ? { filingDate: str(row["filing_date"]) } : {}),
       eventId: str(row["event_id"]),
       ticker: str(row["ticker"]),
       horizon: num(row["horizon"]),
@@ -784,7 +852,7 @@ export class PostgresDb implements AgentDb {
       excessPct: nullableNum(row["excess_pct"]),
       source: str(row["source"]) as "yahoo" | "synthetic",
       evaluatedAt: str(row["evaluated_at"]),
-    }));
+    };
   }
 
   // ---------------------------------------------------------- correlation state
@@ -1142,7 +1210,8 @@ export class PostgresDb implements AgentDb {
       SELECT e.* FROM evals e
       JOIN signals s ON s.event_id = e.event_id
       WHERE e.horizon = ?
-        AND e.excess_pct IS NOT NULL
+        AND e.excess_pct IS NOT NULL AND e.horizon IN (${EVAL_HORIZONS_SQL})
+        AND (e.source <> 'yahoo' OR e.filing_date IS NOT NULL)
         AND s.status IN ('alert', 'watchlist')
         AND NOT EXISTS (
           SELECT 1 FROM feedback_applied f
@@ -1152,18 +1221,7 @@ export class PostgresDb implements AgentDb {
     `,
       [horizon],
     );
-    return rows.map((row) => ({
-      eventId: str(row["event_id"]),
-      ticker: str(row["ticker"]),
-      horizon: num(row["horizon"]),
-      entryDate: str(row["entry_date"]),
-      entryPrice: num(row["entry_price"]),
-      returnPct: nullableNum(row["return_pct"]),
-      spyReturnPct: nullableNum(row["spy_return_pct"]),
-      excessPct: nullableNum(row["excess_pct"]),
-      source: str(row["source"]) as "yahoo" | "synthetic",
-      evaluatedAt: str(row["evaluated_at"]),
-    }));
+    return rows.map(this.mapEval);
   }
 
   async feedbackApplied(eventId: string, horizon: number): Promise<boolean> {
@@ -1318,7 +1376,8 @@ export class PostgresDb implements AgentDb {
         (SELECT COUNT(*) FROM purchases) AS purchases,
         (SELECT COUNT(*) FROM seen_filings) AS seen_filings,
         (SELECT COUNT(DISTINCT event_id) FROM deliveries WHERE status IN ('sent', 'mock')) AS delivered_signals,
-        (SELECT COUNT(*) FROM evals) AS evals,
+        (SELECT COUNT(*) FROM evals WHERE horizon IN (${EVAL_HORIZONS_SQL})
+          AND (source <> 'yahoo' OR filing_date IS NOT NULL)) AS evals,
         (SELECT COUNT(*) FROM candidates) AS candidates,
         (SELECT COUNT(*) FROM candidates WHERE status = 'pending') AS pending_candidates,
         (SELECT COUNT(*) FROM agent_decisions) AS decisions,

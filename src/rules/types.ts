@@ -134,6 +134,8 @@ export interface SignalEvent {
   news?: NewsItem[];
   similar?: SimilarSignal[];
   accession: string;
+  /** SEC filing date of the Form 4 that triggered this signal (YYYY-MM-DD). */
+  filing_date?: string;
   sec_url: string;
   /** Latest trade date covered by the signal (YYYY-MM-DD). */
   trade_date?: string;

@@ -16,10 +16,12 @@ import type {
   DeliveryInput,
   DeliveryRow,
   EvalRow,
+  EvalSummary,
   FeedbackApplication,
   NewsRow,
   WeightRow,
 } from "./db.ts";
+import type { Horizon } from "./eval/returns.ts";
 import type {
   CandidateStatus,
   CorrelationState,
@@ -49,7 +51,8 @@ export interface AgentDb {
   ): Awaitable<SignalEvent[]>;
   getSignal(eventId: string): Awaitable<SignalEvent | null>;
   signalCount(): Awaitable<number>;
-  signalsNeedingEval(minInsiders: number, limit?: number): Awaitable<SignalEvent[]>;
+  signalsNeedingEval(minInsiders: number, limit?: number, filedBefore?: string): Awaitable<SignalEvent[]>;
+  markSignalEvalChecked(eventId: string, checkedAt: string): Awaitable<void>;
 
   markSeenFilings(
     filings: ReadonlyArray<{ accession: string; formType?: string; filed?: string }>,
@@ -63,6 +66,8 @@ export interface AgentDb {
 
   upsertEvals(rows: readonly EvalRow[]): Awaitable<number>;
   evalsForEvent(eventId: string): Awaitable<EvalRow[]>;
+  recentEvals(limit: number, horizon?: Horizon, offset?: number): Awaitable<EvalRow[]>;
+  evaluationSummary(horizon: Horizon): Awaitable<EvalSummary>;
 
   getState(key: string): Awaitable<CorrelationState | null>;
   upsertState(input: {

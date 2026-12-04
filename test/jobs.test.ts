@@ -26,6 +26,7 @@ test("AgentJobs returns immediately and rejects overlapping polls", async () => 
   const config = loadConfig({ MOCK_MODE: "true", LOG_LEVEL: "error" });
   let release!: () => void;
   const loop = {
+    schedulerStatus: () => ({ running: false }),
     runPoll: async () => {
       await new Promise<void>((resolve) => {
         release = resolve;
@@ -36,9 +37,13 @@ test("AgentJobs returns immediately and rejects overlapping polls", async () => 
   } as unknown as AgentLoop;
   const jobs = new AgentJobs(config, loop, createLogger("error"));
 
-  const first = await jobs.triggerPoll("external");
+  const [first, overlappingEval] = await Promise.all([
+    jobs.triggerPoll("external"),
+    jobs.triggerEval("external"),
+  ]);
   assert.equal(first.accepted, true);
   assert.equal(first.reason, "started");
+  assert.deepEqual(overlappingEval, { accepted: false, reason: "already_running:poll" });
   assert.equal(jobs.snapshot().running, "poll");
   assert.ok(jobs.snapshot().last_poll_at_by_reason.external);
   assert.equal(jobs.snapshot().last_poll_at_by_reason.telegram, null);
@@ -62,6 +67,7 @@ test("AgentJobs returns immediately and rejects overlapping polls", async () => 
 test("AgentJobs records the last poll separately for external and Telegram", async () => {
   const config = loadConfig({ MOCK_MODE: "true", LOG_LEVEL: "error" });
   const loop = {
+    schedulerStatus: () => ({ running: false }),
     runPoll: async () => summary(),
     evaluateRecent: async () => 0,
   } as unknown as AgentLoop;
@@ -92,15 +98,58 @@ test("AgentJobs runs eval as a separate job", async () => {
   const config = loadConfig({ MOCK_MODE: "true", LOG_LEVEL: "error", EVAL_BATCH_SIZE: "7" });
   let requested = 0;
   const loop = {
+    schedulerStatus: () => ({ running: false }),
+    runPoll: async () => summary(),
     evaluateRecent: async (limit: number) => {
       requested = limit;
       return 2;
     },
   } as unknown as AgentLoop;
   const jobs = new AgentJobs(config, loop, createLogger("error"));
-  const result = await jobs.triggerEval("internal");
+  const result = await jobs.triggerEval("admin");
   assert.equal(result.accepted, true);
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(requested, 7);
   assert.equal(jobs.snapshot().last_evaluated, 2);
+  const run = jobs.evaluationStatus().last_run;
+  assert.equal(run?.run_id, result.run_id);
+  assert.equal(run?.reason, "admin");
+  assert.equal(run?.evaluated, 2);
+  assert.equal(run?.error, null);
+  assert.ok(run?.finished_at);
+  await jobs.triggerPoll("external");
+  assert.deepEqual(jobs.evaluationStatus().last_run, run);
+});
+
+test("scheduled evaluations wait for signal work and remember completed sessions", async () => {
+  const config = loadConfig({ MOCK_MODE: "true", LOG_LEVEL: "error" });
+  let busy = true;
+  let calls = 0;
+  let complete!: () => void;
+  const loop = {
+    schedulerStatus: () => ({ running: busy }),
+    evaluateRecent: async () => {
+      calls += 1;
+      await new Promise<void>((resolve) => { complete = resolve; });
+      return 1;
+    },
+  } as unknown as AgentLoop;
+  let last: string | null = null;
+  const scheduled = {
+    session: "2026-12-04",
+    db: {
+      getAppState: () => last,
+      setAppState: (_key: string, session: string) => { last = session; },
+    },
+  };
+  const jobs = new AgentJobs(config, loop, createLogger("error"));
+  assert.equal((await jobs.triggerEval("external", scheduled)).reason, "already_running:agent_loop");
+  busy = false;
+  assert.equal((await jobs.triggerEval("external", scheduled)).accepted, true);
+  assert.equal((await jobs.triggerEval("external", scheduled)).reason, "already_running:eval");
+  complete();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const afterRestart = new AgentJobs(config, loop, createLogger("error"));
+  assert.equal((await afterRestart.triggerEval("external", scheduled)).reason, "already_evaluated");
+  assert.equal(calls, 1);
 });

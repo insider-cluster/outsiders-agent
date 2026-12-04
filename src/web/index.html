@@ -19,7 +19,7 @@
     <meta property="og:title" content="Outsiders · SEC insider signals" />
     <meta
       property="og:description"
-      content="Insiders buy. We explain why it matters. SEC Form 4 insider buying, triaged by an agent and measured against SPY at 1, 5, 20 and 60 days."
+      content="Insiders buy. We explain why it matters. SEC Form 4 insider buying, triaged by an agent and measured against SPY at 20, 40 and 60 trading days."
     />
     <meta property="og:image" content="{{BASE_URL}}/og.png" />
     <meta property="og:image:type" content="image/png" />
@@ -282,6 +282,90 @@
 
       .section-spaced {
         margin-bottom: 36px;
+      }
+
+      .stat-link {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      .stat-link:hover,
+      .stat-link:focus-visible {
+        border-color: var(--accent);
+      }
+
+      .stat-link .stat-label {
+        color: var(--accent);
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+
+      .returns-table {
+        overflow-x: auto;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+      }
+
+      .returns-table table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .returns-table :is(th, td) {
+        padding: 10px clamp(8px, 1.4vw, 16px);
+        border-bottom: 1px solid var(--line);
+        text-align: right;
+        white-space: nowrap;
+      }
+
+      .returns-table :is(th, td):first-child { text-align: left; }
+      .returns-table tbody th { font-weight: 650; }
+      .returns-table tbody tr:last-child > * { border-bottom: 0; }
+      .returns-table thead th, .return-note { color: var(--muted); font-size: 12px; }
+      .return-note { display: block; font-weight: 400; }
+      .return-positive { color: var(--green); }
+      .return-negative { color: var(--red); }
+
+      .evaluation-pagination:not([hidden]),
+      .evaluation-page-buttons:not([hidden]) {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+
+      .evaluation-pagination {
+        justify-content: space-between;
+        gap: 8px 16px;
+        margin-top: 12px;
+      }
+
+      .evaluation-page-buttons { gap: 6px; }
+
+      .evaluation-page {
+        min-width: 36px;
+        min-height: 36px;
+        padding: 4px 8px;
+        border: 1px solid var(--line-strong);
+        border-radius: 8px;
+        background: var(--bg-raised);
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+        cursor: pointer;
+      }
+
+      .evaluation-page:hover { background: var(--bg-card); }
+      .evaluation-page:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      .evaluation-page[aria-current="page"] { border-color: var(--accent); color: var(--accent); }
+
+      @media (max-width: 500px) {
+        .returns-table table { font-size: 12px; }
+        .returns-table thead th, .return-note { font-size: 11px; }
+        .evaluation-page-buttons:not([hidden]) { flex-wrap: nowrap; gap: 4px; max-width: 100%; }
+        .evaluation-page { width: 36px; min-width: 24px; padding-inline: 0; }
       }
 
       .decision {
@@ -616,7 +700,7 @@
       </header>
 
       <section class="hero">
-        <p class="eyebrow">Form 4 · buying clusters · measured at 1, 5, 20 and 60 days</p>
+        <p class="eyebrow">Form 4 · buying clusters · measured at 20, 40 and 60 trading days</p>
         <h1>Insiders buy. We explain why it matters.</h1>
         <p class="lede">
           Outsiders reads <strong>SEC Form 4</strong> filings, recognizes coordinated buying
@@ -634,13 +718,41 @@
           <div class="stat-label">Delivered</div>
           <div class="stat-value" id="stat-delivered">·</div>
         </div>
-        <div class="stat">
-          <div class="stat-label">Evaluations</div>
+        <a class="stat stat-link" href="#evaluations">
+          <span class="stat-label">Evaluations</span>
           <div class="stat-value" id="stat-evals">·</div>
-        </div>
+        </a>
         <div class="stat">
           <div class="stat-label">Mode</div>
           <div class="stat-value" id="stat-mode">·</div>
+        </div>
+      </section>
+
+      <section class="section-spaced" id="evaluations" aria-labelledby="evaluations-title">
+        <div class="section-head">
+          <div>
+            <h2 id="evaluations-title">Return evaluations</h2>
+            <div class="section-meta">Recent signal returns at 20, 40 and 60 trading days. “vs SPY” is the difference in percentage points.</div>
+          </div>
+        </div>
+        <p class="section-meta" id="evaluations-status" role="status">Loading results…</p>
+        <div class="returns-table" role="region" aria-label="Recent return evaluations" tabindex="0" hidden>
+          <table aria-labelledby="evaluations-title">
+            <thead>
+              <tr>
+                <th scope="col">Ticker</th>
+                <th scope="col">Horizon</th>
+                <th scope="col">Return</th>
+                <th scope="col">SPY</th>
+                <th scope="col">vs SPY</th>
+              </tr>
+            </thead>
+            <tbody id="evaluations-body"></tbody>
+          </table>
+        </div>
+        <div class="evaluation-pagination" id="evaluations-pagination" hidden>
+          <span class="section-meta" id="evaluations-range" role="status"></span>
+          <nav class="evaluation-page-buttons" id="evaluations-pages" aria-label="Evaluation pages" hidden></nav>
         </div>
       </section>
 
@@ -708,6 +820,13 @@
           timeStyle: "short",
         });
         const number = new Intl.NumberFormat("en-US");
+        const returns = new Intl.NumberFormat("en-US", {
+          maximumFractionDigits: 2,
+          signDisplay: "exceptZero",
+        });
+        const entryDay = new Intl.DateTimeFormat("en-US", {
+          month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
+        });
         const topEntryCount = 6;
         const priorityRank = new Map([["HIGH", 3], ["MEDIUM", 2], ["LOW", 1]]);
         const signalsEl = document.getElementById("signals");
@@ -904,6 +1023,85 @@
           }
         }
 
+        const evaluationPageSize = 10;
+        const evaluationPageLimit = 10;
+        let evaluationRows = [];
+        let evaluationPage = 0;
+
+        function renderEvaluationPage() {
+          const body = document.getElementById("evaluations-body");
+          const region = body.closest(".returns-table");
+          const pagination = document.getElementById("evaluations-pagination");
+          const pages = document.getElementById("evaluations-pages");
+          const pageCount = Math.ceil(evaluationRows.length / evaluationPageSize);
+          evaluationPage = Math.min(evaluationPage, Math.max(0, pageCount - 1));
+          const offset = evaluationPage * evaluationPageSize;
+          const results = evaluationRows.slice(offset, offset + evaluationPageSize);
+          body.replaceChildren(...results.map((result) => {
+            const row = el("tr");
+            const ticker = el("th", "", result.ticker);
+            ticker.scope = "row";
+            ticker.append(el("span", "return-note", entryDay.format(new Date(result.entryDate))));
+            if (result.source === "synthetic") ticker.append(el("span", "return-note", "Synthetic"));
+            const excess = result.excessPct;
+            const tone = excess > 0 ? "return-positive" : excess < 0 ? "return-negative" : "";
+            row.append(
+              ticker,
+              el("td", "", result.horizon + "d"),
+              el("td", "", result.returnPct == null ? "—" : returns.format(result.returnPct * 100) + "%"),
+              el("td", "", result.spyReturnPct == null ? "—" : returns.format(result.spyReturnPct * 100) + "%"),
+              el("td", tone, excess == null ? "—" : returns.format(excess * 100) + " pp"),
+            );
+            return row;
+          }));
+          region.hidden = pagination.hidden = results.length === 0;
+          pages.hidden = pageCount <= 1;
+          const range = document.getElementById("evaluations-range");
+          const label = results.length
+            ? `${offset + 1}–${offset + results.length} of ${evaluationRows.length} recent evaluations`
+            : "";
+          if (range.textContent !== label) range.textContent = label;
+
+          if (pages.children.length !== pageCount) {
+            pages.replaceChildren(...Array.from({ length: pageCount }, (_, index) => {
+              const button = el("button", "evaluation-page", String(index + 1));
+              button.type = "button";
+              button.setAttribute("aria-label", "Page " + (index + 1));
+              button.addEventListener("click", () => {
+                if (evaluationPage === index) return;
+                evaluationPage = index;
+                renderEvaluationPage();
+              });
+              return button;
+            }));
+          }
+          for (const [index, button] of Array.from(pages.children).entries()) {
+            if (index === evaluationPage) button.setAttribute("aria-current", "page");
+            else button.removeAttribute("aria-current");
+          }
+        }
+
+        async function loadEvaluations() {
+          const status = document.getElementById("evaluations-status");
+          const limit = evaluationPageSize * evaluationPageLimit;
+          try {
+            const response = await fetch("/api/evaluations?limit=" + limit, {
+              headers: { Accept: "application/json" },
+            });
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            const { evals } = await response.json();
+            evaluationRows = evals.slice(0, limit);
+            renderEvaluationPage();
+            status.hidden = evaluationRows.length > 0;
+            status.textContent = status.hidden
+              ? ""
+              : "No return evaluations yet. Results appear as trading horizons close.";
+          } catch {
+            status.hidden = false;
+            status.textContent = "Could not refresh return evaluations. The page will retry automatically.";
+          }
+        }
+
         async function loadHealth() {
           try {
             const response = await fetch("/healthz", { headers: { Accept: "application/json" } });
@@ -971,11 +1169,13 @@
         }
 
         loadHealth();
+        loadEvaluations();
         loadDecisions();
         loadSignals().then(connectStream);
         setInterval(loadHealth, 30_000);
         setInterval(loadSignals, 60_000);
         setInterval(loadDecisions, 60_000);
+        setInterval(loadEvaluations, 60_000);
       })();
     </script>
   </body>

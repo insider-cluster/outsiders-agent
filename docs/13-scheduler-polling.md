@@ -65,27 +65,49 @@ The optional body can be:
 { "reason": "internal" }
 ```
 
-### `POST /internal/eval`
+### `POST /api/eval`
 
-Same secret. Starts in the background:
+Uses `Authorization: Bearer <POLL_SECRET>` and starts in the background:
 
 ```text
 loop.evaluateRecent(EVAL_BATCH_SIZE)
 ```
 
-Status: `202 Accepted`.
+The batch evaluates existing alerts and watchlist signals using the triggering
+Form 4's SEC filing date. Entry uses the close on the filing session (or the
+next session for a non-trading day). The 20-, 40- and 60-day exits use
+completed SPY trading sessions and the same exit dates for the ticker and SPY.
+Missed runs can catch up on unsaved horizons.
 
-It serves a separate, future Fly Scheduled Machine dedicated to evaluation. That
-machine has not been created; production evaluation is out of scope for this
-demo.
+Returns `202 Accepted` when the job starts, `409 Conflict` when another poll or
+evaluation holds the job slot, and `503 Service Unavailable` when the job or
+Sprite Task is unavailable. `/internal/eval` remains compatible with existing
+clients; use `/api/eval` through the Sprite gateway.
 
-With:
+Live polls never calculate returns. `EVAL_ON_POLL` only controls synthetic
+evaluations in mock mode. Feedback from saved evaluations remains part of the
+poll pipeline.
 
-```env
-EVAL_ON_POLL=false
-```
+### Dashboard and admin API
 
-the poll no longer evaluates returns. Only this endpoint evaluates them.
+| Route | Authentication | What it does |
+|---|---|---|
+| `POST /api/poll` | `Bearer <POLL_SECRET>` | Starts SEC EDGAR feed and Form 4 ingestion, which can create new signals. |
+| `POST /api/eval` | `Bearer <POLL_SECRET>` | Starts a batch of return evaluations for existing signals using Yahoo Finance prices for the ticker and SPY. |
+| `GET /api/evaluations?limit=8` | Public | Reads saved horizon rows, newest first. It makes no price requests. |
+| `GET /api/admin/evaluations` | HTTP Basic | Reads the job slot and the latest evaluation run since service start. |
+| `POST /api/admin/evaluations` | HTTP Basic and `X-Outsiders-Action: evaluate` | Starts the same evaluation job as the Fly Machine, with `admin` recorded as the trigger. |
+
+The admin console refreshes run status while evaluation is active. Saved results
+remain available after a restart; the latest run status is in memory.
+
+`/admin/evaluations` lists all saved results for the active horizons, 25 per page,
+and shows the current rules and reason weights. Its 95th percentile uses the
+nearest rank across all non-null excess returns for the selected horizon.
+Old 1- and 5-day rows are retained in storage but excluded from active reports.
+The proposal button sends the selected horizon, summary and up to 20 recent
+observations to the configured agent. The proposal endpoint has no write access
+to settings or rules.
 
 ### `POST /telegram/webhook`
 
@@ -120,11 +142,12 @@ DELETE /v1/tasks/outsiders-agent
 
 It is created before responding `202`, so the Sprite does not go to sleep while the poll runs. It is released at the end.
 
-The app uses three tasks, with distinct names:
+The app uses four tasks, with distinct names:
 
 | Task | Who takes it | Expiry |
 |---|---|---|
-| `outsiders-agent-job` | poll/eval (`AgentJobs`) | 5m, renewed every 60s |
+| `outsiders-agent-job` | poll (`AgentJobs`) | 5m, renewed every 60s |
+| `outsiders-agent-eval` | return evaluation (`AgentJobs`) | 5m, renewed every 60s |
 | `outsiders-agent-capture` | backfill `/admin` | 1h, renewed every 60s |
 | `outsiders-agent-command` | Telegram commands | 2m |
 
@@ -284,7 +307,7 @@ With an empty `config.env`, a `poll http=202` log proves that `SPRITE_URL` and
 `POLL_SECRET` were injected from the secrets: without them the script exits
 immediately with `SPRITE_URL is not set`.
 
-The detail of the logs and of the `jobs.last_reason` field is in [Verification](#verification).
+The detail of the logs and of the `jobs.last_reason` field is in [Poll verification](#poll-verification).
 
 ### Changes and rotation
 
@@ -315,10 +338,46 @@ The new secret takes effect from the next startup of the machine: no
 `fly secrets deploy` (it fails with `no machines available to deploy`) and no
 `--env` on the machine.
 
-A machine for the daily eval is created with the same command, changing the
-name, `--schedule daily` and the script to `curl -X POST "$SPRITE_URL/internal/eval"`.
+### After-close evaluation Machine
 
-### Verification
+Deploy the Sprite code first and keep `SCHEDULER_ENABLED=false` there. Live
+polls never run return evaluations inline. Create a separate Machine in the
+same Fly app, reusing the existing `SPRITE_URL` and `POLL_SECRET` app secrets:
+
+```bash
+fly machine run node:24-bookworm-slim \
+  -a outsiders-agent -r fra -n eval-cron \
+  --schedule hourly --restart on-failure \
+  --vm-memory 256 --vm-cpus 1 --vm-cpu-kind shared \
+  --entrypoint /usr/local/bin/node \
+  -- --input-type=module-typescript -e "$(cat scripts/eval-schedule.ts)"
+```
+
+Fly's native schedules are approximate. `eval-cron` checks the clock hourly,
+and exits without waking the Sprite outside the evaluation window. An early
+check waits on Fly until three hours after the NYSE core close: **7 p.m.
+Eastern** on regular days and **4 p.m. Eastern** on early-close days. Late
+checks can catch up. The calendar skips weekends and NYSE holidays and currently
+covers the published dates through 2028.
+
+The trigger includes `X-Evaluation-Session` with the Eastern trading date.
+The Sprite stores the last completed scheduled session and returns `200` for
+a duplicate. If signal processing is active, Fly retries every 30 seconds.
+Evaluation holds the same agent-loop lock as ingestion and historical capture,
+and its dedicated Sprite Task keeps it awake until work finishes. Manual admin
+runs use the same lock and are available outside the scheduled window.
+
+```bash
+fly machine list -a outsiders-agent   # both Machines use hourly wake-ups
+fly logs -a outsiders-agent --machine <eval-machine-id>
+curl -fsS "https://<sprite-url>/healthz" | jq '.jobs'
+```
+
+`http=202` confirms the trigger was accepted. Check the Sprite service logs
+for `eval job finished` and the count of return rows written (`evaluated`); a
+successful job can write zero rows if no new trading horizons are available.
+
+### Poll verification
 
 ```bash
 fly machine list -a outsiders-agent
@@ -363,4 +422,3 @@ curl -X POST "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
 - The Task does not create work: it only keeps the Sprite awake during work.
 - The scheduled machine makes one call per hour: with spikes above 1000
   filings/hour the feed can skip a few filings.
-- The Fly Scheduled Machine for eval has not been created yet: the endpoint is ready.

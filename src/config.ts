@@ -342,7 +342,7 @@ function buildConfig(env: Parsed): AppConfig {
     },
     jobs: {
       schedulerEnabled: env.SCHEDULER_ENABLED,
-      evalOnPoll: env.EVAL_ON_POLL,
+      evalOnPoll: env.MOCK_MODE && env.EVAL_ON_POLL,
       pollSecret: env.POLL_SECRET,
       publicBaseUrl: trimSlash(env.PUBLIC_BASE_URL),
       edgarMaxDocumentsPerPoll: env.EDGAR_MAX_DOCUMENTS_PER_POLL,

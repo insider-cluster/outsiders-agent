@@ -744,6 +744,42 @@
         border-radius: 10px;
       }
 
+      .evaluation-table {
+        border: 0;
+        border-radius: 0;
+      }
+
+      .evaluation-table table {
+        min-width: 640px;
+      }
+
+      .evaluation-table .eval-number {
+        text-align: right;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .evaluation-table .eval-note {
+        display: block;
+        color: var(--muted);
+        margin-top: 2px;
+      }
+
+      .eval-run {
+        overflow-wrap: anywhere;
+      }
+
+      @media (max-width: 460px) {
+        #evaluations .panel-head { flex-wrap: wrap; }
+        .evaluation-table table { table-layout: fixed; }
+        .evaluation-table :is(th, td) { padding-inline: 7px; }
+        .evaluation-table th { font-size: 10px; letter-spacing: 0.04em; }
+        .evaluation-table :is(th:nth-child(1), th:nth-child(2), th:nth-child(4)) { width: 60px; }
+        .evaluation-table th:nth-child(3) { width: 70px; }
+        .evaluation-table th:nth-child(5) { width: 82px; }
+        .evaluation-table .mono { overflow-wrap: anywhere; }
+      }
+
       table {
         width: 100%;
         border-collapse: collapse;
@@ -1172,6 +1208,88 @@
           grid-template-columns: 1fr;
         }
       }
+
+      .review-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
+        grid-template-rows: min-content 1fr;
+        grid-template-areas: "results rules" "proposals rules";
+        align-items: start;
+        gap: 18px;
+      }
+
+      #review-results-panel { grid-area: results; }
+      #review-rules { grid-area: rules; }
+      #review-proposals { grid-area: proposals; }
+      .review-links { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; }
+
+      .admin-section-nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 22px 0 20px;
+      }
+
+      .admin-section-nav a { text-decoration: none; }
+      .admin-section-nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      #admin-view :is(h2[id], #evaluations) { scroll-margin-top: 18px; }
+
+      .review-tabs {
+        display: flex;
+        gap: 6px;
+      }
+
+      .review-tabs [aria-selected="true"] {
+        color: var(--accent);
+        border-color: var(--accent);
+      }
+
+      .review-metric {
+        display: flex;
+        align-items: end;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 12px 24px;
+        padding: 18px 20px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .review-metric strong {
+        display: block;
+        margin-top: 3px;
+        font-size: 32px;
+        line-height: 1.1;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .review-rules h3 { font-size: 13px; margin: 18px 0 6px; }
+      .review-rules h3:first-child { margin-top: 0; }
+      .review-rules details { margin-top: 16px; }
+      .review-rules summary { cursor: pointer; color: var(--accent); font-size: 13px; }
+      .review-rules dl { margin: 0; }
+      .review-rules dt { color: var(--muted); }
+      .review-rules dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+      .review-row-count { margin: 0; }
+      .review-proposal-list { margin: 0; padding-left: 22px; }
+      .review-proposal-list li + li { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; }
+      .review-proposal-list h3 { margin: 0 0 6px; font-size: 15px; }
+      .review-proposal-list p { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+
+      @media (max-width: 850px) {
+        .review-layout {
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: auto;
+          grid-template-areas: "results" "rules" "proposals";
+        }
+      }
+
+      @media (max-width: 540px) {
+        .review-layout .panel-head { flex-wrap: wrap; }
+        .review-tabs { flex-wrap: wrap; }
+        #review-table th { font-size: 11px; }
+        #review-table th:nth-child(4) { width: 86px; }
+        #review-table th:nth-child(5) { width: 86px; }
+      }
     </style>
   </head>
   <body>
@@ -1186,6 +1304,7 @@
         </a>
         <nav class="top-actions" aria-label="Actions">
           <a class="link" href="/">Public status ↗</a>
+          <a class="link" id="admin-review-link" href="/admin/evaluations">Evaluations</a>
           <span class="pill" id="mode-pill">
             <span class="dot" id="mode-dot"></span>
             <span id="mode-text">Connecting</span>
@@ -1194,13 +1313,19 @@
         </nav>
       </header>
 
-      <div class="page-head">
-        <h1>Operations console</h1>
-        <p>
-          Capture status, why cycles stayed quiet, outgoing messages and a replay of an
-          SEC date range. Write actions are protected by HTTP Basic.
-        </p>
-      </div>
+      <div id="admin-view">
+      <nav class="admin-section-nav" aria-label="Jump to an operations section">
+        <a class="btn ghost" href="#diagnostics-title">Diagnostics</a>
+        <a class="btn ghost" href="#evaluations">Return evaluations</a>
+        <a class="btn ghost" href="#purchases-title">Purchases</a>
+        <a class="btn ghost" href="#capture-title">Historical capture</a>
+        <a class="btn ghost" href="#candidates-title">Candidates</a>
+        <a class="btn ghost" href="#messages-title">Messages</a>
+        <a class="btn ghost" href="#pipeline-title">Pipeline</a>
+        <a class="btn ghost" href="#poll-title">Latest polls</a>
+        <a class="btn ghost" href="#connectors-title">Connectors</a>
+        <a class="btn ghost" href="#thresholds-title">Thresholds</a>
+      </nav>
 
       <div class="banner" id="error-banner" role="alert"></div>
 
@@ -1218,6 +1343,45 @@
               <div class="skeleton"></div>
               <div class="skeleton"></div>
             </div>
+          </section>
+
+          <section class="panel" id="evaluations" aria-labelledby="evaluations-title">
+            <div class="panel-head">
+              <div>
+                <h2 id="evaluations-title">Return evaluations</h2>
+                <p>Review recent returns or open the <a href="/admin/evaluations">full evaluation dashboard</a>.</p>
+              </div>
+              <button class="btn primary" id="eval-start" type="button" disabled>Run evaluation</button>
+            </div>
+            <div class="toolbar">
+              <span class="badge info" id="eval-state">Loading</span>
+              <span class="progress-meta eval-run" id="eval-run" role="status"></span>
+            </div>
+            <div class="toolbar error-text" id="eval-action-error" role="alert" hidden></div>
+            <div class="table-wrap evaluation-table" role="region" aria-label="Evaluation details" tabindex="0">
+              <table aria-label="Recent evaluation rows">
+                <thead>
+                  <tr>
+                    <th scope="col">Ticker</th>
+                    <th scope="col">Horizon</th>
+                    <th scope="col" class="eval-number">Return</th>
+                    <th scope="col" class="eval-number">SPY</th>
+                    <th scope="col" class="eval-number">vs SPY (pp)</th>
+                    <th scope="col">Entry</th>
+                    <th scope="col">Evaluated</th>
+                  </tr>
+                </thead>
+                <tbody id="eval-body">
+                  <tr><td colspan="7" class="empty">Loading results…</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <nav class="pager" id="eval-pager" aria-label="Evaluation pages" hidden>
+              <span class="pager-label" id="eval-page-info"></span>
+              <button class="btn ghost pager-step" id="eval-prev" type="button">← Previous</button>
+              <div class="pager-buttons" id="eval-pages"></div>
+              <button class="btn ghost pager-step" id="eval-next" type="button">Next →</button>
+            </nav>
           </section>
 
           <section class="panel" aria-labelledby="purchases-title">
@@ -1523,7 +1687,90 @@
           </section>
         </aside>
       </div>
+      </div>
     </main>
+
+    <template id="evaluation-review">
+      <div class="page-head">
+        <h1>Evaluation dashboard</h1>
+        <p>Review signal returns against SPY at 20, 40 and 60 trading days. The current rules are shown alongside the historical results.</p>
+        <nav class="review-links" aria-label="Evaluation dashboard sections">
+          <a class="link" href="#review-rules">Current rules</a>
+          <a class="link" href="#review-proposals">Rule proposals</a>
+          <a class="link" href="/admin#evaluations">Run an evaluation</a>
+        </nav>
+      </div>
+      <div class="review-layout">
+        <section class="panel" id="review-results-panel" aria-labelledby="review-results-title">
+          <div class="panel-head">
+            <div>
+              <h2 id="review-results-title">Saved evaluations</h2>
+              <p>Trading-day horizon</p>
+            </div>
+            <div class="review-tabs" role="tablist" aria-label="Trading-day horizon">
+              <button class="btn ghost" type="button" role="tab" id="review-tab-20" aria-selected="true" aria-controls="review-results" data-horizon="20">20d</button>
+              <button class="btn ghost" type="button" role="tab" id="review-tab-40" aria-selected="false" aria-controls="review-results" tabindex="-1" data-horizon="40">40d</button>
+              <button class="btn ghost" type="button" role="tab" id="review-tab-60" aria-selected="false" aria-controls="review-results" tabindex="-1" data-horizon="60">60d</button>
+            </div>
+          </div>
+          <div id="review-results" role="tabpanel" aria-labelledby="review-tab-20">
+            <div class="review-metric">
+              <div>
+                <span class="status-line">95th percentile vs SPY</span>
+                <strong id="review-p95">—</strong>
+              </div>
+              <p class="progress-meta review-row-count" id="review-sample" role="status">Loading results…</p>
+            </div>
+            <p class="panel-body status-line" role="status" id="review-result-status">Loading saved evaluations…</p>
+            <div class="table-wrap evaluation-table" id="review-table" role="region" aria-label="Saved returns and pricing details" tabindex="0" hidden>
+              <table aria-label="Saved evaluations for the selected horizon">
+                <thead>
+                  <tr>
+                    <th scope="col">Ticker</th>
+                    <th scope="col" class="eval-number">Return</th>
+                    <th scope="col" class="eval-number">SPY</th>
+                    <th scope="col" class="eval-number">vs SPY (pp)</th>
+                    <th scope="col">Filing date</th>
+                    <th scope="col">Entry</th>
+                    <th scope="col">Evaluated</th>
+                  </tr>
+                </thead>
+                <tbody id="review-eval-rows"></tbody>
+              </table>
+            </div>
+            <nav class="pager" id="review-pages" aria-label="Saved evaluation pages" hidden>
+              <span class="pager-label" id="review-page-info"></span>
+              <button class="btn ghost pager-step" type="button" id="review-prev">Previous</button>
+              <button class="btn ghost pager-step" type="button" id="review-next">Next</button>
+            </nav>
+          </div>
+        </section>
+
+        <aside class="panel" id="review-rules" aria-labelledby="review-rules-title">
+          <div class="panel-head">
+            <div>
+              <h2 id="review-rules-title">Current ruleset</h2>
+              <p>Active settings for new signals. Historical signals may have used different settings.</p>
+            </div>
+          </div>
+          <div class="panel-body review-rules" id="review-rules-content">Loading rules…</div>
+        </aside>
+
+        <section class="panel" id="review-proposals" aria-labelledby="review-proposals-title">
+          <div class="panel-head">
+            <div>
+              <h2 id="review-proposals-title">Rule proposals</h2>
+              <p>Ask the agent for hypotheses and ways to test them. The agent cannot change any rule.</p>
+            </div>
+            <button class="btn primary" type="button" id="review-propose" disabled>Propose other rules</button>
+          </div>
+          <div class="panel-body">
+            <p class="status-line review-row-count" id="review-proposal-status" role="status"></p>
+            <ol class="review-proposal-list" id="review-ideas" hidden></ol>
+          </div>
+        </section>
+      </div>
+    </template>
 
     <script>
       (() => {
@@ -1548,8 +1795,19 @@
           dateStyle: "medium",
           timeZone: "UTC",
         });
+        const returns = new Intl.NumberFormat(locale, {
+          maximumFractionDigits: 2,
+          signDisplay: "exceptZero",
+        });
+        const entryPrice = new Intl.NumberFormat(locale, {
+          style: "currency", currency: "USD", maximumFractionDigits: 4,
+        });
 
         const $ = (id) => document.getElementById(id);
+        if (window.location.pathname === "/admin/evaluations") {
+          setupEvaluationReview();
+          return;
+        }
         const diagnosticsEl = $("diagnostics");
         const diagnosticsMeta = $("diagnostics-meta");
         const diagnosticsState = $("diagnostics-state");
@@ -1593,6 +1851,13 @@
         let candidatePage = 0;
         let messageRows = [];
         let messagePage = 0;
+        let evalRows = [];
+        let evalPage = 0;
+        let evalStatus = null;
+        let evalSubmitting = false;
+        let evalStatusRequest;
+        let evalRowsRequest;
+        let evalTimer;
 
         function showError(message) {
           banner.textContent = message;
@@ -2465,6 +2730,391 @@
           return (days || []).reduce((total, day) => total + Number(day[key] || 0), 0);
         }
 
+        function setupEvaluationReview() {
+          $("admin-view").replaceChildren($("evaluation-review").content.cloneNode(true));
+          document.title = "Evaluation dashboard · Outsiders";
+          $("admin-review-link").href = "/admin";
+          $("admin-review-link").textContent = "Operations console";
+
+          const tabs = [...document.querySelectorAll(".review-tabs [role=tab]")];
+          const horizonOf = (tab) => Number(tab.dataset.horizon);
+          const requested = Number(new URL(location.href).searchParams.get("horizon"));
+          let horizon = tabs.some((tab) => horizonOf(tab) === requested) ? requested : 20;
+          let offset = 0;
+          let request;
+          let report = null;
+          let proposing = null;
+          const proposals = new Map();
+          const formatReturn = (value, unit) => value == null ? "—" : returns.format(value * 100) + unit;
+
+          function definitionList(entries) {
+            const list = el("dl");
+            for (const [label, value] of entries) {
+              const row = el("div", "kv");
+              row.append(el("dt", "", label), el("dd", "", String(value)));
+              list.append(row);
+            }
+            return list;
+          }
+
+          function renderRules({ rules, agent, weights }) {
+            const section = $("review-rules-content");
+            const details = el("details");
+            details.append(
+              el("summary", "", "Reason weights and feedback"),
+              definitionList([
+                ["Feedback", agent.feedbackEnabled ? "Enabled" : "Off"],
+                ["Feedback horizon", agent.feedbackHorizon + "d"],
+                ["Minimum feedback samples", agent.feedbackMinSamples],
+                ["Learning rate", agent.learningRate],
+                ["Weight limits", agent.weightMin + "–" + agent.weightMax],
+                ...weights.map(({ code, value, samples }) => [
+                  code.replaceAll("_", " "),
+                  number.format(value) + " · " + samples + " samples",
+                ]),
+              ]),
+            );
+            section.replaceChildren(
+              el("h3", "", "Signal detection"),
+              definitionList([
+                ["Cluster window", rules.clusterDays + " calendar days"],
+                ["Minimum distinct buyers", rules.clusterMinInsiders],
+                ["Minimum qualifying buy", money.format(rules.minBuyCluster)],
+                ["Minimum cluster total", money.format(rules.minTotal)],
+                ["Large single buys", rules.singleBigEnabled ? money.format(rules.bigTrade) : "Off"],
+                ["Stake increase threshold", rules.stakeJumpPct + "%"],
+                ["Price drop threshold", rules.dropPct + "%"],
+                ["Signal expiry", rules.expireDays + " days"],
+              ]),
+              el("h3", "", "Agent triage"),
+              definitionList([
+                ["Agent triage", agent.enabled ? "Enabled" : "Off"],
+                ["Candidate limit", agent.triageMaxCandidates],
+                ["Candidates selected", agent.triageTopK],
+                ["Score floor", agent.minScore],
+                ["Alert confidence", agent.alertMinConfidence],
+                ["Watchlist confidence", agent.watchlistMinConfidence],
+              ]),
+              details,
+            );
+          }
+
+          function renderReport(data) {
+            const { summary, evals, limit, mock_mode: mockMode } = data;
+            $("mode-text").textContent = mockMode ? "Mock mode" : "Live";
+            $("mode-dot").className = "dot " + (mockMode ? "mock" : "live");
+            $("review-p95").textContent = formatReturn(summary.p95Excess, " pp");
+            const sampleText = number.format(summary.comparable) + " of " + number.format(summary.total) + " compared with SPY";
+            $("review-sample").textContent = sampleText +
+              (summary.comparable > 0 && summary.comparable < 20 ? " · Small sample" : "");
+            const status = $("review-result-status");
+            status.className = "panel-body status-line";
+            status.hidden = evals.length > 0;
+            status.textContent = summary.total
+              ? "No results on this page. Go to the previous page to continue."
+              : "No saved " + horizon + "-day results yet. Results appear when the horizon matures and an evaluation runs.";
+            $("review-table").hidden = !evals.length;
+            $("review-eval-rows").replaceChildren(...evals.map((row) => {
+              const tr = el("tr");
+              const entry = el("td", "", fmtDay(row.entryDate));
+              entry.append(el("span", "eval-note", entryPrice.format(row.entryPrice)));
+              const evaluated = el("td", "", fmtDate(row.evaluatedAt));
+              evaluated.append(el("span", "eval-note", row.source === "synthetic" ? "Synthetic" : "Yahoo Finance"));
+              tr.append(
+                el("td", "mono", row.ticker),
+                el("td", "eval-number", formatReturn(row.returnPct, "%")),
+                el("td", "eval-number", formatReturn(row.spyReturnPct, "%")),
+                el("td", "eval-number", formatReturn(row.excessPct, "")),
+                el("td", "", fmtDay(row.filingDate)),
+                entry,
+                evaluated,
+              );
+              return tr;
+            }));
+            $("review-pages").hidden = summary.total <= limit && offset === 0;
+            $("review-prev").disabled = offset === 0;
+            $("review-next").disabled = offset + limit >= summary.total;
+            $("review-page-info").textContent = evals.length
+              ? `${number.format(offset + 1)}–${number.format(offset + evals.length)} of ${number.format(summary.total)}`
+              : `${number.format(summary.total)} saved`;
+            renderRules(data);
+          }
+
+          function renderProposals() {
+            const result = proposals.get(horizon);
+            const button = $("review-propose");
+            const status = $("review-proposal-status");
+            const list = $("review-ideas");
+            button.disabled = proposing !== null || !report?.proposals_available;
+            button.textContent = proposing === horizon ? "Preparing proposals…" : "Propose other rules";
+            status.classList.toggle("error-text", Boolean(result?.error));
+            status.textContent = proposing === horizon ? "Reviewing the " + horizon + "-day results and current rules…"
+              : result?.error || (result?.ideas
+                  ? (result.mock_mode ? "Mock proposals" : "Agent proposals") + " · " + horizon + " trading days"
+                  : report && !report.proposals_available
+                    ? "The proposal agent is unavailable because no model is configured."
+                    : "Proposals use the selected horizon. You can ask for ideas even if no results have matured.");
+            list.hidden = !result?.ideas;
+            list.replaceChildren(...(result?.ideas ?? []).map((idea) => {
+              const item = el("li");
+              item.append(el("h3", "", idea.title), el("p", "", idea.rule));
+              for (const [label, text] of [["Why test it", idea.rationale], ["How to test it", idea.validation]]) {
+                const line = el("p");
+                line.append(el("strong", "", label + ": "), document.createTextNode(text));
+                item.append(line);
+              }
+              return item;
+            }));
+          }
+
+          async function loadReport() {
+            request?.abort();
+            const controller = new AbortController();
+            request = controller;
+            report = null;
+            renderProposals();
+            $("refresh").disabled = true;
+            $("review-results").setAttribute("aria-busy", "true");
+            $("review-table").hidden = true;
+            $("review-pages").hidden = true;
+            $("review-p95").textContent = "—";
+            $("review-sample").textContent = "Loading results…";
+            $("review-result-status").hidden = false;
+            $("review-result-status").className = "panel-body status-line";
+            $("review-result-status").textContent = "Loading saved evaluations…";
+            try {
+              const data = await api("/api/admin/evaluations/report?horizon=" + horizon + "&offset=" + offset, {
+                signal: controller.signal,
+              });
+              if (controller.signal.aborted) return;
+              report = data;
+              renderReport(data);
+            } catch {
+              if (controller.signal.aborted) return;
+              $("review-sample").textContent = "Results unavailable";
+              $("review-result-status").classList.add("error-text");
+              $("review-result-status").textContent = "Could not load saved evaluations. Use Refresh to try again.";
+              $("review-rules-content").textContent = "Current rules could not be loaded.";
+            } finally {
+              if (!controller.signal.aborted) {
+                $("review-results").removeAttribute("aria-busy");
+                $("refresh").disabled = false;
+                renderProposals();
+              }
+            }
+          }
+
+          function selectTab(selected) {
+            horizon = horizonOf(selected);
+            offset = 0;
+            for (const tab of tabs) {
+              tab.setAttribute("aria-selected", String(tab === selected));
+              tab.tabIndex = tab === selected ? 0 : -1;
+            }
+            $("review-results").setAttribute("aria-labelledby", selected.id);
+            const url = new URL(location.href);
+            url.searchParams.set("horizon", String(horizon));
+            history.replaceState(null, "", url);
+            void loadReport();
+          }
+
+          for (const [index, tab] of tabs.entries()) {
+            tab.addEventListener("click", () => selectTab(tab));
+            tab.addEventListener("keydown", (event) => {
+              const target = {
+                ArrowLeft: (index + tabs.length - 1) % tabs.length,
+                ArrowRight: (index + 1) % tabs.length,
+                Home: 0,
+                End: tabs.length - 1,
+              }[event.key];
+              if (target === undefined) return;
+              event.preventDefault();
+              tabs[target].focus();
+              selectTab(tabs[target]);
+            });
+          }
+          $("review-prev").addEventListener("click", () => {
+            offset = Math.max(0, offset - report.limit);
+            void loadReport();
+          });
+          $("review-next").addEventListener("click", () => {
+            offset += report.limit;
+            void loadReport();
+          });
+          $("refresh").addEventListener("click", () => { void loadReport(); });
+          $("review-propose").addEventListener("click", async () => {
+            const selected = horizon;
+            proposing = selected;
+            proposals.delete(selected);
+            renderProposals();
+            try {
+              const result = await api("/api/admin/evaluations/proposals?horizon=" + selected, {
+                method: "POST",
+                headers: { Accept: "application/json", "X-Outsiders-Action": "propose-rules" },
+              });
+              proposals.set(selected, result);
+            } catch {
+              proposals.set(selected, { error: "The agent couldn’t produce proposals. Try again." });
+            } finally {
+              proposing = null;
+              renderProposals();
+            }
+          });
+          selectTab(tabs.find((tab) => horizonOf(tab) === horizon));
+        }
+
+        function showEvaluationRowsMessage(message, tone = "") {
+          const row = el("tr");
+          const cell = el("td", ("empty " + tone).trim(), message);
+          cell.colSpan = 7;
+          row.append(cell);
+          $("eval-body").replaceChildren(row);
+          $("eval-pager").hidden = true;
+        }
+
+        function renderEvaluationRows() {
+          if (!evalRows.length) {
+            showEvaluationRowsMessage("No results yet. Run an evaluation or wait for the daily run.");
+            return;
+          }
+          const page = pageSlice(evalRows, evalPage);
+          evalPage = page.page;
+          $("eval-body").replaceChildren(...page.rows.map((result) => {
+            const row = el("tr");
+            const entry = el("td", "", fmtDay(result.entryDate));
+            entry.append(el("span", "eval-note", entryPrice.format(result.entryPrice)));
+            const evaluated = el("td", "", fmtDate(result.evaluatedAt));
+            evaluated.append(el("span", "eval-note", result.source === "synthetic" ? "Synthetic" : "Yahoo Finance"));
+            const formatReturn = (value, unit) => value == null ? "—" : returns.format(value * 100) + unit;
+            row.append(
+              el("td", "mono", result.ticker),
+              el("td", "", result.horizon + "d"),
+              el("td", "eval-number", formatReturn(result.returnPct, "%")),
+              el("td", "eval-number", formatReturn(result.spyReturnPct, "%")),
+              el("td", "eval-number", formatReturn(result.excessPct, "")),
+              entry,
+              evaluated,
+            );
+            return row;
+          }));
+          renderPager("eval", page, (next) => {
+            evalPage = next;
+            renderEvaluationRows();
+          });
+        }
+
+        async function loadEvaluationRows() {
+          evalRowsRequest?.abort();
+          const request = new AbortController();
+          evalRowsRequest = request;
+          try {
+            const response = await api("/api/evaluations?limit=100", { signal: request.signal });
+            if (request.signal.aborted) return;
+            evalRows = response.evals;
+            renderEvaluationRows();
+          } catch (error) {
+            if (request.signal.aborted) return;
+            showEvaluationRowsMessage("Could not load evaluations: " + error.message, "error-text");
+          }
+        }
+
+        function updateEvaluationButton() {
+          const button = $("eval-start");
+          button.disabled = evalSubmitting || !evalStatus || Boolean(evalStatus.running);
+          button.textContent = evalSubmitting ? "Starting…" : "Run evaluation";
+          button.setAttribute("aria-busy", String(evalSubmitting));
+        }
+
+        function renderEvaluationStatus() {
+          const state = $("eval-state");
+          const details = $("eval-run");
+          const run = evalStatus.last_run;
+          let label = "Ready";
+          let tone = "info";
+          let text = "No evaluation run recorded since service start.";
+          if (evalStatus.running === "eval") {
+            label = "Running";
+            text = "Evaluating available trading horizons…";
+          } else if (run?.finished_at) {
+            label = run.error ? "Failed" : "Completed";
+            tone = run.error ? "critical" : "ok";
+            text = (run.error || number.format(run.evaluated) + " rows written") + " · " +
+              fmtDate(run.finished_at);
+          }
+          if (run) {
+            const source = { admin: "Admin", external: "External trigger", telegram: "Telegram", internal: "Internal" };
+            text += " · " + (source[run.reason] || run.reason) + " · Run " + run.run_id;
+          }
+          if (evalStatus.running === "poll") {
+            label = "Poll running";
+            tone = "warning";
+            text = "Evaluation can start after this poll finishes. " + text;
+          }
+          state.textContent = label;
+          state.className = "badge " + tone;
+          if (details.textContent !== text) details.textContent = text;
+          updateEvaluationButton();
+        }
+
+        async function loadEvaluationStatus() {
+          window.clearTimeout(evalTimer);
+          evalStatusRequest?.abort();
+          const request = new AbortController();
+          evalStatusRequest = request;
+          try {
+            const status = await api("/api/admin/evaluations", { signal: request.signal });
+            if (request.signal.aborted) return;
+            const finished = status.last_run?.finished_at;
+            const previous = evalStatus?.last_run;
+            evalStatus = status;
+            renderEvaluationStatus();
+            if (finished && (!previous?.finished_at || previous.run_id !== status.last_run.run_id)) {
+              void loadEvaluationRows();
+            }
+          } catch (error) {
+            if (request.signal.aborted) return;
+            $("eval-state").textContent = "Status unavailable";
+            $("eval-state").className = "badge warning";
+            $("eval-run").textContent = "Could not refresh run status: " + error.message;
+            evalStatus = null;
+            updateEvaluationButton();
+          } finally {
+            if (!request.signal.aborted) {
+              evalTimer = window.setTimeout(loadEvaluationStatus, evalStatus?.running ? 2500 : 15000);
+            }
+          }
+        }
+
+        $("eval-start").addEventListener("click", async () => {
+          const error = $("eval-action-error");
+          error.hidden = true;
+          evalSubmitting = true;
+          updateEvaluationButton();
+          try {
+            await api("/api/admin/evaluations", {
+              method: "POST",
+              headers: { Accept: "application/json", "X-Outsiders-Action": "evaluate" },
+            });
+            evalPage = 0;
+          } catch (failure) {
+            error.textContent = failure.message;
+            error.hidden = false;
+          } finally {
+            await loadEvaluationStatus();
+            evalSubmitting = false;
+            updateEvaluationButton();
+          }
+        });
+
+        $("eval-prev").addEventListener("click", () => {
+          evalPage -= 1;
+          renderEvaluationRows();
+        });
+        $("eval-next").addEventListener("click", () => {
+          evalPage += 1;
+          renderEvaluationRows();
+        });
+
         async function loadOverview() {
           try {
             clearError();
@@ -2566,7 +3216,9 @@
           button.setAttribute("aria-busy", "true");
           button.textContent = "Refreshing…";
           try {
-            await Promise.all([loadOverview(), loadCandidates(), loadMessages()]);
+            await Promise.all([
+              loadOverview(), loadCandidates(), loadMessages(), loadEvaluationStatus(), loadEvaluationRows(),
+            ]);
           } finally {
             button.disabled = false;
             button.removeAttribute("aria-busy");

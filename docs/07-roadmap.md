@@ -183,7 +183,7 @@ before having users, retention or an explicit request.
 |---|---|---|
 | 1 | Pinecone end-to-end | query and upsert work with the real index |
 | 2 | EDGAR recovery | persistent cursor, `4/A` corrections and a safe window |
-| 3 | Real evaluations | four horizons saved after 60 trading days |
+| 3 | Real evaluations | 20-, 40- and 60-trading-day horizons saved |
 | 4 | Postgres migrations | numbered and tested schema changes |
 | 5 | Weight calibration | walk-forward and comparison with the deterministic ranking |
 | 6 | API protection | rate limit and auth for `/api/feedback/apply` if the URL is public |

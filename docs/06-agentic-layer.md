@@ -17,5 +17,5 @@ model for judgment, keeps the numbers in the code and knows what to do when the
 model is missing. In mock mode the whole flow is reproducible without
 credentials with `npm run demo:agent`.
 
-The evaluation and feedback path exists in the code, but production evaluations
-are out of scope for this demo: no live performance result is claimed.
+The external Fly Machine triggers [return evaluation after market close](13-scheduler-polling.md#after-close-evaluation-machine).
+Mock-mode results are synthetic.

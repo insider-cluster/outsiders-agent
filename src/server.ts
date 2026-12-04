@@ -26,9 +26,14 @@ import { applyFeedback } from "./agent/weights.ts";
 import { formatEvent } from "./connectors/telegram.ts";
 import { CaptureError, CaptureJobManager } from "./admin/capture-job.ts";
 import { buildDiagnostics } from "./admin/diagnostics.ts";
+import { isHorizon } from "./eval/returns.ts";
+import { proposeRules } from "./eval/proposals.ts";
 
 export const SERVICE_NAME = "outsiders-agent";
 export const SERVICE_VERSION = "0.1.0";
+const easternDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+});
 
 const FALLBACK_HTML = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Outsiders</title><body><h1>Outsiders</h1><p>Status page not found in the build. Run npm run build.</p></body></html>`;
 
@@ -194,7 +199,7 @@ export function createApp(deps: AppDeps): Hono {
 
   // The admin surface owns mutations (historical replay), so it is protected
   // before anything else, including its HTML shell.
-  app.use("/admin", async (c, next) => {
+  app.use("/admin/*", async (c, next) => {
     if (!adminEnabled) {
       return c.text("Admin disabled: set ADMIN_PASSWORD in the .env file.", 503);
     }
@@ -223,7 +228,7 @@ export function createApp(deps: AppDeps): Hono {
     return c.html(renderIndex(indexHtml, resolveBaseUrl(config, c.req.raw.headers, c.req.url)));
   });
 
-  app.get("/admin", (c) => {
+  app.on("GET", ["/admin", "/admin/evaluations"], (c) => {
     c.header("Cache-Control", "no-store");
     return c.html(adminHtml);
   });
@@ -311,7 +316,7 @@ export function createApp(deps: AppDeps): Hono {
     return c.json(result, 202);
   });
 
-  app.post("/internal/eval", async (c) => {
+  app.on("POST", ["/api/eval", "/internal/eval"], async (c) => {
     if (!jobs) return c.json({ error: "jobs_not_configured" }, 503);
     if (!config.jobs.pollSecret) return c.json({ error: "poll_not_configured" }, 503);
     if (!equalSecret(bearerToken(c.req.header("authorization")), config.jobs.pollSecret)) {
@@ -331,8 +336,16 @@ export function createApp(deps: AppDeps): Hono {
       parseTriggerReason(c.req.header("x-trigger-reason")) ??
       parseTriggerReason(body["reason"]) ??
       "external";
-    const result = await jobs.triggerEval(reason);
-    return c.json(result, 202);
+    const session = c.req.header("x-evaluation-session");
+    if (session !== undefined && session !== easternDate.format(new Date())) {
+      return c.json({ error: "invalid_evaluation_session" }, 400);
+    }
+    const result = await jobs.triggerEval(reason, session ? { session, db } : undefined);
+    if (result.reason === "already_evaluated") return c.json(result, 200);
+    if (c.req.path === "/internal/eval" || result.accepted) {
+      return c.json(result, 202);
+    }
+    return c.json(result, result.reason.startsWith("already_running:") ? 409 : 503);
   });
 
   app.post("/telegram/webhook", async (c) => {
@@ -389,6 +402,65 @@ export function createApp(deps: AppDeps): Hono {
       signal,
       evals: await db.evalsForEvent(id),
     });
+  });
+
+  app.get("/api/evaluations", async (c) => {
+    const evals = await db.recentEvals(clampLimit(c.req.query("limit")));
+    return c.json({ evals, count: evals.length });
+  });
+
+  app.get("/api/admin/evaluations", (c) => {
+    c.header("Cache-Control", "no-store");
+    if (!jobs) return c.json({ error: "jobs_not_configured" }, 503);
+    return c.json(jobs.evaluationStatus());
+  });
+
+  app.get("/api/admin/evaluations/report", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const horizon = Number(c.req.query("horizon") ?? "20");
+    const offset = Number(c.req.query("offset") ?? "0");
+    if (!isHorizon(horizon)) return c.json({ error: "invalid_horizon" }, 400);
+    if (!Number.isSafeInteger(offset) || offset < 0) return c.json({ error: "invalid_offset" }, 400);
+    const limit = 25;
+    const [summary, evals, weights] = await Promise.all([
+      db.evaluationSummary(horizon),
+      db.recentEvals(limit, horizon, offset),
+      db.weightRows(),
+    ]);
+    return c.json({
+      horizon, offset, limit, summary, evals, weights,
+      rules: config.rules, agent: config.agent, mock_mode: config.mockMode, proposals_available: llm.enabled,
+    });
+  });
+
+  app.post("/api/admin/evaluations/proposals", async (c) => {
+    c.header("Cache-Control", "no-store");
+    if (c.req.header("x-outsiders-action") !== "propose-rules") {
+      return c.json({ error: "invalid_action" }, 400);
+    }
+    const horizon = Number(c.req.query("horizon"));
+    if (!isHorizon(horizon)) return c.json({ error: "invalid_horizon" }, 400);
+    if (!llm.enabled) return c.json({ error: "rule_proposals_unavailable" }, 503);
+    const ideas = await proposeRules(horizon, config, db, llm);
+    if (!ideas) return c.json({ error: "rule_proposals_failed" }, 502);
+    return c.json({ horizon, ideas, mock_mode: config.mockMode });
+  });
+
+  app.post("/api/admin/evaluations", async (c) => {
+    // A cross-origin form cannot send this header with cached Basic credentials.
+    if (c.req.header("x-outsiders-action") !== "evaluate") {
+      return c.json({ error: "invalid_action" }, 400);
+    }
+    if (!jobs) return c.json({ error: "jobs_not_configured" }, 503);
+    const result = await jobs.triggerEval("admin");
+    if (result.accepted) return c.json(result, 202);
+    const busy = result.reason.startsWith("already_running:");
+    const detail = busy
+      ? (result.reason === "already_running:eval"
+          ? "An evaluation is already running."
+          : "Signal processing is running. Try again after it finishes.")
+      : "Could not keep the Sprite awake for the job. Try again.";
+    return c.json({ ...result, detail }, busy ? 409 : 503);
   });
 
   app.get("/api/decisions", async (c) => {

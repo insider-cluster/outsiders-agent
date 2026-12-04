@@ -2,22 +2,24 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { loadConfig } from "../src/config.ts";
-import { OutsidersDb } from "../src/db.ts";
+import { OutsidersDb, type EvalRow, type EvalSummary } from "../src/db.ts";
 import { createLogger } from "../src/logger.ts";
 import { SignalBus } from "../src/bus.ts";
 import { createConnectors } from "../src/connectors/base.ts";
 import { createLlm } from "../src/agent/llm.ts";
 import { AgentLoop } from "../src/agent/loop.ts";
-import type { AgentJobs } from "../src/agent/jobs.ts";
+import type { AgentJobs, TriggerResult } from "../src/agent/jobs.ts";
 import type { TelegramCommands, TelegramUpdate } from "../src/connectors/telegram-commands.ts";
 import { createApp } from "../src/server.ts";
+import { makeSignal } from "./helpers.ts";
 
-function setup() {
+function setup(evalResult: TriggerResult = { accepted: true, run_id: "eval-1", reason: "started" }) {
   const config = loadConfig({
     MOCK_MODE: "true",
     DB_PATH: ":memory:",
     LOG_LEVEL: "error",
     POLL_SECRET: "poll-secret",
+    ADMIN_PASSWORD: "admin-test-password",
     TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
     PUBLIC_BASE_URL: "https://example.test",
   });
@@ -36,8 +38,9 @@ function setup() {
     },
     triggerEval: async (reason: string) => {
       evalReasons.push(reason);
-      return { accepted: true, run_id: "eval-1", reason: "started" };
+      return evalResult;
     },
+    evaluationStatus: () => ({ running: null, last_run: null }),
     snapshot: () => ({
       running: null,
       last_run_at: null,
@@ -113,6 +116,127 @@ test("POST /internal/eval is asynchronous and uses the eval trigger", async () =
     });
     assert.equal(response.status, 202);
     assert.deepEqual(evalReasons, ["external"]);
+  } finally {
+    db.close();
+  }
+});
+
+test("POST /api/eval requires the secret and exposes retryable scheduling failures", async (t) => {
+  for (const [status, result] of [
+    [202, { accepted: true, run_id: "eval-1", reason: "started" }],
+    [409, { accepted: false, reason: "already_running:poll" }],
+    [503, { accepted: false, reason: "sprite_task_unavailable" }],
+  ] as const) {
+    await t.test(`response ${status}`, async () => {
+      const { app, db, evalReasons } = setup(result);
+      try {
+        const unauthorized = await app.request("/api/eval", { method: "POST" });
+        assert.equal(unauthorized.status, 401);
+        assert.deepEqual(evalReasons, []);
+
+        const response = await app.request("/api/eval", {
+          method: "POST",
+          headers: { Authorization: "Bearer poll-secret" },
+        });
+        assert.equal(response.status, status);
+        assert.deepEqual(await response.json(), result);
+        assert.deepEqual(evalReasons, ["external"]);
+      } finally {
+        db.close();
+      }
+    });
+  }
+});
+
+test("admin evaluation routes use Basic auth and require the action header for a run", async () => {
+  const { app, db, evalReasons } = setup();
+  const path = "/api/admin/evaluations";
+  const auth = { Authorization: "Basic " + Buffer.from("admin:admin-test-password").toString("base64") };
+  try {
+    assert.equal((await app.request(path)).status, 401);
+    assert.equal((await app.request(path, { method: "POST", headers: { "X-Outsiders-Action": "evaluate" } })).status, 401);
+    const status = await app.request(path, { headers: auth });
+    assert.equal(status.status, 200);
+    assert.deepEqual(await status.json(), { running: null, last_run: null });
+    assert.equal((await app.request(path, { method: "POST", headers: auth })).status, 400);
+    assert.deepEqual(evalReasons, []);
+
+    const triggered = await app.request(path, {
+      method: "POST",
+      headers: { ...auth, "X-Outsiders-Action": "evaluate" },
+    });
+    assert.equal(triggered.status, 202);
+    assert.deepEqual(evalReasons, ["admin"]);
+  } finally {
+    db.close();
+  }
+});
+
+test("the scheduled route rejects a stale session and acknowledges a completed session", async () => {
+  const { app, db, evalReasons } = setup({ accepted: false, reason: "already_evaluated" });
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
+  const trigger = (session: string) => app.request("/api/eval", {
+    method: "POST",
+    headers: { Authorization: "Bearer poll-secret", "X-Evaluation-Session": session },
+  });
+  try {
+    assert.equal((await trigger("2020-01-01")).status, 400);
+    assert.deepEqual(evalReasons, []);
+    assert.equal((await trigger(today)).status, 200);
+    assert.deepEqual(evalReasons, ["external"]);
+  } finally {
+    db.close();
+  }
+});
+
+test("the evaluation dashboard paginates a full horizon, computes P95, and keeps proposals read-only", async () => {
+  const { app, db, evalReasons } = setup();
+  const headers = { Authorization: "Basic " + Buffer.from("admin:admin-test-password").toString("base64") };
+  const reportPath = "/api/admin/evaluations/report?horizon=20";
+  const proposalPath = "/api/admin/evaluations/proposals?horizon=20";
+  const readReport = async (path: string) => {
+    const response = await app.request(path, { headers });
+    assert.equal(response.status, 200);
+    return response.json() as Promise<{ evals: EvalRow[]; summary: EvalSummary; rules: unknown; weights: unknown }>;
+  };
+  try {
+    assert.equal((await app.request("/admin")).status, 401);
+    assert.equal((await app.request("/admin/evaluations")).status, 401);
+    assert.equal((await app.request("/admin/evaluations", { headers })).status, 200);
+    assert.equal((await app.request(reportPath)).status, 401);
+    for (let i = 0; i <= 30; i += 1) {
+      const signal = makeSignal({ event_id: i.toString(16).padStart(32, "0") });
+      db.insertSignal(signal);
+      db.upsertEvals([{
+        eventId: signal.event_id, ticker: signal.ticker, horizon: 20, entryDate: "2026-01-01",
+        entryPrice: 100, returnPct: i / 100, spyReturnPct: i ? 0 : null,
+        excessPct: i ? i / 100 : null, source: "synthetic", evaluatedAt: "2026-12-01T00:00:00Z",
+      }]);
+    }
+    const first = await readReport(reportPath);
+    const second = await readReport(reportPath + "&offset=25");
+    assert.equal(first.evals.length, 25);
+    assert.equal(second.evals.length, 6);
+    assert.deepEqual(first.summary, { total: 31, comparable: 30, p95Excess: 0.29 });
+    assert.deepEqual(second.summary, first.summary);
+    const empty = await readReport("/api/admin/evaluations/report?horizon=40");
+    assert.deepEqual(empty.summary, { total: 0, comparable: 0, p95Excess: null });
+
+    assert.equal((await app.request(proposalPath, { method: "POST", headers })).status, 400);
+    const proposal = await app.request(proposalPath, {
+      method: "POST",
+      headers: { ...headers, "X-Outsiders-Action": "propose-rules" },
+    });
+    assert.equal(proposal.status, 200);
+    const { ideas } = await proposal.json() as { ideas: Array<{ validation: string }> };
+    assert.ok(ideas[0]?.validation);
+    const after = await readReport(reportPath);
+    assert.deepEqual(after.rules, first.rules);
+    assert.deepEqual(after.weights, first.weights);
+    assert.deepEqual(after.summary, first.summary);
+    assert.deepEqual(evalReasons, []);
   } finally {
     db.close();
   }
