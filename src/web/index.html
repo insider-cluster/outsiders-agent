@@ -700,7 +700,8 @@
         const money = new Intl.NumberFormat("en-US", {
           style: "currency",
           currency: "USD",
-          maximumFractionDigits: 1,
+          minimumFractionDigits: 0,
+          maximumFractionDigits: 0,
         });
         const dateTime = new Intl.DateTimeFormat("en-US", {
           dateStyle: "medium",
