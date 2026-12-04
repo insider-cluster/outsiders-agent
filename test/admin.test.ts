@@ -122,6 +122,62 @@ test("admin messages include the composed Telegram payload and delivery state", 
   }
 });
 
+test("admin search matches stored candidate and message text before limiting results", async () => {
+  const { app, db } = setup();
+  try {
+    const older = makeSignal({
+      ticker: "ORCH",
+      reasons: ["Cluster detected", "Unusual orchard exposure"],
+      explanation: "A 100% increase in holdings.",
+    });
+    const newer = makeSignal({ generated_at: "2026-11-22T12:00:00.000Z" });
+    db.insertCandidate({
+      event: older, status: "pending", filed: "2026-11-20",
+      baseScore: 75, weightedScore: 75, reasonCodes: [],
+    });
+    db.insertCandidate({
+      event: newer, status: "pending", filed: "2026-11-22",
+      baseScore: 75, weightedScore: 75, reasonCodes: [],
+    });
+    db.insertSignal(older);
+    db.insertSignal(newer);
+    db.recordDelivery({
+      eventId: older.event_id, channel: "telegram", chunkIndex: 0, status: "sent", messageId: "42",
+    });
+    // More recent deliveries must not displace the one for the older hit.
+    for (let chunkIndex = 0; chunkIndex < 9; chunkIndex++) {
+      db.recordDelivery({ eventId: newer.event_id, channel: "telegram", chunkIndex, status: "sent" });
+    }
+
+    type SearchRows = {
+      candidates: Array<{ event_id: string }>;
+      messages: Array<{ event_id: string; deliveries: Array<{ message_id: string }> }>;
+    };
+    async function get<K extends keyof SearchRows>(section: K, query: string) {
+      const response = await app.request(`/api/admin/${section}?${query}`, {
+        headers: { Authorization: AUTH },
+      });
+      assert.equal(response.status, 200);
+      return await response.json() as Pick<SearchRows, K> & { count: number };
+    }
+
+    const candidates = await get("candidates", "limit=1&status=pending&q=ORCH+EXPOSURE");
+    assert.equal(candidates.count, 1);
+    assert.equal(candidates.candidates[0]?.event_id, older.event_id);
+    assert.equal((await get("candidates", "status=rejected&q=exposure")).count, 0);
+    assert.equal((await get("candidates", "limit=1&q=%20")).candidates[0]?.event_id, newer.event_id);
+
+    const messages = await get("messages", "limit=1&q=HOLDINGS+100%25");
+    assert.equal(messages.count, 1);
+    assert.equal(messages.messages[0]?.event_id, older.event_id);
+    assert.equal(messages.messages[0]?.deliveries[0]?.message_id, "42");
+    assert.equal((await get("messages", "q=%5F%25")).count, 0);
+    assert.equal((await get("messages", "limit=1")).messages[0]?.event_id, newer.event_id);
+  } finally {
+    db.close();
+  }
+});
+
 test("capture validation rejects bad dates and mock mode", async () => {
   const { app, db } = setup();
   try {

@@ -9,7 +9,7 @@ test("mock mode is the default and needs no credentials", () => {
   assert.equal(config.port, 3000);
   assert.equal(config.dbPath, "./data/outsiders.db");
   assert.equal(config.rules.clusterDays, 5);
-  assert.equal(config.rules.clusterMinInsiders, 2);
+  assert.equal(config.rules.clusterMinInsiders, 3);
   assert.equal(config.rules.minBuyCluster, 10_000);
   assert.equal(config.rules.minTotal, 500_000);
   assert.equal(config.llm.enabled, false);
@@ -60,12 +60,16 @@ test("connector gateway URLs are derived from one base", () => {
 test("rules can be overridden without touching code", () => {
   const config = loadConfig({
     CLUSTER_DAYS: "10",
-    CLUSTER_MIN_INSIDERS: "3",
+    CLUSTER_MIN_INSIDERS: "4",
     MIN_TOTAL: "750000",
     SINGLE_BIG_ENABLED: "false",
   });
   assert.equal(config.rules.clusterDays, 10);
-  assert.equal(config.rules.clusterMinInsiders, 3);
+  assert.equal(config.rules.clusterMinInsiders, 4);
   assert.equal(config.rules.minTotal, 750_000);
   assert.equal(config.rules.singleBigEnabled, false);
+});
+
+test("cluster minimum cannot be lowered below three insiders", () => {
+  assert.throws(() => loadConfig({ CLUSTER_MIN_INSIDERS: "2" }), /CLUSTER_MIN_INSIDERS/);
 });

@@ -1418,7 +1418,11 @@
               <div class="count-chips" id="candidate-counts"></div>
             </div>
             <div class="toolbar">
-              <label class="status-line" for="candidate-status">Filter</label>
+              <label class="status-line" for="candidates-search">Search</label>
+              <input class="input search-input" id="candidates-search" type="search" maxlength="120"
+                placeholder="Ticker, issuer, reasons…" autocomplete="off" spellcheck="false" />
+              <button class="btn ghost" id="candidates-clear" type="button" aria-label="Clear candidate search" hidden>Clear</button>
+              <label class="status-line" for="candidate-status">Status</label>
               <select class="input" id="candidate-status">
                 <option value="">All</option>
                 <option value="pending">Pending</option>
@@ -1429,7 +1433,7 @@
                 <option value="silence">Silence</option>
               </select>
               <span class="grow"></span>
-              <span class="progress-meta" id="candidates-meta">Loading…</span>
+              <span class="progress-meta" id="candidates-meta" role="status">Loading…</span>
             </div>
             <div class="table-wrap" style="border: 0; border-radius: 0">
               <table>
@@ -1463,7 +1467,14 @@
                 <h2 id="messages-title">Outgoing messages</h2>
                 <p>Composed text, per-chunk status and Telegram response. Open a row for the payload.</p>
               </div>
-              <span class="progress-meta" id="messages-meta">Loading…</span>
+            </div>
+            <div class="toolbar">
+              <label class="status-line" for="messages-search">Search</label>
+              <input class="input search-input" id="messages-search" type="search" maxlength="120"
+                placeholder="Ticker, issuer, message text…" autocomplete="off" spellcheck="false" />
+              <button class="btn ghost" id="messages-clear" type="button" aria-label="Clear message search" hidden>Clear</button>
+              <span class="grow"></span>
+              <span class="progress-meta" id="messages-meta" role="status">Loading…</span>
             </div>
             <div class="message-list" id="messages">
               <div class="skeleton"></div>
@@ -1562,15 +1573,16 @@
         const captureDays = $("capture-days");
         const candidatesBody = $("candidates-body");
         const candidatesMeta = $("candidates-meta");
+        const candidatesSearch = $("candidates-search");
         const candidateCounts = $("candidate-counts");
         const candidateStatus = $("candidate-status");
         const messagesEl = $("messages");
         const messagesMeta = $("messages-meta");
+        const messagesSearch = $("messages-search");
 
         let overview = null;
         let captureTimer = null;
         let captureRunning = false;
-        let messagesLoaded = false;
         const PAGE_SIZE = 10;
         let purchaseRows = [];
         let purchasePage = 0;
@@ -2177,13 +2189,16 @@
           candidatePage = state.page;
           candidatesMeta.textContent =
             (state.total === 1 ? "1 candidate" : number.format(state.total) + " candidates") +
+            (state.total === 100 ? " shown" : "") +
             " · " +
             PAGE_SIZE +
             " per page";
           candidatesBody.replaceChildren();
           if (!state.rows.length) {
             const row = el("tr");
-            const cell = el("td", "empty", "No candidates for this filter.");
+            const cell = el("td", "empty", candidatesSearch.value.trim()
+              ? "No candidates match your search and status filter."
+              : "No candidates for this filter.");
             cell.colSpan = 7;
             row.append(cell);
             candidatesBody.append(row);
@@ -2230,12 +2245,15 @@
           messagePage = state.page;
           messagesMeta.textContent =
             (state.total === 1 ? "1 message" : number.format(state.total) + " messages") +
+            (state.total === 100 ? " shown" : "") +
             " · " +
             PAGE_SIZE +
             " per page";
           messagesEl.replaceChildren();
           if (!state.rows.length) {
-            messagesEl.append(el("div", "empty", "No messages: the pipeline has not produced any signals yet."));
+            messagesEl.append(el("div", "empty", messagesSearch.value.trim()
+              ? "No outgoing messages match your search."
+              : "No messages: the pipeline has not produced any signals yet."));
           } else {
             for (const message of state.rows) {
               const details = el("details", "message");
@@ -2472,30 +2490,75 @@
           }
         }
 
-        async function loadCandidates() {
-          try {
-            const query = candidateStatus.value ? "?status=" + encodeURIComponent(candidateStatus.value) + "&limit=100" : "?limit=100";
-            renderCandidates(await api("/api/admin/candidates" + query));
-          } catch (error) {
-            candidatesMeta.textContent = "error";
-            candidatesBody.replaceChildren();
-            const row = el("tr");
-            const cell = el("td", "empty error-text", "Could not load candidates: " + error.message);
-            cell.colSpan = 5;
-            row.append(cell);
-            candidatesBody.append(row);
+        function bindListSearch(section, input, meta, render, renderError, resetPage, status) {
+          const clear = $(section + "-clear");
+          const pager = $(section + "-pager");
+          let timer;
+          let request;
+
+          async function load() {
+            window.clearTimeout(timer);
+            request?.abort();
+            const controller = new AbortController();
+            request = controller;
+            const params = new URLSearchParams({ limit: "100" });
+            const term = input.value.trim();
+            if (term) params.set("q", term);
+            if (status?.value) params.set("status", status.value);
+            try {
+              const payload = await api("/api/admin/" + section + "?" + params, { signal: controller.signal });
+              if (!controller.signal.aborted) render(payload);
+            } catch (error) {
+              if (controller.signal.aborted) return;
+              meta.textContent = "Could not load results";
+              pager.hidden = true;
+              renderError(error);
+            }
           }
+
+          function startSearch() {
+            request?.abort();
+            window.clearTimeout(timer);
+            clear.hidden = input.value.length === 0;
+            resetPage();
+            pager.hidden = true;
+            meta.textContent = input.value.trim() ? "Searching…" : "Loading…";
+          }
+
+          input.addEventListener("input", () => {
+            startSearch();
+            timer = window.setTimeout(load, 250);
+          });
+          clear.addEventListener("click", () => {
+            input.value = "";
+            input.focus();
+            startSearch();
+            void load();
+          });
+          status?.addEventListener("change", () => {
+            startSearch();
+            void load();
+          });
+          return load;
         }
 
-        async function loadMessages() {
-          try {
-            renderMessages(await api("/api/admin/messages?limit=100"));
-            messagesLoaded = true;
-          } catch (error) {
-            messagesMeta.textContent = "error";
-            messagesEl.replaceChildren(el("div", "empty error-text", "Could not load messages: " + error.message));
-          }
-        }
+        const loadCandidates = bindListSearch(
+          "candidates", candidatesSearch, candidatesMeta, renderCandidates,
+          (error) => {
+            const row = el("tr");
+            const cell = el("td", "empty error-text", "Could not load candidates: " + error.message);
+            cell.colSpan = 7;
+            row.append(cell);
+            candidatesBody.replaceChildren(row);
+          },
+          () => { candidatePage = 0; },
+          candidateStatus,
+        );
+        const loadMessages = bindListSearch(
+          "messages", messagesSearch, messagesMeta, renderMessages,
+          (error) => messagesEl.replaceChildren(el("div", "empty error-text", "Could not load messages: " + error.message)),
+          () => { messagePage = 0; },
+        );
 
         async function refreshAll() {
           const button = $("refresh");
@@ -2633,11 +2696,6 @@
           renderMessagesPage();
         });
 
-        candidateStatus.addEventListener("change", () => {
-          candidatePage = 0;
-          void loadCandidates();
-        });
-
         $("refresh").addEventListener("click", () => {
           void refreshAll();
         });
@@ -2654,7 +2712,7 @@
         }, 15000);
         window.setInterval(() => {
           void loadCandidates();
-          if (messagesLoaded) void loadMessages();
+          void loadMessages();
         }, 30000);
       })();
     </script>

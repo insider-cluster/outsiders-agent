@@ -27,6 +27,7 @@ export interface PriceBar {
 
 export interface EvalOptions {
   mockMode: boolean;
+  minInsiders: number;
   priceApiUrl: string;
   logger: Logger;
   fetchImpl?: FetchLike;
@@ -153,14 +154,14 @@ function yahooSymbol(ticker: string): string {
 }
 
 /**
- * Evaluate one signal. Returns zero rows when the ticker is missing, the price
- * API fails, or no trading day after publication is available yet.
+ * Evaluate one signal. Returns zero rows if it has too few insiders, the ticker
+ * is missing, the price API fails, or no trading day is available yet.
  */
 export async function evaluateSignal(
   event: SignalEvent,
   options: EvalOptions,
 ): Promise<EvalRow[]> {
-  if (!event.ticker) return [];
+  if (event.insider_count < options.minInsiders || !event.ticker) return [];
   const published = event.generated_at.slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(published)) return [];
   const now = options.now ?? new Date();

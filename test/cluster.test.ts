@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { loadConfig } from "../src/config.ts";
 import {
   clusterEventId,
   evaluatePurchase,
@@ -94,19 +95,22 @@ function stateFor(
 
 const recentContext = { now: NOW, previousBuyDate: "2026-06-01" };
 
-test("cluster of two insiders above thresholds is significant", () => {
+test("the default cluster rule waits for a third qualifying insider", () => {
+  const rules = loadConfig({}).rules;
   const first = buyer("0007654321", "Jane Doe", 300_000);
   const second = buyer("0007654322", "Marco Rossi", 300_000);
-  const decision = evaluatePurchase(second, [first, second], OPTIONS, recentContext);
+  const third = buyer("0007654323", "Lin Chen", 100_000);
+  assert.equal(evaluatePurchase(second, [first], rules, recentContext), null);
+  const decision = evaluatePurchase(third, [first, second], rules, recentContext);
 
   assert.ok(decision);
-  assert.equal(decision.count, 2);
-  assert.equal(decision.total, 600_000);
+  assert.equal(decision.count, 3);
+  assert.equal(decision.total, 700_000);
   assert.equal(decision.event.kind, "cluster_usa");
   assert.equal(decision.event.ticker, "ACMR");
   assert.equal(decision.event.priority, "MEDIUM");
   assert.equal(decision.event.event_id.length, 32);
-  assert.ok(decision.event.reasons.some((reason) => reason.includes("cluster of 2 insiders")));
+  assert.ok(decision.event.reasons.some((reason) => reason.includes("cluster of 3 insiders")));
 });
 
 test("identical trade amounts still count separately without a matching ownership link", () => {

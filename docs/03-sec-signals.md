@@ -62,7 +62,8 @@ signal.
 
 A cluster exists when, for the same issuer:
 
-1. there are at least `CLUSTER_MIN_INSIDERS` distinct insiders;
+1. there are at least `CLUSTER_MIN_INSIDERS` distinct insiders (minimum and
+   default: 3);
 2. every insider has at least one purchase with a value greater than or equal to
    `MIN_BUY_CLUSTER`;
 3. the sum of all the purchases of the qualified insiders in the window is
@@ -90,7 +91,7 @@ Important details:
 ### Example
 
 With the defaults, `CLUSTER_DAYS=5`, `MIN_BUY_CLUSTER=10.000`,
-`MIN_TOTAL=500.000`, `CLUSTER_MIN_INSIDERS=2`:
+`MIN_TOTAL=500.000`, `CLUSTER_MIN_INSIDERS=3`:
 
 | Insider | Purchases in the window | Qualified | Total |
 |---|---|---|---|
@@ -99,8 +100,11 @@ With the defaults, `CLUSTER_DAYS=5`, `MIN_BUY_CLUSTER=10.000`,
 | C, CFO | 320.000 | yes | 320.000 |
 
 The cluster has 3 insiders and 908.000 USD total. Without C it would have 2
-insiders and 588.000 USD, still above the threshold. If B had only 8.000, it would
-not be qualified and the cluster would have 2 insiders.
+insiders and 588.000 USD, so it would meet the dollar threshold but would not
+qualify as a cluster. If B had only 8.000, only A and C would count, and the
+cluster would also fail to qualify.
+
+Return evaluation also requires `CLUSTER_MIN_INSIDERS` qualifying insiders.
 
 ### Why the total may not be enough
 

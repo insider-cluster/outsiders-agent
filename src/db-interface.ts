@@ -45,11 +45,11 @@ export interface AgentDb {
   updateSignalPayload(event: SignalEvent): Awaitable<void>;
   listSignals(
     limit?: number,
-    filters?: { ticker?: string; kind?: string },
+    filters?: { ticker?: string; kind?: string; query?: string },
   ): Awaitable<SignalEvent[]>;
   getSignal(eventId: string): Awaitable<SignalEvent | null>;
   signalCount(): Awaitable<number>;
-  signalsNeedingEval(limit?: number): Awaitable<SignalEvent[]>;
+  signalsNeedingEval(minInsiders: number, limit?: number): Awaitable<SignalEvent[]>;
 
   markSeenFilings(
     filings: ReadonlyArray<{ accession: string; formType?: string; filed?: string }>,
@@ -59,6 +59,7 @@ export interface AgentDb {
   recordDelivery(input: DeliveryInput): Awaitable<void>;
   deliveredChunks(eventId: string, channel?: string): Awaitable<number[]>;
   deliveryRows(limit?: number): Awaitable<DeliveryRow[]>;
+  deliveriesForEvents(eventIds: readonly string[]): Awaitable<DeliveryRow[]>;
 
   upsertEvals(rows: readonly EvalRow[]): Awaitable<number>;
   evalsForEvent(eventId: string): Awaitable<EvalRow[]>;
@@ -88,7 +89,7 @@ export interface AgentDb {
     status?: CandidateStatus;
   }): Awaitable<boolean>;
   getCandidate(eventId: string): Awaitable<CandidateRow | null>;
-  listCandidates(status?: CandidateStatus, limit?: number): Awaitable<CandidateRow[]>;
+  listCandidates(status?: CandidateStatus, limit?: number, query?: string): Awaitable<CandidateRow[]>;
   pendingCandidates(limit?: number): Awaitable<CandidateRow[]>;
   requeueSelectedCandidates(): Awaitable<number>;
   updateCandidateStatus(eventId: string, status: CandidateStatus): Awaitable<void>;
