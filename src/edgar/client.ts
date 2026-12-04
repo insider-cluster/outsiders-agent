@@ -80,19 +80,42 @@ export function parseIndex(text: string): IndexRow[] {
   return rows;
 }
 
+/**
+ * The Atom summary is HTML escaped (`&lt;b&gt;Filed:&lt;/b&gt; 2026-11-30`),
+ * so the tags must be decoded before they can be stripped and searched.
+ */
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&");
+}
+
+/**
+ * Parse the latest-filings Atom feed. Entries are returned as they appear:
+ * the SEC feed can contain the same accession more than once, and callers must
+ * deduplicate only after checking the raw page size (see `pollLatest`).
+ */
 export function parseAtom(text: string): SecFiling[] {
   const filings: SecFiling[] = [];
-  const seen = new Set<string>();
   const entryPattern = /<entry>([\s\S]*?)<\/entry>/gi;
   for (const match of text.matchAll(entryPattern)) {
     const block = match[1] ?? "";
     const accession = /accession-number=([^<\s"'&]+)/.exec(block)?.[1] ?? "";
-    if (!accession || seen.has(accession)) continue;
-    seen.add(accession);
+    if (!accession) continue;
     const form = /<category[^>]*term="([^"]+)"/i.exec(block)?.[1] ?? "";
     const href = /<link[^>]*href="([^"]+)"/i.exec(block)?.[1] ?? "";
     const summary = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(block)?.[1] ?? "";
-    const filed = /Filed:\s*(\d{4}-\d{2}-\d{2})/i.exec(summary.replace(/<[^>]+>/g, ""))?.[1] ?? "";
+    const summaryText = decodeHtmlEntities(summary).replace(/<[^>]+>/g, " ");
+    const filed =
+      /Filed:\s*(\d{4}-\d{2}-\d{2})/i.exec(summaryText)?.[1] ??
+      /<updated>\s*(\d{4}-\d{2}-\d{2})/i.exec(block)?.[1] ??
+      "";
     const cik = /\/edgar\/data\/(\d+)\//.exec(href)?.[1] ?? "";
     filings.push({ form, accession, cik, filed, href });
   }
@@ -295,13 +318,23 @@ export class SecClient {
   }
 
   async pollLatest(limit = 20, maxPages = 10): Promise<Purchase[]> {
-    const filings: SecFiling[] = [];
+    const raw: SecFiling[] = [];
     const pages = Math.max(1, Math.min(maxPages, 100));
     for (let page = 0; page < pages; page += 1) {
       const batch = await this.latestFilings(page * 100);
       if (batch.length === 0) break;
-      filings.push(...batch);
+      raw.push(...batch);
       if (batch.length < 100) break;
+    }
+    // Deduplicate only after the page-size checks: the feed repeats some
+    // accessions, and deduplicating first made a full 100-entry page look
+    // shorter than 100 and stopped the pagination after the first page.
+    const filings: SecFiling[] = [];
+    const seen = new Set<string>();
+    for (const filing of raw) {
+      if (!filing.accession || seen.has(filing.accession)) continue;
+      seen.add(filing.accession);
+      filings.push(filing);
     }
     return (await this.documentsToPurchases(filings, limit)).purchases;
   }

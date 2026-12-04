@@ -83,6 +83,8 @@ export interface AgentDb {
     weightedScore: number;
     reasonCodes: readonly ReasonCode[];
     accession?: string;
+    tradeDate?: string;
+    filed?: string;
     status?: CandidateStatus;
   }): Awaitable<boolean>;
   getCandidate(eventId: string): Awaitable<CandidateRow | null>;

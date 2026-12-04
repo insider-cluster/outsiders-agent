@@ -17,7 +17,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { normalizePriority, REASON_CODES } from "./rules/types.ts";
+import { latestTradeDate, normalizePriority, REASON_CODES } from "./rules/types.ts";
 import type {
   CandidateStatus,
   CorrelationState,
@@ -120,6 +120,8 @@ export interface CandidateRow {
   weightedScore: number;
   reasonCodes: ReasonCode[];
   accession: string;
+  tradeDate: string;
+  filed: string;
   createdAt: string;
   status: CandidateStatus;
   updatedAt: string;
@@ -289,6 +291,8 @@ CREATE TABLE IF NOT EXISTS candidates (
   weighted_score INTEGER NOT NULL,
   reason_codes TEXT NOT NULL,
   accession TEXT NOT NULL,
+  trade_date TEXT NOT NULL DEFAULT '',
+  filed TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
   updated_at TEXT NOT NULL
@@ -369,6 +373,7 @@ export class OutsidersDb {
     if (path !== ":memory:") this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec(SCHEMA);
     this.migrateSignalsStatus();
+    this.migrateCandidateDates();
     const purchaseColumns = asRows<Row>(this.db.prepare("PRAGMA table_info(purchases)").all());
     if (!purchaseColumns.some((column) => column["name"] === "ownership_json")) {
       this.db.exec("ALTER TABLE purchases ADD COLUMN ownership_json TEXT");
@@ -385,6 +390,25 @@ export class OutsidersDb {
     if (!columns.some((column) => String(column["name"]) === "status")) {
       this.db.exec("ALTER TABLE signals ADD COLUMN status TEXT NOT NULL DEFAULT 'alert'");
     }
+  }
+
+  /**
+   * Additive migration for candidates created before the filing and trade dates
+   * were stored. Existing rows keep empty dates and fall back to `created_at`
+   * when the admin table is sorted.
+   */
+  private migrateCandidateDates(): void {
+    const columns = asRows<Row>(this.db.prepare("PRAGMA table_info(candidates)").all());
+    const names = new Set(columns.map((column) => String(column["name"])));
+    if (!names.has("trade_date")) {
+      this.db.exec("ALTER TABLE candidates ADD COLUMN trade_date TEXT NOT NULL DEFAULT ''");
+    }
+    if (!names.has("filed")) {
+      this.db.exec("ALTER TABLE candidates ADD COLUMN filed TEXT NOT NULL DEFAULT ''");
+    }
+    this.db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_candidates_filed ON candidates (filed DESC, trade_date DESC)",
+    );
   }
 
   private ensureDefaultWeights(): void {
@@ -898,6 +922,8 @@ export class OutsidersDb {
       weightedScore: Number(row["weighted_score"] ?? 0),
       reasonCodes: codes,
       accession: String(row["accession"] ?? ""),
+      tradeDate: String(row["trade_date"] ?? "") || latestTradeDate(event),
+      filed: String(row["filed"] ?? ""),
       createdAt: String(row["created_at"] ?? ""),
       status: String(row["status"] ?? "pending") as CandidateStatus,
       updatedAt: String(row["updated_at"] ?? ""),
@@ -910,6 +936,8 @@ export class OutsidersDb {
     weightedScore: number;
     reasonCodes: readonly ReasonCode[];
     accession?: string;
+    tradeDate?: string;
+    filed?: string;
     status?: CandidateStatus;
   }): boolean {
     const now = new Date().toISOString();
@@ -917,8 +945,8 @@ export class OutsidersDb {
       .prepare(`
         INSERT OR IGNORE INTO candidates (
           event_id, payload, base_score, weighted_score, reason_codes, accession,
-          created_at, status, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          trade_date, filed, created_at, status, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         input.event.event_id,
@@ -927,6 +955,8 @@ export class OutsidersDb {
         Math.round(input.weightedScore),
         JSON.stringify(input.reasonCodes),
         input.accession ?? input.event.accession,
+        input.tradeDate ?? latestTradeDate(input.event),
+        input.filed ?? "",
         now,
         input.status ?? "pending",
         now,
@@ -939,23 +969,32 @@ export class OutsidersDb {
     return row ? this.mapCandidate(row as Row) : null;
   }
 
+  /**
+   * Admin listing: newest filing first. Rows ingested before the filing date
+   * was stored fall back to their creation day, so they stay in the same order
+   * instead of piling up at the bottom.
+   */
   listCandidates(status?: CandidateStatus, limit = 100): CandidateRow[] {
+    const order =
+      "COALESCE(NULLIF(filed, ''), substr(created_at, 1, 10)) DESC, " +
+      "trade_date DESC, created_at DESC, event_id DESC";
     const rows = status
       ? this.db
-          .prepare(
-            "SELECT * FROM candidates WHERE status = ? ORDER BY weighted_score DESC, created_at ASC LIMIT ?",
-          )
+          .prepare(`SELECT * FROM candidates WHERE status = ? ORDER BY ${order} LIMIT ?`)
           .all(status, limit)
-      : this.db
-          .prepare(
-            "SELECT * FROM candidates ORDER BY weighted_score DESC, created_at ASC LIMIT ?",
-          )
-          .all(limit);
+      : this.db.prepare(`SELECT * FROM candidates ORDER BY ${order} LIMIT ?`).all(limit);
     return asRows<Row>(rows).map((row) => this.mapCandidate(row));
   }
 
+  /** Triage queue: highest weighted score first, independent of the admin order. */
   pendingCandidates(limit = 20): CandidateRow[] {
-    return this.listCandidates("pending", limit);
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM candidates WHERE status = 'pending' " +
+          "ORDER BY weighted_score DESC, created_at ASC, event_id ASC LIMIT ?",
+      )
+      .all(limit);
+    return asRows<Row>(rows).map((row) => this.mapCandidate(row));
   }
 
   updateCandidateStatus(eventId: string, status: CandidateStatus): void {

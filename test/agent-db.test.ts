@@ -211,3 +211,100 @@ test("agent decisions are listed and filterable by stage and action", () => {
     db.close();
   }
 });
+
+test("candidates keep both dates, list newest filing first and triage by score", () => {
+  const db = new OutsidersDb(":memory:");
+  try {
+    const older = makeSignal({ ticker: "OLD", score: 80 });
+    const newer = makeSignal({ ticker: "NEW", score: 60, trade_date: "2026-11-24" });
+    db.insertCandidate({
+      event: older,
+      baseScore: 80,
+      weightedScore: 80,
+      reasonCodes: older.reason_codes ?? [],
+      tradeDate: "2026-11-19",
+      filed: "2026-11-20",
+    });
+    db.insertCandidate({
+      event: newer,
+      baseScore: 60,
+      weightedScore: 60,
+      reasonCodes: newer.reason_codes ?? [],
+      tradeDate: "2026-11-24",
+      filed: "2026-11-25",
+    });
+
+    const rows = db.listCandidates(undefined, 10);
+    assert.deepEqual(
+      rows.map((row) => row.event.ticker),
+      ["NEW", "OLD"],
+      "the admin list is ordered by filing date",
+    );
+    assert.equal(rows[0]?.filed, "2026-11-25");
+    assert.equal(rows[0]?.tradeDate, "2026-11-24");
+
+    const pending = db.pendingCandidates(10);
+    assert.deepEqual(
+      pending.map((row) => row.event.ticker),
+      ["OLD", "NEW"],
+      "the triage queue still prioritises the weighted score",
+    );
+  } finally {
+    db.close();
+  }
+});
+
+function oldCandidatesSchema(): string {
+  return `
+    CREATE TABLE candidates (
+      event_id TEXT PRIMARY KEY,
+      payload TEXT NOT NULL,
+      base_score INTEGER NOT NULL,
+      weighted_score INTEGER NOT NULL,
+      reason_codes TEXT NOT NULL,
+      accession TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      updated_at TEXT NOT NULL
+    );
+  `;
+}
+
+test("candidate date migration is additive and idempotent on an old database", () => {
+  const path = tempDbPath("candidate-dates");
+  removeFiles(path);
+  try {
+    const legacy = new DatabaseSync(path);
+    legacy.exec(oldCandidatesSchema());
+    legacy.close();
+
+    const first = new OutsidersDb(path);
+    const event = makeSignal();
+    assert.equal(
+      first.insertCandidate({
+        event,
+        baseScore: 70,
+        weightedScore: 70,
+        reasonCodes: event.reason_codes ?? [],
+        tradeDate: "2026-11-29",
+        filed: "2026-11-30",
+      }),
+      true,
+    );
+    assert.equal(first.getCandidate(event.event_id)?.filed, "2026-11-30");
+    assert.equal(first.getCandidate(event.event_id)?.tradeDate, "2026-11-29");
+    first.close();
+
+    const second = new OutsidersDb(path);
+    assert.equal(second.getCandidate(event.event_id)?.tradeDate, "2026-11-29");
+    second.close();
+
+    const raw = new DatabaseSync(path);
+    const info = raw.prepare("PRAGMA table_info(candidates)").all();
+    raw.close();
+    assert.equal(info.filter((column) => column["name"] === "filed").length, 1);
+    assert.equal(info.filter((column) => column["name"] === "trade_date").length, 1);
+  } finally {
+    removeFiles(path);
+  }
+});

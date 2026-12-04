@@ -14,7 +14,8 @@ import type { FetchLike } from "../http.ts";
 import { truncate } from "../http.ts";
 import type { Logger } from "../logger.ts";
 import type { SignalEvent } from "../rules/types.ts";
-import { money } from "../rules/cluster.ts";
+import { latestTradeDate } from "../rules/types.ts";
+import { money, shortDate } from "../rules/cluster.ts";
 
 export const MAX_LEN = 4096;
 export const DISCLAIMER =
@@ -44,8 +45,10 @@ export function formatEvent(event: SignalEvent): string {
     `<b>${escapeHtml(priority)}</b> · ${event.insider_count} insider` +
     `${event.insider_count === 1 ? "" : "s"} · ${escapeHtml(total)}` +
     (event.window_days ? ` · ${event.window_days} days` : "");
+  const tradeDate = latestTradeDate(event);
+  const tradeLine = tradeDate ? `\nTrade date: ${escapeHtml(shortDate(tradeDate))}` : "";
 
-  const parts: string[] = [header, "", escapeHtml(event.summary.trim())];
+  const parts: string[] = [header + tradeLine, "", escapeHtml(event.summary.trim())];
   if (event.explanation) {
     parts.push("", `<i>${escapeHtml(event.explanation.trim())}</i>`);
   }

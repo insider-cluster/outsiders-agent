@@ -443,6 +443,7 @@ export function evaluatePurchase(
     summary: summaryLines.join("\n"),
     accession: latestAccession,
     sec_url: secUrlOf(purchase),
+    trade_date: endDate,
   };
 
   return {

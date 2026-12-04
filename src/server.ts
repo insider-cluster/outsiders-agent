@@ -287,7 +287,7 @@ export function createApp(deps: AppDeps): Hono {
     });
   });
 
-  app.post("/internal/poll", async (c) => {
+  app.on("POST", ["/api/poll", "/internal/poll"], async (c) => {
     if (!jobs) return c.json({ error: "jobs_not_configured" }, 503);
     if (!config.jobs.pollSecret) return c.json({ error: "poll_not_configured" }, 503);
     if (!equalSecret(bearerToken(c.req.header("authorization")), config.jobs.pollSecret)) {
@@ -597,6 +597,8 @@ export function createApp(deps: AppDeps): Hono {
         weighted_score: candidate.weightedScore,
         reason_codes: candidate.reasonCodes,
         reasons: candidate.event.reasons,
+        trade_date: candidate.tradeDate,
+        filed: candidate.filed,
         created_at: candidate.createdAt,
         updated_at: candidate.updatedAt,
         sec_url: candidate.event.sec_url,

@@ -180,6 +180,7 @@ export function demoSignalEvent(input: DemoCandidateInput, now: Date): SignalEve
       `${input.totalValue.toLocaleString("en-US")} USD.`,
     accession: input.accession,
     sec_url: secUrlFor(input.issuerCik, input.accession),
+    trade_date: now.toISOString().slice(0, 10),
   };
 }
 
@@ -195,6 +196,8 @@ export function insertAgentDemoCandidates(
       weightedScore: signal.score,
       reasonCodes: signal.reason_codes ?? [],
       accession: signal.accession,
+      tradeDate: signal.trade_date,
+      filed: signal.trade_date ?? "",
       status: "pending",
     });
   }
