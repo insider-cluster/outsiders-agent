@@ -708,6 +708,7 @@
         });
         const number = new Intl.NumberFormat("en-US");
         const topEntryCount = 6;
+        const priorityRank = new Map([["HIGH", 3], ["MEDIUM", 2], ["LOW", 1]]);
         const signalsEl = document.getElementById("signals");
         const signalsMoreEl = document.getElementById("signals-more");
         const additionalSignalsEl = document.getElementById("additional-signals");
@@ -738,6 +739,10 @@
           return typeof value === "string" && value.startsWith("https://www.sec.gov/")
             ? value
             : "";
+        }
+
+        function comparePriority(a, b) {
+          return (priorityRank.get(b.priority) ?? 0) - (priorityRank.get(a.priority) ?? 0);
         }
 
         function renderCard(signal) {
@@ -809,8 +814,10 @@
 
         function renderSignals(signals) {
           currentSignals = signals;
-          // Equal scores retain the feed's newest-first order.
-          const ranked = signals.toSorted((a, b) => (b.score || 0) - (a.score || 0));
+          // Equal priority and score retain the feed's newest-first order.
+          const ranked = signals.toSorted(
+            (a, b) => comparePriority(a, b) || (b.score || 0) - (a.score || 0),
+          );
           const remaining = ranked.slice(topEntryCount);
           signalsMoreEl.hidden = remaining.length === 0;
           additionalSignalsEl.replaceChildren(...remaining.map(renderCard));
@@ -830,8 +837,8 @@
           const finals = decisions.filter(
             (decision) => decision.stage === "final" && decision.action !== "rejected",
           );
-          // Equal confidence retains the API's newest-first order.
-          finals.sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
+          // Equal priority and confidence retain the API's newest-first order.
+          finals.sort((a, b) => comparePriority(a, b) || (b.confidence || 0) - (a.confidence || 0));
           const remaining = finals.slice(topEntryCount);
           decisionsMoreEl.hidden = remaining.length === 0;
           additionalDecisionsEl.replaceChildren(...remaining.map(renderDecision));
