@@ -287,7 +287,7 @@ export function createApp(deps: AppDeps): Hono {
     });
   });
 
-  app.post("/internal/poll", async (c) => {
+  app.on("POST", ["/api/poll", "/internal/poll"], async (c) => {
     if (!jobs) return c.json({ error: "jobs_not_configured" }, 503);
     if (!config.jobs.pollSecret) return c.json({ error: "poll_not_configured" }, 503);
     if (!equalSecret(bearerToken(c.req.header("authorization")), config.jobs.pollSecret)) {

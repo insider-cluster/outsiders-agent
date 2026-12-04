@@ -2,10 +2,10 @@
 # One poll call, executed by the Fly Scheduled Machine "poll-cron".
 #
 # It runs inside curlimages/curl, not inside the Sprite: its only job is to
-# POST to /internal/poll and exit. Thanks to the Sprites Task, the Sprite stays
+# POST to /api/poll and exit. Thanks to the Sprites Task, the Sprite stays
 # awake until the poll finishes, even if the machine exits immediately.
 #
-# Required env (set in the Machine config, not in the repository):
+# Required env (injected from Fly app secrets):
 #   SPRITE_URL   https://<sprite-url>
 #   POLL_SECRET  the same value as the Sprite .env
 #
@@ -18,7 +18,7 @@ set -u
 : "${POLL_SECRET:?POLL_SECRET is not set}"
 
 code=$(curl -sS -m 60 -o /dev/null -w '%{http_code}' \
-  -X POST "$SPRITE_URL/internal/poll" \
+  -X POST "${SPRITE_URL%/}/api/poll" \
   -H "Authorization: Bearer $POLL_SECRET" \
   -H 'Content-Type: application/json' \
   -d '{"reason":"external"}' 2>/dev/null) || code="err"

@@ -69,34 +69,36 @@ function setup() {
   return { app, db, pollReasons, evalReasons, updates };
 }
 
-test("POST /internal/poll requires the poll secret and returns 202", async () => {
-  const { app, db, pollReasons } = setup();
-  try {
-    const unauthorized = await app.request("/internal/poll", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-    });
-    assert.equal(unauthorized.status, 401);
+for (const path of ["/api/poll", "/internal/poll"]) {
+  test(`POST ${path} requires the poll secret and returns 202`, async () => {
+    const { app, db, pollReasons } = setup();
+    try {
+      const unauthorized = await app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      assert.equal(unauthorized.status, 401);
 
-    const response = await app.request("/internal/poll", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer poll-secret",
-        "Content-Type": "application/json",
-        "X-Trigger-Reason": "internal",
-      },
-      body: "{}",
-    });
-    assert.equal(response.status, 202);
-    const body = (await response.json()) as { accepted: boolean; run_id: string };
-    assert.equal(body.accepted, true);
-    assert.equal(body.run_id, "run-1");
-    assert.deepEqual(pollReasons, ["internal"]);
-  } finally {
-    db.close();
-  }
-});
+      const response = await app.request(path, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer poll-secret",
+          "Content-Type": "application/json",
+          "X-Trigger-Reason": "internal",
+        },
+        body: "{}",
+      });
+      assert.equal(response.status, 202);
+      const body = (await response.json()) as { accepted: boolean; run_id: string };
+      assert.equal(body.accepted, true);
+      assert.equal(body.run_id, "run-1");
+      assert.deepEqual(pollReasons, ["internal"]);
+    } finally {
+      db.close();
+    }
+  });
+}
 
 test("POST /internal/eval is asynchronous and uses the eval trigger", async () => {
   const { app, db, evalReasons } = setup();
