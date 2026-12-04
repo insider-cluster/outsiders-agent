@@ -39,7 +39,6 @@ export interface PriceBar {
 
 export interface EvalOptions {
   mockMode: boolean;
-  minInsiders: number;
   priceApiUrl: string;
   logger: Logger;
   fetchImpl?: FetchLike;
@@ -167,15 +166,15 @@ export async function loadEvaluationBenchmark(
 }
 
 /**
- * Evaluate one signal. Returns zero rows if it has too few insiders, the ticker
- * is missing, the price API fails, or no trading day is available yet.
+ * Evaluate one signal or watchlist entry. No rows are written without a usable
+ * ticker and matching closes for a completed horizon.
  */
 export async function evaluateSignal(
   event: SignalEvent,
   options: EvalOptions,
 ): Promise<EvalRow[]> {
   const symbol = yahooSymbol(event.ticker);
-  if (event.insider_count < options.minInsiders || !symbol || symbol === "N/A") return [];
+  if (!symbol || symbol === "N/A") return [];
   const filed = event.filing_date?.slice(0, 10) || (options.mockMode ? event.generated_at.slice(0, 10) : "");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(filed)) return [];
   const start = new Date(`${filed}T00:00:00.000Z`);

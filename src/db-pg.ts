@@ -21,13 +21,14 @@ import type {
   DeliveryInput,
   DeliveryRow,
   EvalRow,
+  EvalResult,
   EvalSummary,
   FeedbackApplication,
   NewsRow,
   WeightChange,
   WeightRow,
 } from "./db.ts";
-import type { AgentDb } from "./db-interface.ts";
+import type { AgentDb, EvalCohort, EvalFilters } from "./db-interface.ts";
 import { likePattern, signalTextSearch } from "./db-search.ts";
 import type { Logger } from "./logger.ts";
 import { latestTradeDate, normalizePriority, REASON_CODES } from "./rules/types.ts";
@@ -622,7 +623,7 @@ export class PostgresDb implements AgentDb {
     return num(row?.["count"]);
   }
 
-  async signalsNeedingEval(minInsiders: number, limit = 25, filedBefore?: string): Promise<SignalEvent[]> {
+  async signalsNeedingEval(limit = 25, filedBefore?: string): Promise<SignalEvent[]> {
     const rows = await this.runner.all(
       `
       WITH signal_filings AS (
@@ -631,7 +632,7 @@ export class PostgresDb implements AgentDb {
             THEN LEFT(RIGHT(payload::jsonb->>'sec_url', 24), 20)
             ELSE payload::jsonb->>'accession' END AS trigger_accession
         FROM signals
-        WHERE insider_count >= ? AND UPPER(TRIM(ticker)) NOT IN ('', 'N/A')
+        WHERE status IN ('alert', 'watchlist') AND UPPER(TRIM(ticker)) NOT IN ('', 'N/A')
       ), signals_with_dates AS (
         SELECT s.*, COALESCE(NULLIF(s.payload::jsonb->>'filing_date', ''),
             NULLIF(f.filed, ''),
@@ -648,7 +649,7 @@ export class PostgresDb implements AgentDb {
       ORDER BY s.eval_checked_at ASC NULLS FIRST, COALESCE(s.filing_date, s.generated_at), s.event_id
       LIMIT ?
     `,
-      [minInsiders, filedBefore ?? null, filedBefore ?? null, filedBefore ? "yahoo" : "synthetic", limit],
+      [filedBefore ?? null, filedBefore ?? null, filedBefore ? "yahoo" : "synthetic", limit],
     );
     return rows.map((row) => {
       const event = JSON.parse(str(row["payload"])) as SignalEvent;
@@ -809,33 +810,33 @@ export class PostgresDb implements AgentDb {
     return rows.map(this.mapEval);
   }
 
-  async recentEvals(limit: number, horizon?: Horizon, offset = 0): Promise<EvalRow[]> {
+  async recentEvals(limit: number, { horizon, offset = 0, cohort }: EvalFilters = {}): Promise<EvalResult[]> {
     const rows = await this.runner.all(
-      `SELECT * FROM evals WHERE horizon IN (${EVAL_HORIZONS_SQL})
-        AND (CAST(? AS INTEGER) IS NULL OR horizon = ?)
-        AND (source <> 'yahoo' OR filing_date IS NOT NULL)
-        ORDER BY evaluated_at DESC, event_id ASC, horizon ASC LIMIT ? OFFSET ?`,
-      [horizon ?? null, horizon ?? null, limit, offset],
+      `SELECT e.*, s.status AS signal_status FROM evals e LEFT JOIN signals s ON s.event_id = e.event_id
+        WHERE e.horizon IN (${EVAL_HORIZONS_SQL}) AND (CAST(? AS INTEGER) IS NULL OR e.horizon = ?)
+        AND (CAST(? AS TEXT) IS NULL OR s.status = ?) AND (e.source <> 'yahoo' OR e.filing_date IS NOT NULL)
+        ORDER BY e.evaluated_at DESC, e.event_id ASC, e.horizon ASC LIMIT ? OFFSET ?`,
+      [horizon ?? null, horizon ?? null, cohort ?? null, cohort ?? null, limit, offset],
     );
-    return rows.map(this.mapEval);
+    return rows.map((row) => {
+      const status = row["signal_status"];
+      return { ...this.mapEval(row), status: status === "alert" || status === "watchlist" ? status : null };
+    });
   }
 
-  async evaluationSummary(horizon: Horizon): Promise<EvalSummary> {
+  async evaluationSummary(horizon: Horizon, cohort?: EvalCohort): Promise<EvalSummary> {
     const row = await this.runner.get(`
-      WITH results AS (
-        SELECT excess_pct FROM evals WHERE horizon = ? AND (source <> 'yahoo' OR filing_date IS NOT NULL)
-      ), ranked AS (
-        SELECT excess_pct, ROW_NUMBER() OVER (ORDER BY excess_pct) AS rank,
-          COUNT(*) OVER () AS sample_size FROM results WHERE excess_pct IS NOT NULL
-      )
-      SELECT (SELECT COUNT(*) FROM results) AS total, COALESCE(MAX(sample_size), 0) AS comparable,
-        MAX(CASE WHEN rank = (sample_size * 95 + 99) / 100 THEN excess_pct END) AS p95_excess
-      FROM ranked
-    `, [horizon]);
+      SELECT COUNT(*) AS total, COUNT(e.excess_pct) AS comparable,
+        AVG(e.return_pct) AS avg_return, AVG(e.excess_pct) AS avg_excess
+      FROM evals e LEFT JOIN signals s ON s.event_id = e.event_id
+      WHERE e.horizon = ? AND (CAST(? AS TEXT) IS NULL OR s.status = ?)
+        AND (e.source <> 'yahoo' OR e.filing_date IS NOT NULL)
+    `, [horizon, cohort ?? null, cohort ?? null]);
     return {
       total: num(row?.["total"]),
       comparable: num(row?.["comparable"]),
-      p95Excess: nullableNum(row?.["p95_excess"]),
+      avgReturn: nullableNum(row?.["avg_return"]),
+      avgExcess: nullableNum(row?.["avg_excess"]),
     };
   }
 

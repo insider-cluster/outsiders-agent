@@ -13,7 +13,6 @@ const event = makeSignal({ filing_date: filed, generated_at: "2026-04-10T12:00:0
 function options(now: Date, missingStockSession?: number, filingDate = filed) {
   return {
     mockMode: false,
-    minInsiders: 2,
     priceApiUrl: "https://prices.example.test/chart",
     logger: createLogger("error"),
     now,
@@ -88,10 +87,10 @@ test("the batch recovers older filing dates, retries legacy returns and rotates 
       accession: "0009876543-26-001999",
       sec_url: "https://www.sec.gov/Archives/edgar/data/1234567/000123456726001234/" + trigger + ".txt",
     });
-    const next = makeSignal({ filing_date: "2026-01-06" });
+    const next = makeSignal({ filing_date: "2026-01-06", insider_count: 1, kind: "single_usa" });
     const noDate = makeSignal({ accession: "unknown" });
     db.insertSignal(legacy);
-    db.insertSignal(next);
+    db.insertSignal(next, false, "watchlist");
     db.insertSignal(noDate);
     db.markSeenFilings([{ accession: trigger, filed }, { accession: legacy.accession, filed: "2026-01-20" }]);
     db.upsertEvals([1, 5, 20, 60].map((horizon) => ({
@@ -108,12 +107,12 @@ test("the batch recovers older filing dates, retries legacy returns and rotates 
     })));
     assert.deepEqual(db.evalsForEvent(legacy.event_id), []);
     assert.deepEqual(db.unappliedEvals(20), []);
-    const [first] = db.signalsNeedingEval(2, 1, "2026-01-06");
+    const [first] = db.signalsNeedingEval(1, "2026-01-06");
     assert.equal(first?.event_id, legacy.event_id);
     assert.equal(first?.filing_date, filed);
     db.markSignalEvalChecked(legacy.event_id, "2026-01-06T22:00:00Z");
-    assert.equal(db.signalsNeedingEval(2, 1, "2026-01-07")[0]?.event_id, next.event_id);
-    assert.equal(db.signalsNeedingEval(2, 10, "2026-01-07").length, 2);
+    assert.equal(db.signalsNeedingEval(1, "2026-01-07")[0]?.event_id, next.event_id);
+    assert.equal(db.signalsNeedingEval(10, "2026-01-07").length, 2);
 
     db.upsertEvals([1, 5, 20, 60].map((horizon) => ({
       eventId: legacy.event_id, ticker: legacy.ticker, horizon, filingDate: filed,
@@ -121,7 +120,7 @@ test("the batch recovers older filing dates, retries legacy returns and rotates 
       source: "yahoo", evaluatedAt: "2026-11-26T12:00:00Z",
     })));
     assert.deepEqual(db.evalsForEvent(legacy.event_id).map((row) => row.horizon), [20, 60]);
-    assert.ok(db.signalsNeedingEval(2, 10, "2026-01-07").some((row) => row.event_id === legacy.event_id));
+    assert.ok(db.signalsNeedingEval(10, "2026-01-07").some((row) => row.event_id === legacy.event_id));
   } finally {
     db.close();
   }

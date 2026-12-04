@@ -205,7 +205,7 @@
 
       .rail {
         position: sticky;
-        top: 16px;
+        top: 76px;
       }
 
       .panel {
@@ -765,6 +765,12 @@
         margin-top: 2px;
       }
 
+      .evaluation-table a.eval-note {
+        color: var(--accent);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+
       .eval-run {
         overflow-wrap: anywhere;
       }
@@ -773,10 +779,11 @@
         #evaluations .panel-head { flex-wrap: wrap; }
         .evaluation-table table { table-layout: fixed; }
         .evaluation-table :is(th, td) { padding-inline: 7px; }
-        .evaluation-table th { font-size: 10px; letter-spacing: 0.04em; }
+        .evaluation-table th { font-size: 11px; letter-spacing: 0.04em; }
         .evaluation-table :is(th:nth-child(1), th:nth-child(2), th:nth-child(4)) { width: 60px; }
         .evaluation-table th:nth-child(3) { width: 70px; }
         .evaluation-table th:nth-child(5) { width: 82px; }
+        .evaluation-table th:nth-child(1) { width: 90px; }
         .evaluation-table .mono { overflow-wrap: anywhere; }
       }
 
@@ -1224,15 +1231,22 @@
       .review-links { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; }
 
       .admin-section-nav {
+        position: sticky;
+        top: 0;
+        z-index: 10;
         display: flex;
-        flex-wrap: wrap;
         gap: 8px;
-        margin: 22px 0 20px;
+        margin: 12px 0 14px;
+        padding: 10px 3px;
+        overflow-x: auto;
+        background: var(--bg);
+        scrollbar-width: thin;
+        scrollbar-color: var(--line-strong) var(--bg);
       }
 
-      .admin-section-nav a { text-decoration: none; }
+      .admin-section-nav a { flex: 0 0 auto; white-space: nowrap; text-decoration: none; }
       .admin-section-nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-      #admin-view :is(h2[id], #evaluations) { scroll-margin-top: 18px; }
+      .admin-section-nav ~ .layout :is(h2[id], #evaluations) { scroll-margin-top: 76px; }
 
       .review-tabs {
         display: flex;
@@ -1270,6 +1284,7 @@
       .review-rules dt { color: var(--muted); }
       .review-rules dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
       .review-row-count { margin: 0; }
+      .review-cohort label { color: var(--muted); font-size: 13px; }
       .review-proposal-list { margin: 0; padding-left: 22px; }
       .review-proposal-list li + li { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; }
       .review-proposal-list h3 { margin: 0 0 6px; font-size: 15px; }
@@ -1367,7 +1382,7 @@
                     <th scope="col" class="eval-number">Return</th>
                     <th scope="col" class="eval-number">SPY</th>
                     <th scope="col" class="eval-number">vs SPY (pp)</th>
-                    <th scope="col">Entry</th>
+                    <th scope="col">Entry date</th>
                     <th scope="col">Evaluated</th>
                   </tr>
                 </thead>
@@ -1693,7 +1708,7 @@
     <template id="evaluation-review">
       <div class="page-head">
         <h1>Evaluation dashboard</h1>
-        <p>Review signal returns against SPY at 20, 40 and 60 trading days. The current rules are shown alongside the historical results.</p>
+        <p>Compare signals and watchlist entries against SPY at 20, 40 and 60 trading days.</p>
         <nav class="review-links" aria-label="Evaluation dashboard sections">
           <a class="link" href="#review-rules">Current rules</a>
           <a class="link" href="#review-proposals">Rule proposals</a>
@@ -1714,15 +1729,27 @@
             </div>
           </div>
           <div id="review-results" role="tabpanel" aria-labelledby="review-tab-20">
+            <div class="toolbar review-cohort">
+              <label for="review-cohort">Include</label>
+              <select id="review-cohort" class="input">
+                <option value="">Signals and watchlist</option>
+                <option value="alert">Signals only</option>
+                <option value="watchlist">Watchlist only</option>
+              </select>
+            </div>
             <div class="review-metric">
               <div>
-                <span class="status-line">95th percentile vs SPY</span>
-                <strong id="review-p95">—</strong>
+                <span class="status-line">Average vs SPY</span>
+                <strong id="review-avg-excess">—</strong>
+              </div>
+              <div>
+                <span class="status-line">Average return</span>
+                <strong id="review-avg-return">—</strong>
               </div>
               <p class="progress-meta review-row-count" id="review-sample" role="status">Loading results…</p>
             </div>
             <p class="panel-body status-line" role="status" id="review-result-status">Loading saved evaluations…</p>
-            <div class="table-wrap evaluation-table" id="review-table" role="region" aria-label="Saved returns and pricing details" tabindex="0" hidden>
+            <div class="table-wrap evaluation-table" id="review-table" role="region" aria-label="Saved returns and price sources" tabindex="0" hidden>
               <table aria-label="Saved evaluations for the selected horizon">
                 <thead>
                   <tr>
@@ -1731,7 +1758,7 @@
                     <th scope="col" class="eval-number">SPY</th>
                     <th scope="col" class="eval-number">vs SPY (pp)</th>
                     <th scope="col">Filing date</th>
-                    <th scope="col">Entry</th>
+                    <th scope="col">Entry date</th>
                     <th scope="col">Evaluated</th>
                   </tr>
                 </thead>
@@ -1798,9 +1825,6 @@
         const returns = new Intl.NumberFormat(locale, {
           maximumFractionDigits: 2,
           signDisplay: "exceptZero",
-        });
-        const entryPrice = new Intl.NumberFormat(locale, {
-          style: "currency", currency: "USD", maximumFractionDigits: 4,
         });
 
         const $ = (id) => document.getElementById(id);
@@ -2738,14 +2762,23 @@
 
           const tabs = [...document.querySelectorAll(".review-tabs [role=tab]")];
           const horizonOf = (tab) => Number(tab.dataset.horizon);
-          const requested = Number(new URL(location.href).searchParams.get("horizon"));
+          const initial = new URL(location.href).searchParams;
+          const requested = Number(initial.get("horizon"));
           let horizon = tabs.some((tab) => horizonOf(tab) === requested) ? requested : 20;
+          const filter = $("review-cohort");
+          if (initial.get("cohort") === "alert" || initial.get("cohort") === "watchlist") filter.value = initial.get("cohort");
           let offset = 0;
           let request;
           let report = null;
           let proposing = null;
           const proposals = new Map();
           const formatReturn = (value, unit) => value == null ? "—" : returns.format(value * 100) + unit;
+
+          function selection() {
+            const params = new URLSearchParams({ horizon: String(horizon) });
+            if (filter.value) params.set("cohort", filter.value);
+            return params;
+          }
 
           function definitionList(entries) {
             const list = el("dl");
@@ -2778,14 +2811,15 @@
               el("h3", "", "Signal detection"),
               definitionList([
                 ["Cluster window", rules.clusterDays + " calendar days"],
-                ["Minimum distinct buyers", rules.clusterMinInsiders],
+                ["Minimum cluster buyers", rules.clusterMinInsiders],
                 ["Minimum qualifying buy", money.format(rules.minBuyCluster)],
                 ["Minimum cluster total", money.format(rules.minTotal)],
                 ["Large single buys", rules.singleBigEnabled ? money.format(rules.bigTrade) : "Off"],
                 ["Stake increase threshold", rules.stakeJumpPct + "%"],
                 ["Price drop threshold", rules.dropPct + "%"],
-                ["Signal expiry", rules.expireDays + " days"],
+                ["Repeat-alert cooldown", rules.expireDays + " days"],
               ]),
+              el("p", "status-line", "How long a previous decision can suppress a repeat. New filings still have to qualify; saved results are kept."),
               el("h3", "", "Agent triage"),
               definitionList([
                 ["Agent triage", agent.enabled ? "Enabled" : "Off"],
@@ -2803,7 +2837,8 @@
             const { summary, evals, limit, mock_mode: mockMode } = data;
             $("mode-text").textContent = mockMode ? "Mock mode" : "Live";
             $("mode-dot").className = "dot " + (mockMode ? "mock" : "live");
-            $("review-p95").textContent = formatReturn(summary.p95Excess, " pp");
+            $("review-avg-excess").textContent = formatReturn(summary.avgExcess, " pp");
+            $("review-avg-return").textContent = formatReturn(summary.avgReturn, "%");
             const sampleText = number.format(summary.comparable) + " of " + number.format(summary.total) + " compared with SPY";
             $("review-sample").textContent = sampleText +
               (summary.comparable > 0 && summary.comparable < 20 ? " · Small sample" : "");
@@ -2816,17 +2851,15 @@
             $("review-table").hidden = !evals.length;
             $("review-eval-rows").replaceChildren(...evals.map((row) => {
               const tr = el("tr");
-              const entry = el("td", "", fmtDay(row.entryDate));
-              entry.append(el("span", "eval-note", entryPrice.format(row.entryPrice)));
               const evaluated = el("td", "", fmtDate(row.evaluatedAt));
-              evaluated.append(el("span", "eval-note", row.source === "synthetic" ? "Synthetic" : "Yahoo Finance"));
+              evaluated.append(evaluationSource(row));
               tr.append(
-                el("td", "mono", row.ticker),
+                evaluationTicker(row),
                 el("td", "eval-number", formatReturn(row.returnPct, "%")),
                 el("td", "eval-number", formatReturn(row.spyReturnPct, "%")),
                 el("td", "eval-number", formatReturn(row.excessPct, "")),
                 el("td", "", fmtDay(row.filingDate)),
-                entry,
+                el("td", "", fmtDay(row.entryDate)),
                 evaluated,
               );
               return tr;
@@ -2841,19 +2874,20 @@
           }
 
           function renderProposals() {
-            const result = proposals.get(horizon);
+            const key = selection().toString();
+            const result = proposals.get(key);
             const button = $("review-propose");
             const status = $("review-proposal-status");
             const list = $("review-ideas");
             button.disabled = proposing !== null || !report?.proposals_available;
-            button.textContent = proposing === horizon ? "Preparing proposals…" : "Propose other rules";
+            button.textContent = proposing === key ? "Preparing proposals…" : "Propose other rules";
             status.classList.toggle("error-text", Boolean(result?.error));
-            status.textContent = proposing === horizon ? "Reviewing the " + horizon + "-day results and current rules…"
+            status.textContent = proposing === key ? "Reviewing the selected results and current rules…"
               : result?.error || (result?.ideas
                   ? (result.mock_mode ? "Mock proposals" : "Agent proposals") + " · " + horizon + " trading days"
                   : report && !report.proposals_available
                     ? "The proposal agent is unavailable because no model is configured."
-                    : "Proposals use the selected horizon. You can ask for ideas even if no results have matured.");
+                    : "Proposals use the selected horizon and group. You can ask for ideas even if no results have matured.");
             list.hidden = !result?.ideas;
             list.replaceChildren(...(result?.ideas ?? []).map((idea) => {
               const item = el("li");
@@ -2877,13 +2911,16 @@
             $("review-results").setAttribute("aria-busy", "true");
             $("review-table").hidden = true;
             $("review-pages").hidden = true;
-            $("review-p95").textContent = "—";
+            $("review-avg-excess").textContent = "—";
+            $("review-avg-return").textContent = "—";
             $("review-sample").textContent = "Loading results…";
             $("review-result-status").hidden = false;
             $("review-result-status").className = "panel-body status-line";
             $("review-result-status").textContent = "Loading saved evaluations…";
             try {
-              const data = await api("/api/admin/evaluations/report?horizon=" + horizon + "&offset=" + offset, {
+              const params = selection();
+              params.set("offset", String(offset));
+              const data = await api("/api/admin/evaluations/report?" + params, {
                 signal: controller.signal,
               });
               if (controller.signal.aborted) return;
@@ -2906,18 +2943,25 @@
 
           function selectTab(selected) {
             horizon = horizonOf(selected);
-            offset = 0;
             for (const tab of tabs) {
               tab.setAttribute("aria-selected", String(tab === selected));
               tab.tabIndex = tab === selected ? 0 : -1;
             }
             $("review-results").setAttribute("aria-labelledby", selected.id);
+            selectResults();
+          }
+
+          function selectResults() {
+            offset = 0;
             const url = new URL(location.href);
             url.searchParams.set("horizon", String(horizon));
+            if (filter.value) url.searchParams.set("cohort", filter.value);
+            else url.searchParams.delete("cohort");
             history.replaceState(null, "", url);
             void loadReport();
           }
 
+          filter.addEventListener("change", selectResults);
           for (const [index, tab] of tabs.entries()) {
             tab.addEventListener("click", () => selectTab(tab));
             tab.addEventListener("keydown", (event) => {
@@ -2943,12 +2987,12 @@
           });
           $("refresh").addEventListener("click", () => { void loadReport(); });
           $("review-propose").addEventListener("click", async () => {
-            const selected = horizon;
+            const selected = selection().toString();
             proposing = selected;
             proposals.delete(selected);
             renderProposals();
             try {
-              const result = await api("/api/admin/evaluations/proposals?horizon=" + selected, {
+              const result = await api("/api/admin/evaluations/proposals?" + selected, {
                 method: "POST",
                 headers: { Accept: "application/json", "X-Outsiders-Action": "propose-rules" },
               });
@@ -2961,6 +3005,29 @@
             }
           });
           selectTab(tabs.find((tab) => horizonOf(tab) === horizon));
+        }
+
+        function evaluationTicker(result) {
+          const ticker = el("td");
+          ticker.append(el("span", "mono", result.ticker));
+          const status = {
+            alert: ["Signal", "ok"],
+            watchlist: ["Watchlist", "warning"],
+          }[result.status] || ["Unknown type", "info"];
+          const note = el("span", "eval-note");
+          note.append(badge(...status));
+          ticker.append(note);
+          return ticker;
+        }
+
+        function evaluationSource(result) {
+          if (result.source === "synthetic") return el("span", "eval-note", "Synthetic");
+          const link = el("a", "link eval-note", "Yahoo Finance");
+          const ticker = result.ticker.trim().toUpperCase().replaceAll(".", "-");
+          link.href = "https://finance.yahoo.com/quote/" + encodeURIComponent(ticker) + "/history/";
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          return link;
         }
 
         function showEvaluationRowsMessage(message, tone = "") {
@@ -2981,18 +3048,16 @@
           evalPage = page.page;
           $("eval-body").replaceChildren(...page.rows.map((result) => {
             const row = el("tr");
-            const entry = el("td", "", fmtDay(result.entryDate));
-            entry.append(el("span", "eval-note", entryPrice.format(result.entryPrice)));
             const evaluated = el("td", "", fmtDate(result.evaluatedAt));
-            evaluated.append(el("span", "eval-note", result.source === "synthetic" ? "Synthetic" : "Yahoo Finance"));
+            evaluated.append(evaluationSource(result));
             const formatReturn = (value, unit) => value == null ? "—" : returns.format(value * 100) + unit;
             row.append(
-              el("td", "mono", result.ticker),
+              evaluationTicker(result),
               el("td", "", result.horizon + "d"),
               el("td", "eval-number", formatReturn(result.returnPct, "%")),
               el("td", "eval-number", formatReturn(result.spyReturnPct, "%")),
               el("td", "eval-number", formatReturn(result.excessPct, "")),
-              entry,
+              el("td", "", fmtDay(result.entryDate)),
               evaluated,
             );
             return row;

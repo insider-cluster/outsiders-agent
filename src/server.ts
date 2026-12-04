@@ -419,12 +419,16 @@ export function createApp(deps: AppDeps): Hono {
     c.header("Cache-Control", "no-store");
     const horizon = Number(c.req.query("horizon") ?? "20");
     const offset = Number(c.req.query("offset") ?? "0");
+    const cohort = c.req.query("cohort") || undefined;
     if (!isHorizon(horizon)) return c.json({ error: "invalid_horizon" }, 400);
     if (!Number.isSafeInteger(offset) || offset < 0) return c.json({ error: "invalid_offset" }, 400);
+    if (cohort !== undefined && cohort !== "alert" && cohort !== "watchlist") {
+      return c.json({ error: "invalid_cohort" }, 400);
+    }
     const limit = 25;
     const [summary, evals, weights] = await Promise.all([
-      db.evaluationSummary(horizon),
-      db.recentEvals(limit, horizon, offset),
+      db.evaluationSummary(horizon, cohort),
+      db.recentEvals(limit, { horizon, offset, cohort }),
       db.weightRows(),
     ]);
     return c.json({
@@ -439,9 +443,13 @@ export function createApp(deps: AppDeps): Hono {
       return c.json({ error: "invalid_action" }, 400);
     }
     const horizon = Number(c.req.query("horizon"));
+    const cohort = c.req.query("cohort") || undefined;
     if (!isHorizon(horizon)) return c.json({ error: "invalid_horizon" }, 400);
+    if (cohort !== undefined && cohort !== "alert" && cohort !== "watchlist") {
+      return c.json({ error: "invalid_cohort" }, 400);
+    }
     if (!llm.enabled) return c.json({ error: "rule_proposals_unavailable" }, 503);
-    const ideas = await proposeRules(horizon, config, db, llm);
+    const ideas = await proposeRules({ horizon, cohort }, config, db, llm);
     if (!ideas) return c.json({ error: "rule_proposals_failed" }, 502);
     return c.json({ horizon, ideas, mock_mode: config.mockMode });
   });

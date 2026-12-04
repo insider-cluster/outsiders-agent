@@ -102,8 +102,9 @@ The admin console refreshes run status while evaluation is active. Saved results
 remain available after a restart; the latest run status is in memory.
 
 `/admin/evaluations` lists all saved results for the active horizons, 25 per page,
-and shows the current rules and reason weights. Its 95th percentile uses the
-nearest rank across all non-null excess returns for the selected horizon.
+with a filter for signals or watchlist entries. It shows the current rules and
+reason weights, and the arithmetic averages for return and excess return versus
+SPY. Each average excludes missing values.
 Old 1- and 5-day rows are retained in storage but excluded from active reports.
 The proposal button sends the selected horizon, summary and up to 20 recent
 observations to the configured agent. The proposal endpoint has no write access

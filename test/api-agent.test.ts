@@ -166,7 +166,7 @@ test("GET /api/evaluations lists the newest saved horizons without credentials",
     db.upsertEvals([row, newest]);
     const response = await app.request("/api/evaluations?limit=1");
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { evals: [newest], count: 1 });
+    assert.deepEqual(await response.json(), { evals: [{ ...newest, status: "alert" }], count: 1 });
   } finally {
     db.close();
   }

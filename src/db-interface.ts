@@ -16,6 +16,7 @@ import type {
   DeliveryInput,
   DeliveryRow,
   EvalRow,
+  EvalResult,
   EvalSummary,
   FeedbackApplication,
   NewsRow,
@@ -31,6 +32,13 @@ import type {
 } from "./rules/types.ts";
 
 export type Awaitable<T> = T | Promise<T>;
+export type EvalCohort = NonNullable<SignalEvent["status"]>;
+
+export interface EvalFilters {
+  horizon?: Horizon;
+  offset?: number;
+  cohort?: EvalCohort;
+}
 
 export interface AgentDb {
   insertPurchases(purchases: readonly Purchase[]): Awaitable<number>;
@@ -51,7 +59,7 @@ export interface AgentDb {
   ): Awaitable<SignalEvent[]>;
   getSignal(eventId: string): Awaitable<SignalEvent | null>;
   signalCount(): Awaitable<number>;
-  signalsNeedingEval(minInsiders: number, limit?: number, filedBefore?: string): Awaitable<SignalEvent[]>;
+  signalsNeedingEval(limit?: number, filedBefore?: string): Awaitable<SignalEvent[]>;
   markSignalEvalChecked(eventId: string, checkedAt: string): Awaitable<void>;
 
   markSeenFilings(
@@ -66,8 +74,8 @@ export interface AgentDb {
 
   upsertEvals(rows: readonly EvalRow[]): Awaitable<number>;
   evalsForEvent(eventId: string): Awaitable<EvalRow[]>;
-  recentEvals(limit: number, horizon?: Horizon, offset?: number): Awaitable<EvalRow[]>;
-  evaluationSummary(horizon: Horizon): Awaitable<EvalSummary>;
+  recentEvals(limit: number, filters?: EvalFilters): Awaitable<EvalResult[]>;
+  evaluationSummary(horizon: Horizon, cohort?: EvalCohort): Awaitable<EvalSummary>;
 
   getState(key: string): Awaitable<CorrelationState | null>;
   upsertState(input: {

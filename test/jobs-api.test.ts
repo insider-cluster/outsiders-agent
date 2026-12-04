@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { loadConfig } from "../src/config.ts";
-import { OutsidersDb, type EvalRow, type EvalSummary } from "../src/db.ts";
+import { OutsidersDb, type EvalResult, type EvalSummary } from "../src/db.ts";
 import { createLogger } from "../src/logger.ts";
 import { SignalBus } from "../src/bus.ts";
 import { createConnectors } from "../src/connectors/base.ts";
@@ -191,7 +191,7 @@ test("the scheduled route rejects a stale session and acknowledges a completed s
   }
 });
 
-test("the evaluation dashboard paginates a full horizon, computes P95, and keeps proposals read-only", async () => {
+test("the evaluation dashboard paginates and averages each cohort, and keeps proposals read-only", async () => {
   const { app, db, evalReasons } = setup();
   const headers = { Authorization: "Basic " + Buffer.from("admin:admin-test-password").toString("base64") };
   const reportPath = "/api/admin/evaluations/report?horizon=20";
@@ -199,7 +199,7 @@ test("the evaluation dashboard paginates a full horizon, computes P95, and keeps
   const readReport = async (path: string) => {
     const response = await app.request(path, { headers });
     assert.equal(response.status, 200);
-    return response.json() as Promise<{ evals: EvalRow[]; summary: EvalSummary; rules: unknown; weights: unknown }>;
+    return response.json() as Promise<{ evals: EvalResult[]; summary: EvalSummary; rules: unknown; weights: unknown }>;
   };
   try {
     assert.equal((await app.request("/admin")).status, 401);
@@ -208,7 +208,7 @@ test("the evaluation dashboard paginates a full horizon, computes P95, and keeps
     assert.equal((await app.request(reportPath)).status, 401);
     for (let i = 0; i <= 30; i += 1) {
       const signal = makeSignal({ event_id: i.toString(16).padStart(32, "0") });
-      db.insertSignal(signal);
+      db.insertSignal(signal, false, i === 30 ? "watchlist" : "alert");
       db.upsertEvals([{
         eventId: signal.event_id, ticker: signal.ticker, horizon: 20, entryDate: "2026-01-01",
         entryPrice: 100, returnPct: i / 100, spyReturnPct: i ? 0 : null,
@@ -219,10 +219,17 @@ test("the evaluation dashboard paginates a full horizon, computes P95, and keeps
     const second = await readReport(reportPath + "&offset=25");
     assert.equal(first.evals.length, 25);
     assert.equal(second.evals.length, 6);
-    assert.deepEqual(first.summary, { total: 31, comparable: 30, p95Excess: 0.29 });
+    assert.equal(first.summary.total, 31);
+    assert.equal(first.summary.comparable, 30);
+    assert.equal(first.summary.avgReturn?.toFixed(3), "0.150");
+    assert.equal(first.summary.avgExcess?.toFixed(3), "0.155");
     assert.deepEqual(second.summary, first.summary);
+    assert.ok(second.evals.some((row) => row.status === "watchlist"));
+    const watchlist = await readReport(reportPath + "&cohort=watchlist");
+    assert.deepEqual(watchlist.evals.map((row) => row.status), ["watchlist"]);
+    assert.deepEqual(watchlist.summary, { total: 1, comparable: 1, avgReturn: 0.3, avgExcess: 0.3 });
     const empty = await readReport("/api/admin/evaluations/report?horizon=40");
-    assert.deepEqual(empty.summary, { total: 0, comparable: 0, p95Excess: null });
+    assert.deepEqual(empty.summary, { total: 0, comparable: 0, avgReturn: null, avgExcess: null });
 
     assert.equal((await app.request(proposalPath, { method: "POST", headers })).status, 400);
     const proposal = await app.request(proposalPath, {

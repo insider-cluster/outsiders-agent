@@ -461,7 +461,6 @@ async function evaluateEvent(event: SignalEvent, deps: TriageDeps): Promise<numb
   try {
     const rows = await evaluateSignal(event, {
       mockMode: deps.config.mockMode,
-      minInsiders: deps.config.rules.clusterMinInsiders,
       priceApiUrl: deps.config.priceApiUrl,
       logger: deps.logger,
       fetchImpl: deps.fetchImpl,

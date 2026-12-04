@@ -104,7 +104,9 @@ insiders and 588.000 USD, so it would meet the dollar threshold but would not
 qualify as a cluster. If B had only 8.000, only A and C would count, and the
 cluster would also fail to qualify.
 
-Return evaluation also requires `CLUSTER_MIN_INSIDERS` qualifying insiders.
+Return evaluation covers saved signals and watchlist entries, including
+qualifying single buys. The cluster's minimum insider count is applied only
+when detecting a buying cluster.
 
 ### Why the total may not be enough
 
@@ -149,9 +151,9 @@ Behavior:
 - a single purchase is not republished as long as the state is valid;
 - the expiry is renewed on every publication.
 
-The expiry prevents a cluster from being blocked forever, but it does not turn an
-old signal into a new one: the text and the window remain those computed at
-evaluation time.
+This is a repeat-alert cooldown. After it expires, a new filing must still
+qualify and pass deduplication. Existing signals, watchlist entries and their
+evaluation results stay in the database.
 
 ## Deterministic event id
 

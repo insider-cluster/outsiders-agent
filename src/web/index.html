@@ -732,7 +732,7 @@
         <div class="section-head">
           <div>
             <h2 id="evaluations-title">Return evaluations</h2>
-            <div class="section-meta">Recent signal returns at 20, 40 and 60 trading days. “vs SPY” is the difference in percentage points.</div>
+            <div class="section-meta">Recent signal and watchlist returns at 20, 40 and 60 trading days. “vs SPY” is the difference in percentage points.</div>
           </div>
         </div>
         <p class="section-meta" id="evaluations-status" role="status">Loading results…</p>
@@ -1040,8 +1040,10 @@
           body.replaceChildren(...results.map((result) => {
             const row = el("tr");
             const ticker = el("th", "", result.ticker);
-            ticker.scope = "row";
-            ticker.append(el("span", "return-note", entryDay.format(new Date(result.entryDate))));
+              ticker.scope = "row";
+              const status = { alert: "Signal", watchlist: "Watchlist" }[result.status] || "Unknown type";
+              ticker.append(el("span", "return-note", status));
+              ticker.append(el("span", "return-note", entryDay.format(new Date(result.entryDate))));
             if (result.source === "synthetic") ticker.append(el("span", "return-note", "Synthetic"));
             const excess = result.excessPct;
             const tone = excess > 0 ? "return-positive" : excess < 0 ? "return-negative" : "";

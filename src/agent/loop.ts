@@ -885,7 +885,6 @@ export class AgentLoop {
       ));
       const rows = await evaluateSignal(event, {
         mockMode: this.config.mockMode,
-        minInsiders: this.config.rules.clusterMinInsiders,
         priceApiUrl: this.config.priceApiUrl,
         logger: this.logger,
         fetchImpl: this.fetchImpl,
@@ -916,7 +915,7 @@ export class AgentLoop {
   private async evaluatePending(limit: number): Promise<number> {
     const now = new Date();
     const filedBefore = this.config.mockMode ? undefined : lastCompletedMarketDay(now);
-    const events = await this.db.signalsNeedingEval(this.config.rules.clusterMinInsiders, limit, filedBefore);
+    const events = await this.db.signalsNeedingEval(limit, filedBefore);
     const oldestFiling = filedBefore
       ? events.map((event) => event.filing_date?.slice(0, 10) ?? "").filter(Boolean).sort()[0]
       : undefined;
