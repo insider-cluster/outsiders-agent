@@ -527,8 +527,9 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get("/api/admin/messages", async (c) => {
     const limit = clampLimit(c.req.query("limit"));
-    const signals = await db.listSignals(limit);
-    const deliveries = await db.deliveryRows(limit * 8);
+    const query = (c.req.query("q") ?? "").trim().slice(0, 120);
+    const signals = await db.listSignals(limit, { query });
+    const deliveries = await db.deliveriesForEvents(signals.map((signal) => signal.event_id));
     const byEvent = new Map<string, typeof deliveries>();
     for (const row of deliveries) {
       const bucket = byEvent.get(row.eventId);
@@ -566,13 +567,15 @@ export function createApp(deps: AppDeps): Hono {
     return c.json({
       messages,
       count: messages.length,
+      query,
       generated_at: new Date().toISOString(),
     });
   });
 
   app.get("/api/admin/candidates", async (c) => {
     const limit = clampLimit(c.req.query("limit"));
-    const raw = c.req.query("status")?.trim();
+    const query = (c.req.query("q") ?? "").trim().slice(0, 120);
+    const raw = c.req.query("status")?.trim() || undefined;
     const allowed: readonly CandidateStatus[] = [
       "pending",
       "selected",
@@ -584,7 +587,7 @@ export function createApp(deps: AppDeps): Hono {
     if (raw && !allowed.includes(raw as CandidateStatus)) {
       return c.json({ error: "invalid_status" }, 400);
     }
-    const candidates = await db.listCandidates(raw as CandidateStatus | undefined, limit);
+    const candidates = await db.listCandidates(raw as CandidateStatus | undefined, limit, query);
     const counts = await db.adminCounts();
     return c.json({
       candidates: candidates.map((candidate) => ({
@@ -605,6 +608,7 @@ export function createApp(deps: AppDeps): Hono {
       })),
       counts: counts.candidates,
       count: candidates.length,
+      query,
       generated_at: new Date().toISOString(),
     });
   });

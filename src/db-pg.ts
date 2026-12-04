@@ -27,6 +27,7 @@ import type {
   WeightRow,
 } from "./db.ts";
 import type { AgentDb } from "./db-interface.ts";
+import { likePattern, signalTextSearch } from "./db-search.ts";
 import type { Logger } from "./logger.ts";
 import { latestTradeDate, normalizePriority, REASON_CODES } from "./rules/types.ts";
 import type {
@@ -55,11 +56,6 @@ function num(value: unknown): number {
 
 function nullableNum(value: unknown): number | null {
   return value === null || value === undefined ? null : Number(value);
-}
-
-/** Escape LIKE metacharacters with `!` so user input stays literal. */
-function likePattern(value: string): string {
-  return `%${value.replace(/[!%_]/g, "!$&")}%`;
 }
 
 function purchaseId(purchase: Purchase): string {
@@ -582,10 +578,11 @@ export class PostgresDb implements AgentDb {
 
   async listSignals(
     limit = 50,
-    filters: { ticker?: string; kind?: string } = {},
+    filters: { ticker?: string; kind?: string; query?: string } = {},
   ): Promise<SignalEvent[]> {
-    const clauses: string[] = [];
-    const params: SqlValue[] = [];
+    const search = signalTextSearch(filters.query ?? "", "signals", "postgres");
+    const clauses = search.clauses;
+    const params: SqlValue[] = search.params;
     if (filters.ticker) {
       clauses.push("UPPER(ticker) = UPPER(?)");
       params.push(filters.ticker);
@@ -703,7 +700,21 @@ export class PostgresDb implements AgentDb {
       "SELECT * FROM deliveries ORDER BY updated_at DESC LIMIT ?",
       [limit],
     );
-    return rows.map((row) => ({
+    return rows.map((row) => this.mapDelivery(row));
+  }
+
+  async deliveriesForEvents(eventIds: readonly string[]): Promise<DeliveryRow[]> {
+    if (!eventIds.length) return [];
+    const placeholders = eventIds.map(() => "?").join(", ");
+    const rows = await this.runner.all(
+      `SELECT * FROM deliveries WHERE event_id IN (${placeholders}) ORDER BY updated_at DESC`,
+      eventIds,
+    );
+    return rows.map((row) => this.mapDelivery(row));
+  }
+
+  private mapDelivery(row: Row): DeliveryRow {
+    return {
       eventId: str(row["event_id"]),
       channel: str(row["channel"]),
       chunkIndex: num(row["chunk_index"]),
@@ -712,7 +723,7 @@ export class PostgresDb implements AgentDb {
       attempts: num(row["attempts"]),
       lastError: row["last_error"] === null ? null : str(row["last_error"]),
       updatedAt: str(row["updated_at"]),
-    }));
+    };
   }
 
   // -------------------------------------------------------------------- evals
@@ -917,19 +928,20 @@ export class PostgresDb implements AgentDb {
     return row ? this.mapCandidate(row) : null;
   }
 
-  async listCandidates(status?: CandidateStatus, limit = 100): Promise<CandidateRow[]> {
+  async listCandidates(status?: CandidateStatus, limit = 100, query = ""): Promise<CandidateRow[]> {
     const order =
       "COALESCE(NULLIF(filed, ''), substr(created_at, 1, 10)) DESC, " +
       "trade_date DESC, created_at DESC, event_id DESC";
-    const rows = status
-      ? await this.runner.all(
-          `SELECT * FROM candidates WHERE status = ? ORDER BY ${order} LIMIT ?`,
-          [status, limit],
-        )
-      : await this.runner.all(
-          `SELECT * FROM candidates ORDER BY ${order} LIMIT ?`,
-          [limit],
-        );
+    const { clauses, params } = signalTextSearch(query, "candidates", "postgres");
+    if (status) {
+      clauses.unshift("status = ?");
+      params.unshift(status);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = await this.runner.all(
+      `SELECT * FROM candidates ${where} ORDER BY ${order} LIMIT ?`,
+      [...params, limit],
+    );
     return rows.map((row) => this.mapCandidate(row));
   }
 

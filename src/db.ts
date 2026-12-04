@@ -17,6 +17,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { likePattern, signalTextSearch } from "./db-search.ts";
 import { latestTradeDate, normalizePriority, REASON_CODES } from "./rules/types.ts";
 import type {
   CandidateStatus,
@@ -31,11 +32,6 @@ type Row = Record<string, SqlValue>;
 
 function asRows<T>(value: unknown): T[] {
   return value as T[];
-}
-
-/** Escape LIKE metacharacters with `!` so user input stays literal. */
-function likePattern(value: string): string {
-  return `%${value.replace(/[!%_]/g, "!$&")}%`;
 }
 
 function purchaseId(purchase: Purchase): string {
@@ -646,9 +642,10 @@ export class OutsidersDb {
     return event;
   }
 
-  listSignals(limit = 50, filters: { ticker?: string; kind?: string } = {}): SignalEvent[] {
-    const clauses: string[] = [];
-    const params: SqlValue[] = [];
+  listSignals(limit = 50, filters: { ticker?: string; kind?: string; query?: string } = {}): SignalEvent[] {
+    const search = signalTextSearch(filters.query ?? "", "signals", "sqlite");
+    const clauses = search.clauses;
+    const params: SqlValue[] = search.params;
     if (filters.ticker) {
       clauses.push("UPPER(ticker) = UPPER(?)");
       params.push(filters.ticker);
@@ -759,7 +756,20 @@ export class OutsidersDb {
     const rows = this.db
       .prepare("SELECT * FROM deliveries ORDER BY updated_at DESC LIMIT ?")
       .all(limit);
-    return asRows<Row>(rows).map((row) => ({
+    return asRows<Row>(rows).map((row) => this.mapDelivery(row));
+  }
+
+  deliveriesForEvents(eventIds: readonly string[]): DeliveryRow[] {
+    if (!eventIds.length) return [];
+    const placeholders = eventIds.map(() => "?").join(", ");
+    const rows = this.db
+      .prepare(`SELECT * FROM deliveries WHERE event_id IN (${placeholders}) ORDER BY updated_at DESC`)
+      .all(...eventIds);
+    return asRows<Row>(rows).map((row) => this.mapDelivery(row));
+  }
+
+  private mapDelivery(row: Row): DeliveryRow {
+    return {
       eventId: String(row["event_id"]),
       channel: String(row["channel"]),
       chunkIndex: Number(row["chunk_index"]),
@@ -768,7 +778,7 @@ export class OutsidersDb {
       attempts: Number(row["attempts"] ?? 0),
       lastError: row["last_error"] === null ? null : String(row["last_error"]),
       updatedAt: String(row["updated_at"] ?? ""),
-    }));
+    };
   }
 
   // -------------------------------------------------------------------- evals
@@ -975,15 +985,19 @@ export class OutsidersDb {
    * was stored fall back to their creation day, so they stay in the same order
    * instead of piling up at the bottom.
    */
-  listCandidates(status?: CandidateStatus, limit = 100): CandidateRow[] {
+  listCandidates(status?: CandidateStatus, limit = 100, query = ""): CandidateRow[] {
     const order =
       "COALESCE(NULLIF(filed, ''), substr(created_at, 1, 10)) DESC, " +
       "trade_date DESC, created_at DESC, event_id DESC";
-    const rows = status
-      ? this.db
-          .prepare(`SELECT * FROM candidates WHERE status = ? ORDER BY ${order} LIMIT ?`)
-          .all(status, limit)
-      : this.db.prepare(`SELECT * FROM candidates ORDER BY ${order} LIMIT ?`).all(limit);
+    const { clauses, params } = signalTextSearch(query, "candidates", "sqlite");
+    if (status) {
+      clauses.unshift("status = ?");
+      params.unshift(status);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(`SELECT * FROM candidates ${where} ORDER BY ${order} LIMIT ?`)
+      .all(...params, limit);
     return asRows<Row>(rows).map((row) => this.mapCandidate(row));
   }
 
