@@ -247,6 +247,33 @@
         gap: 16px;
       }
 
+      .signals-more {
+        margin-top: 8px;
+      }
+
+      .signals-more summary {
+        width: fit-content;
+        padding: 10px 12px;
+        border-radius: 8px;
+        color: var(--accent);
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .signals-more summary:hover {
+        background: var(--accent-soft);
+      }
+
+      .signals-more summary:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      .signals-more .grid {
+        margin-top: 8px;
+      }
+
       .decisions {
         display: flex;
         flex-direction: column;
@@ -639,6 +666,10 @@
           <div class="skeleton"></div>
           <div class="skeleton"></div>
         </div>
+        <details class="signals-more" id="signals-more" hidden>
+          <summary>More...</summary>
+          <div class="grid" id="additional-signals"></div>
+        </details>
       </section>
 
       <footer>
@@ -672,7 +703,10 @@
           timeStyle: "short",
         });
         const number = new Intl.NumberFormat("en-US");
+        const topSignalCount = 6;
         const signalsEl = document.getElementById("signals");
+        const moreEl = document.getElementById("signals-more");
+        const additionalSignalsEl = document.getElementById("additional-signals");
         const metaEl = document.getElementById("signals-meta");
         const updatedEl = document.getElementById("updated-at");
         const decisionsEl = document.getElementById("decisions");
@@ -769,15 +803,17 @@
 
         function renderSignals(signals) {
           currentSignals = signals;
-          signalsEl.replaceChildren();
+          // Equal scores retain the feed's newest-first order.
+          const ranked = signals.toSorted((a, b) => (b.score || 0) - (a.score || 0));
+          const remaining = ranked.slice(topSignalCount);
+          moreEl.hidden = remaining.length === 0;
+          additionalSignalsEl.replaceChildren(...remaining.map(renderCard));
           if (!signals.length) {
-            signalsEl.append(
+            signalsEl.replaceChildren(
               el("div", "empty", "No signals yet. In mock mode the demo starts at boot."),
             );
           } else {
-            const fragment = document.createDocumentFragment();
-            for (const signal of signals) fragment.append(renderCard(signal));
-            signalsEl.append(fragment);
+            signalsEl.replaceChildren(...ranked.slice(0, topSignalCount).map(renderCard));
           }
           metaEl.textContent =
             signals.length === 1 ? "1 signal" : number.format(signals.length) + " signals";
@@ -886,6 +922,7 @@
             const body = await response.json();
             renderSignals(Array.isArray(body.signals) ? body.signals : []);
           } catch {
+            moreEl.hidden = true;
             signalsEl.replaceChildren(
               el("div", "error", "Could not load signals. Try again shortly."),
             );
