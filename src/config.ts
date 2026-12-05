@@ -99,6 +99,7 @@ export interface AppConfig {
   edgarMaxRps: number;
   /** Parallel Form 4 fetches, still bounded by edgarMaxRps globally. */
   edgarConcurrency: number;
+  edgarDownloadConcurrency: number;
   pollIntervalSeconds: number;
   rules: RulesConfig;
   agent: AgentConfig;
@@ -156,6 +157,7 @@ const schema = z
     SEC_USER_AGENT: z.string().default(""),
     EDGAR_MAX_RPS: z.coerce.number().int().min(1).max(10).default(8),
     EDGAR_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(4),
+    EDGAR_DOWNLOAD_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(6),
     POLL_INTERVAL_SECONDS: z.coerce.number().int().min(10).max(86_400).default(120),
 
     CLUSTER_DAYS: z.coerce.number().int().min(1).max(365).default(5),
@@ -206,7 +208,7 @@ const schema = z
       .int()
       .min(1)
       .max(10_000)
-      .default(5000),
+      .default(10_000),
 
     SPRITES_GATEWAY_URL: z.string().url().default("https://api.sprites.dev/v1/gateway"),
     PINECONE_CONNECTION_ID: z.string().default(""),
@@ -306,6 +308,7 @@ function buildConfig(env: Parsed): AppConfig {
     secUserAgent: env.SEC_USER_AGENT,
     edgarMaxRps: env.EDGAR_MAX_RPS,
     edgarConcurrency: env.EDGAR_CONCURRENCY,
+    edgarDownloadConcurrency: env.EDGAR_DOWNLOAD_CONCURRENCY,
     pollIntervalSeconds: env.POLL_INTERVAL_SECONDS,
     rules: {
       clusterDays: env.CLUSTER_DAYS,

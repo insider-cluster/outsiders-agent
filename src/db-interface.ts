@@ -50,6 +50,12 @@ export interface SignalFilters {
   order?: "newest" | "oldest";
 }
 
+export interface FilingDownloadOutcome {
+  accession: string;
+  error: string | null;
+  purchases: number;
+}
+
 export interface AgentDb {
   insertPurchases(purchases: readonly Purchase[]): Awaitable<number>;
   purchasesFiledOn(day: string): Awaitable<Purchase[]>;
@@ -101,6 +107,13 @@ export interface AgentDb {
   /** Opaque application state, used to resume long jobs across restarts. */
   getAppState(key: string): Awaitable<string | null>;
   setAppState(key: string, payload: string): Awaitable<void>;
+  filingDownloadOutcomes(jobId: string, day: string): Awaitable<FilingDownloadOutcome[]>;
+  recordFilingDownload(
+    jobId: string,
+    day: string,
+    accession: string,
+    result: { purchases: readonly Purchase[] } | { error: string },
+  ): Awaitable<FilingDownloadOutcome>;
 
   insertCandidate(input: {
     event: SignalEvent;
@@ -158,6 +171,7 @@ export interface AgentDb {
   forgetSeenFilings(accessions: readonly string[]): Awaitable<number>;
 
   stats(): Awaitable<DbStats>;
+  storageBytes(): Awaitable<number>;
   ping(): Awaitable<boolean>;
   close(): Awaitable<void>;
 }

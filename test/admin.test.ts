@@ -78,6 +78,7 @@ test("admin overview explains a silent pipeline and lists counters", async () =>
     assert.equal(response.status, 200);
     const body = (await response.json()) as {
       mock_mode: boolean;
+      storage_bytes: number;
       diagnostics: { headline: string; items: Array<{ code: string }> };
       counts: { candidates: Record<string, number> };
       thresholds: {
@@ -87,10 +88,11 @@ test("admin overview explains a silent pipeline and lists counters", async () =>
       };
     };
     assert.equal(body.mock_mode, true);
+    assert.ok(Number.isSafeInteger(body.storage_bytes) && body.storage_bytes > 0);
     assert.ok(body.diagnostics.items.some((item) => item.code === "mock_mode"));
     assert.equal(body.thresholds.capture_max_days, 92);
     assert.equal(body.thresholds.capture_default_documents_per_day, 200);
-    assert.equal(body.thresholds.capture_max_documents_per_day, 5000);
+    assert.equal(body.thresholds.capture_max_documents_per_day, 10_000);
   } finally {
     db.close();
   }
@@ -216,6 +218,12 @@ test("capture validation rejects bad dates and mock mode", async () => {
     assert.equal(resume.status, 409);
     const resumeBody = (await resume.json()) as { error: string };
     assert.equal(resumeBody.error, "nothing_to_resume");
+
+    const retryPath = "/api/admin/capture/retry";
+    assert.equal((await app.request(retryPath, { method: "POST" })).status, 401);
+    const retry = await app.request(retryPath, { method: "POST", headers: { Authorization: AUTH } });
+    assert.equal(retry.status, 409);
+    assert.equal((await retry.json() as { error: string }).error, "nothing_to_retry");
   } finally {
     db.close();
   }

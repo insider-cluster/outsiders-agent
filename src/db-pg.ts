@@ -28,8 +28,11 @@ import type {
   WeightChange,
   WeightRow,
 } from "./db.ts";
-import type { AgentDb, EvalCohort, EvalFilters, SignalFilters } from "./db-interface.ts";
+import type { AgentDb, EvalCohort, EvalFilters, FilingDownloadOutcome, SignalFilters } from "./db-interface.ts";
 import { likePattern, signalListSearch, signalTextSearch } from "./db-search.ts";
+import {
+  FILING_DOWNLOAD_SCHEMA, LIST_FILING_DOWNLOADS, RECORD_FILING_DOWNLOAD, UPDATE_FILING_PURCHASES,
+} from "./edgar/download-sql.ts";
 import type { Logger } from "./logger.ts";
 import { latestTradeDate, normalizePriority, REASON_CODES } from "./rules/types.ts";
 import type {
@@ -326,6 +329,7 @@ export class PostgresDb implements AgentDb {
     const db = new PostgresDb(connectionString, logger);
     try {
       await db.pool.query(PG_SCHEMA);
+      await db.pool.query(FILING_DOWNLOAD_SCHEMA);
       await db.pool.query("ALTER TABLE purchases ADD COLUMN IF NOT EXISTS ownership_json JSONB");
       await db.pool.query(
         "ALTER TABLE signals ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'alert'",
@@ -392,61 +396,90 @@ export class PostgresDb implements AgentDb {
 
   async insertPurchases(purchases: readonly Purchase[]): Promise<number> {
     if (purchases.length === 0) return 0;
+    return this.transaction((tx) => this.insertPurchaseRows(tx, purchases));
+  }
+
+  private async insertPurchaseRows(tx: PgQueryable, purchases: readonly Purchase[]): Promise<number> {
     const now = new Date().toISOString();
-    return this.transaction(async (tx) => {
-      let inserted = 0;
-      for (const purchase of purchases) {
-        const id = purchaseId(purchase);
-        const ownership = purchase.ownership ? JSON.stringify(purchase.ownership) : null;
-        const changes = await tx.run(
-          `
-          INSERT INTO purchases (
-            id, accession, filed, issuer_cik, issuer_name, ticker, owner_cik, owner_name,
-            role, officer_title, is_director, is_officer, is_ten_percent, trade_date,
-            code, shares, price, acquired_disposed, shares_after, plan_10b5_1, market,
-            value, stake_change_pct, created_at, ownership_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (id) DO NOTHING
+    let inserted = 0;
+    for (const purchase of purchases) {
+      const id = purchaseId(purchase);
+      const ownership = purchase.ownership ? JSON.stringify(purchase.ownership) : null;
+      const changes = await tx.run(
+        `
+        INSERT INTO purchases (
+          id, accession, filed, issuer_cik, issuer_name, ticker, owner_cik, owner_name,
+          role, officer_title, is_director, is_officer, is_ten_percent, trade_date,
+          code, shares, price, acquired_disposed, shares_after, plan_10b5_1, market,
+          value, stake_change_pct, created_at, ownership_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO NOTHING
         `,
-          [
-            id,
-            purchase.accession,
-            purchase.filed,
-            purchase.issuerCik,
-            purchase.issuerName,
-            purchase.ticker,
-            purchase.ownerCik,
-            purchase.ownerName,
-            purchase.role,
-            purchase.officerTitle,
-            purchase.isDirector ? 1 : 0,
-            purchase.isOfficer ? 1 : 0,
-            purchase.isTenPercent ? 1 : 0,
-            purchase.tradeDate,
-            purchase.code,
-            purchase.shares,
-            purchase.price,
-            purchase.acquiredDisposed,
-            purchase.sharesAfter,
-            purchase.plan10b5_1 ? 1 : 0,
-            purchase.market,
-            purchase.value,
-            purchase.stakeChangePct,
-            now,
-            ownership,
-          ],
+        [
+          id,
+          purchase.accession,
+          purchase.filed,
+          purchase.issuerCik,
+          purchase.issuerName,
+          purchase.ticker,
+          purchase.ownerCik,
+          purchase.ownerName,
+          purchase.role,
+          purchase.officerTitle,
+          purchase.isDirector ? 1 : 0,
+          purchase.isOfficer ? 1 : 0,
+          purchase.isTenPercent ? 1 : 0,
+          purchase.tradeDate,
+          purchase.code,
+          purchase.shares,
+          purchase.price,
+          purchase.acquiredDisposed,
+          purchase.sharesAfter,
+          purchase.plan10b5_1 ? 1 : 0,
+          purchase.market,
+          purchase.value,
+          purchase.stakeChangePct,
+          now,
+          ownership,
+        ],
+      );
+      inserted += changes;
+      if (!changes && (ownership || purchase.filed)) {
+        await tx.run(
+          `UPDATE purchases SET ownership_json = COALESCE(ownership_json, ?),
+           filed = COALESCE(NULLIF(filed, ''), ?)
+           WHERE id = ? AND ((ownership_json IS NULL AND ?::jsonb IS NOT NULL) OR (filed = '' AND ? <> ''))`,
+          [ownership, purchase.filed, id, ownership, purchase.filed],
         );
-        inserted += changes;
-        if (!changes && (ownership || purchase.filed)) {
-          await tx.run(
-            `UPDATE purchases SET ownership_json = COALESCE(ownership_json, ?),
-             filed = COALESCE(NULLIF(filed, ''), ?)
-             WHERE id = ? AND ((ownership_json IS NULL AND ?::jsonb IS NOT NULL) OR (filed = '' AND ? <> ''))`,
-            [ownership, purchase.filed, id, ownership, purchase.filed],
-          );
-        }
       }
-      return inserted;
+    }
+    return inserted;
+  }
+
+  async filingDownloadOutcomes(jobId: string, day: string): Promise<FilingDownloadOutcome[]> {
+    const rows = await this.runner.all(LIST_FILING_DOWNLOADS, [jobId, day]);
+    return rows.map(({ accession, error, purchases }) => ({
+      accession: str(accession),
+      error: error == null ? null : str(error),
+      purchases: num(purchases),
+    }));
+  }
+
+  async recordFilingDownload(
+    jobId: string,
+    day: string,
+    accession: string,
+    result: { purchases: readonly Purchase[] } | { error: string },
+  ): Promise<FilingDownloadOutcome> {
+    return this.transaction(async (tx) => {
+      const error = "error" in result ? result.error : null;
+      if (!await tx.run(RECORD_FILING_DOWNLOAD, [jobId, day, accession, error])) {
+        const saved = await tx.get(`${LIST_FILING_DOWNLOADS} AND accession = ?`, [jobId, day, accession]);
+        return { accession, error: null, purchases: num(saved?.["purchases"]) };
+      }
+      const purchases = "purchases" in result ? await this.insertPurchaseRows(tx, result.purchases) : 0;
+      if (purchases) await tx.run(UPDATE_FILING_PURCHASES, [purchases, jobId, day, accession]);
+      return { accession, error, purchases };
     });
   }
 
@@ -1368,6 +1401,16 @@ export class PostgresDb implements AgentDb {
           ? null
           : str(lastDecision["last_at"]),
     };
+  }
+
+  async storageBytes(): Promise<number> {
+    const row = await this.runner.get(`
+      SELECT COALESCE(SUM(pg_total_relation_size(c.oid)), 0)::bigint AS bytes
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'outsiders_agent' AND c.relkind IN ('r', 'm')
+    `);
+    return num(row?.["bytes"]);
   }
 
   async stats(): Promise<DbStats> {

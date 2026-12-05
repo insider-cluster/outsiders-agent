@@ -547,11 +547,12 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get("/api/admin/overview", async (c) => {
     await capture.whenReady();
-    const [stats, counts, lastRejections, purchases] = await Promise.all([
+    const [stats, counts, lastRejections, purchases, storageBytes] = await Promise.all([
       db.stats(),
       db.adminCounts(),
       db.listDecisions(8, { stage: "triage", action: "rejected" }),
       db.recentPurchases(100),
+      Promise.resolve().then(() => db.storageBytes()).catch(() => null),
     ]);
     const scheduler = loop.schedulerStatus();
     const jobSnapshot = jobs?.snapshot() ?? null;
@@ -576,6 +577,7 @@ export function createApp(deps: AppDeps): Hono {
       jobs: jobSnapshot,
       stats,
       counts,
+      storage_bytes: storageBytes,
       connectors: connectorStatuses,
       llm: {
         enabled: llm.enabled,
@@ -709,9 +711,9 @@ export function createApp(deps: AppDeps): Hono {
     return c.json(capture.cancel());
   });
 
-  app.post("/api/admin/capture/resume", async (c) => {
+  app.on("POST", ["/api/admin/capture/resume", "/api/admin/capture/retry"], async (c) => {
     try {
-      const snapshot = await capture.resume();
+      const snapshot = c.req.path.endsWith("/retry") ? await capture.retryFailed() : await capture.resume();
       return c.json(snapshot, 202);
     } catch (error) {
       if (error instanceof CaptureError) {

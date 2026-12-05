@@ -71,6 +71,15 @@ selected range. Analysis can be rerun without contacting EDGAR. Existing
 candidates and signals remain deduplicated. Telegram delivery is opt-in for
 new alerts.
 
+New download jobs save their filing list and results by accession. A job can
+resume after a restart without fetching successful documents again. If a job
+finishes with missing documents, **Retry failed downloads** uses the saved
+filing list and fetches only those documents. Older jobs only recorded progress
+by day and cannot retry individual filings. Historical downloads process up to
+two dates at a time with `EDGAR_DOWNLOAD_CONCURRENCY` workers (default 6).
+All requests and automatic retries share `EDGAR_MAX_RPS` and observe SEC
+`Retry-After` responses.
+
 **Candidates** — triage status, score and reasons, from the model or the fallback.
 
 ![Candidates](docs/images/admin-candidates.png)
@@ -212,6 +221,7 @@ read-only and unauthorized chats are ignored. Details:
 | GET | `/api/admin/candidates` | candidates; filter `status` |
 | POST | `/api/admin/capture` | start historical `mode: "download"` or `mode: "analysis"` for `from` and `to` (YYYY-MM-DD); omitting `mode` retains the legacy combined replay |
 | GET | `/api/admin/capture` | historical operation status and progress |
+| POST | `/api/admin/capture/retry` | retry only the failed filings from the latest completed queued download |
 
 Responses never contain tokens, gateway URLs or environment variables.
 

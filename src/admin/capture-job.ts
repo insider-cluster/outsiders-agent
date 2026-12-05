@@ -11,10 +11,13 @@
  * so the Sprite does not pause while the capture is working.
  */
 
+import { randomUUID } from "node:crypto";
 import type { AppConfig } from "../config.ts";
 import type { AgentDb } from "../db-interface.ts";
 import type { AgentLoop } from "../agent/loop.ts";
 import type { BackfillDay, BackfillMode, BackfillProgress, BackfillResult, RunSummary } from "../agent/loop.ts";
+import { SecError } from "../edgar/client.ts";
+import type { DownloadProgress } from "../edgar/download.ts";
 import type { Logger } from "../logger.ts";
 import {
   SpriteTaskHold,
@@ -33,6 +36,7 @@ export type CaptureState =
 export interface CaptureRequest {
   /** Older snapshots without a mode resume as combined replays. */
   mode?: BackfillMode;
+  downloadId?: string;
   from: string;
   to: string;
   maxDocumentsPerDay: number;
@@ -55,6 +59,8 @@ export interface CaptureSnapshot {
   result: BackfillResult | null;
   /** Live Sprite Task lease used to keep the Sprite awake. */
   task: TaskHoldSnapshot;
+  download_progress: DownloadProgress[];
+  retry_days: string[] | null;
 }
 
 export class CaptureError extends Error {
@@ -88,7 +94,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const STATE_KEY = "capture:current";
 const STATE_VERSION = 1;
 
-type StoredSnapshot = Omit<CaptureSnapshot, "task" | "cancel_requested">;
+type StoredSnapshot = Omit<CaptureSnapshot, "task" | "cancel_requested" | "download_progress">;
 
 interface PersistedCapture {
   version: number;
@@ -143,6 +149,8 @@ function initialSnapshot(): CaptureSnapshot {
     days: [],
     result: null,
     task: emptyTaskSnapshot(),
+    download_progress: [],
+    retry_days: null,
   };
 }
 
@@ -205,6 +213,8 @@ export class CaptureJobManager {
   private readonly ready: Promise<void>;
   private persistChain: Promise<void> = Promise.resolve();
   private active = false;
+  private downloadAbort?: AbortController;
+  private work?: Promise<void>;
 
   constructor(deps: CaptureJobDeps) {
     this.config = deps.config;
@@ -228,12 +238,15 @@ export class CaptureJobManager {
       task: this.hold.snapshot(),
       days: this.snapshot.days.map((day) => ({ ...day })),
       request: this.snapshot.request ? { ...this.snapshot.request } : null,
+      download_progress: this.snapshot.download_progress.map((day) => ({ ...day })),
+      retry_days: this.snapshot.retry_days?.slice() ?? null,
     };
   }
 
   cancel(): CaptureSnapshot {
     if (this.snapshot.state === "running") {
       this.snapshot.cancel_requested = true;
+      this.downloadAbort?.abort();
       this.logger.info("backfill cancellation requested");
     }
     return this.status();
@@ -291,6 +304,7 @@ export class CaptureJobManager {
 
     const request: CaptureRequest = {
       mode,
+      ...(mode === "download" ? { downloadId: randomUUID() } : {}),
       from,
       to,
       maxDocumentsPerDay,
@@ -298,6 +312,7 @@ export class CaptureJobManager {
       deliver: mode !== "download" && body["deliver"] === true,
     };
     await this.acquireTask();
+    const previous = this.snapshot;
     try {
       this.snapshot = {
         ...initialSnapshot(),
@@ -307,8 +322,9 @@ export class CaptureJobManager {
         started_at: new Date().toISOString(),
         task: this.hold.snapshot(),
       };
-      await this.persist();
+      await this.persist(Boolean(request.downloadId));
     } catch (error) {
+      this.snapshot = previous;
       await this.releaseTask();
       throw error;
     }
@@ -321,13 +337,13 @@ export class CaptureJobManager {
       force: request.force,
       deliver: request.deliver,
     });
-    void this.execute(request, from, false);
+    this.launch(request, from, false);
     return this.status();
   }
 
   /**
-   * Continue an interrupted/cancelled/failed capture. A day that ended with an
-   * error is retried; otherwise the run resumes from the following day.
+   * Continue an interrupted/cancelled/failed capture. Queued downloads resume
+   * at the first unfinished day; older captures retry their last failed day.
    */
   async resume(): Promise<CaptureSnapshot> {
     await this.ready;
@@ -353,8 +369,10 @@ export class CaptureJobManager {
 
     const last = this.snapshot.days.at(-1);
     let from = request.from;
-    if (last) {
-      from = last.error ? last.day : nextIsoDay(last.day);
+    if (this.snapshot.retry_days !== null) {
+      from = this.snapshot.retry_days[0] ?? request.from;
+    } else if (last) {
+      from = last.error && !request.downloadId ? last.day : nextIsoDay(last.day);
     }
     if (from > request.to) {
       this.snapshot.state = "completed";
@@ -365,33 +383,70 @@ export class CaptureJobManager {
       return this.status();
     }
 
+    return this.continue(request, from, this.snapshot.retry_days);
+  }
+
+  async retryFailed(): Promise<CaptureSnapshot> {
+    await this.ready;
+    if (this.active) {
+      throw new CaptureError("capture_running", "A capture is already running.", 409);
+    }
+    const { request, state, days } = this.snapshot;
+    const retryDays = days.filter((day) => day.document_errors > 0).map((day) => day.day);
+    const first = retryDays[0];
+    if (state !== "completed" || !request?.downloadId || !first) {
+      throw new CaptureError("nothing_to_retry", "There are no failed filings in a completed queued download.", 409);
+    }
+    this.assertAvailable("download");
+    return this.continue(request, first, retryDays);
+  }
+
+  private async continue(request: CaptureRequest, from: string, retryDays: string[] | null): Promise<CaptureSnapshot> {
     await this.acquireTask();
-    this.snapshot.state = "running";
-    this.snapshot.error = null;
-    this.snapshot.finished_at = null;
-    this.snapshot.cancel_requested = false;
-    this.snapshot.current_day = from;
-    this.snapshot.total_days = dayCount(request.from, request.to);
-    this.snapshot.completed_days = this.snapshot.days.length;
-    await this.persist();
+    const previous = this.snapshot;
+    this.snapshot = {
+      ...previous,
+      state: "running",
+      retry_days: retryDays,
+      error: null,
+      result: null,
+      finished_at: null,
+      cancel_requested: false,
+      current_day: from,
+      total_days: dayCount(request.from, request.to),
+      completed_days: previous.days.length,
+    };
+    try {
+      await this.persist(Boolean(request.downloadId));
+    } catch (error) {
+      this.snapshot = previous;
+      await this.releaseTask();
+      throw error;
+    }
     this.logger.info("backfill resumed", {
       from,
       to: request.to,
       completed_days: this.snapshot.days.length,
     });
-    void this.execute(request, from, true);
+    this.launch(request, from, true);
     return this.status();
   }
 
   /** Release the lease and mark a running capture as interrupted on shutdown. */
   async shutdown(): Promise<void> {
+    const downloadWork = this.downloadAbort ? this.work : undefined;
     if (this.snapshot.state === "running") {
       this.snapshot.cancel_requested = true;
       this.snapshot.state = "interrupted";
       this.snapshot.error = "Service is shutting down: resume from the console.";
       this.snapshot.current_day = null;
       this.snapshot.finished_at = new Date().toISOString();
+      this.downloadAbort?.abort();
       await this.persist();
+    }
+    if (downloadWork) {
+      await downloadWork;
+      return;
     }
     await this.hold.release();
   }
@@ -437,7 +492,16 @@ export class CaptureJobManager {
       await this.hold.release();
     } finally {
       this.active = false;
+      this.downloadAbort = undefined;
     }
+  }
+
+  private launch(request: CaptureRequest, from: string, resuming: boolean): void {
+    this.downloadAbort = request.downloadId ? new AbortController() : undefined;
+    if (this.snapshot.cancel_requested) this.downloadAbort?.abort();
+    this.work = this.execute(request, from, resuming).catch((error: unknown) => {
+      this.logger.error("capture cleanup failed", { error: messageOf(error) });
+    });
   }
 
   private async execute(
@@ -447,13 +511,13 @@ export class CaptureJobManager {
   ): Promise<void> {
     // When a resume retries a failed day, drop it (and anything after it)
     // before the loop processes it again; otherwise the day would appear twice.
-    const seedDays = resuming
+    const seedDays = resuming && !request.downloadId
       ? this.snapshot.days
           .filter((day) => day.day < from)
           .map((day) => ({ ...day }))
       : [];
     const seedTotals = totalsFromDays(seedDays);
-    if (resuming) {
+    if (resuming && !request.downloadId) {
       // Keep the loop's progress pushes out of `seedDays`, which is also used
       // to build the final merged list.
       this.snapshot.days = [...seedDays];
@@ -471,14 +535,24 @@ export class CaptureJobManager {
           maxDocumentsPerDay: request.maxDocumentsPerDay,
           force: request.force,
           deliver: request.deliver,
+          download: request.downloadId
+            ? { id: request.downloadId, retryDays: this.snapshot.retry_days ?? undefined }
+            : undefined,
         },
         {
           onProgress: (progress) => this.applyProgress(progress),
           isCancelled: () => this.snapshot.cancel_requested,
+          signal: this.downloadAbort?.signal,
+          onDocuments: (progress) => {
+            if (this.snapshot.state !== "running") return;
+            this.snapshot.download_progress = progress;
+            this.snapshot.current_day = progress[0]?.day ?? null;
+          },
         },
       );
-      const days = [...seedDays, ...result.days];
-      const totals = mergeTotals(seedTotals, result.totals);
+      if (this.snapshot.state === "interrupted") return;
+      const days = request.downloadId ? this.snapshot.days : [...seedDays, ...result.days];
+      const totals = request.downloadId ? totalsFromDays(days) : mergeTotals(seedTotals, result.totals);
       this.snapshot.result = {
         ...result,
         from: request.from,
@@ -495,6 +569,7 @@ export class CaptureJobManager {
       this.snapshot.finished_at = result.finished_at;
       this.snapshot.last_day = days.at(-1) ?? null;
       this.snapshot.state = result.cancelled ? "cancelled" : "completed";
+      if (!result.cancelled) this.snapshot.retry_days = null;
       await this.persist();
       this.logger.info("backfill completed", {
         state: this.snapshot.state,
@@ -503,14 +578,16 @@ export class CaptureJobManager {
         signals: totals.newSignals,
       });
     } catch (error) {
+      if (this.snapshot.state === "interrupted") return;
       const message = messageOf(error);
-      this.snapshot.state = "failed";
+      this.snapshot.state = error instanceof SecError && error.status === 403 ? "interrupted" : "failed";
       this.snapshot.error = message;
       this.snapshot.current_day = null;
       this.snapshot.finished_at = new Date().toISOString();
       this.logger.error("backfill failed", { error: message });
       await this.persist();
     } finally {
+      this.snapshot.download_progress = [];
       await this.releaseTask();
     }
   }
@@ -520,11 +597,18 @@ export class CaptureJobManager {
    * always covers all days before the one currently running.
    */
   private async applyProgress(progress: BackfillProgress): Promise<void> {
+    if (this.snapshot.state !== "running") return;
     this.snapshot.current_day = progress.currentDay;
     this.snapshot.completed_days = this.snapshot.days.length;
-    if (!progress.result) return;
-    this.snapshot.days.push(progress.result);
-    this.snapshot.last_day = progress.result;
+    const result = progress.result;
+    if (!result) return;
+    const index = this.snapshot.days.findIndex((day) => day.day === result.day);
+    if (index === -1) this.snapshot.days.push(result);
+    else this.snapshot.days[index] = result;
+    if (this.snapshot.retry_days) {
+      this.snapshot.retry_days = this.snapshot.retry_days.filter((day) => day !== result.day);
+    }
+    this.snapshot.last_day = result;
     this.snapshot.completed_days = this.snapshot.days.length;
     await this.persist();
   }
@@ -575,19 +659,19 @@ export class CaptureJobManager {
       last_day: s.last_day,
       days: s.days,
       result: s.result,
+      retry_days: s.retry_days,
     };
   }
 
-  private async persist(): Promise<void> {
+  private async persist(required = false): Promise<void> {
     const payload = JSON.stringify({
       version: STATE_VERSION,
       snapshot: this.storedSnapshot(),
     } satisfies PersistedCapture);
-    this.persistChain = this.persistChain
-      .then(() => this.db.setAppState(STATE_KEY, payload))
-      .catch((error: unknown) => {
-        this.logger.warn("capture state persist failed", { error: messageOf(error) });
-      });
-    await this.persistChain;
+    const write = this.persistChain.then(() => this.db.setAppState(STATE_KEY, payload));
+    this.persistChain = write.catch((error: unknown) => {
+      this.logger.warn("capture state persist failed", { error: messageOf(error) });
+    });
+    await (required ? write : this.persistChain);
   }
 }

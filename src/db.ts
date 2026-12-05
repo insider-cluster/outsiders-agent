@@ -17,8 +17,11 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import type { EvalCohort, EvalFilters, SignalFilters } from "./db-interface.ts";
+import type { EvalCohort, EvalFilters, FilingDownloadOutcome, SignalFilters } from "./db-interface.ts";
 import { likePattern, signalListSearch, signalTextSearch } from "./db-search.ts";
+import {
+  FILING_DOWNLOAD_SCHEMA, LIST_FILING_DOWNLOADS, RECORD_FILING_DOWNLOAD, UPDATE_FILING_PURCHASES,
+} from "./edgar/download-sql.ts";
 import { latestTradeDate, normalizePriority, REASON_CODES } from "./rules/types.ts";
 import type {
   CandidateStatus,
@@ -386,6 +389,7 @@ export class OutsidersDb {
     this.db.exec("PRAGMA busy_timeout = 5000;");
     if (path !== ":memory:") this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec(SCHEMA);
+    this.db.exec(FILING_DOWNLOAD_SCHEMA);
     const signalColumns = asRows<Row>(this.db.prepare("PRAGMA table_info(signals)").all());
     if (!signalColumns.some((column) => column["name"] === "eval_checked_at")) {
       this.db.exec("ALTER TABLE signals ADD COLUMN eval_checked_at TEXT");
@@ -472,6 +476,11 @@ export class OutsidersDb {
 
   insertPurchases(purchases: readonly Purchase[]): number {
     if (purchases.length === 0) return 0;
+    return this.transaction(() => this.insertPurchaseRows(purchases));
+  }
+
+  private insertPurchaseRows(purchases: readonly Purchase[]): number {
+    if (purchases.length === 0) return 0;
     const statement = this.db.prepare(`
       INSERT OR IGNORE INTO purchases (
         id, accession, filed, issuer_cik, issuer_name, ticker, owner_cik, owner_name,
@@ -486,45 +495,75 @@ export class OutsidersDb {
       WHERE id = ? AND ((ownership_json IS NULL AND ? IS NOT NULL) OR (filed = '' AND ? <> ''))
     `);
     const now = new Date().toISOString();
-    return this.transaction(() => {
-      let inserted = 0;
-      for (const purchase of purchases) {
-        const id = purchaseId(purchase);
-        const ownership = purchase.ownership ? JSON.stringify(purchase.ownership) : null;
-        const result = statement.run(
-          id,
-          purchase.accession,
-          purchase.filed,
-          purchase.issuerCik,
-          purchase.issuerName,
-          purchase.ticker,
-          purchase.ownerCik,
-          purchase.ownerName,
-          purchase.role,
-          purchase.officerTitle,
-          purchase.isDirector ? 1 : 0,
-          purchase.isOfficer ? 1 : 0,
-          purchase.isTenPercent ? 1 : 0,
-          purchase.tradeDate,
-          purchase.code,
-          purchase.shares,
-          purchase.price,
-          purchase.acquiredDisposed,
-          purchase.sharesAfter,
-          purchase.plan10b5_1 ? 1 : 0,
-          purchase.market,
-          purchase.value,
-          purchase.stakeChangePct,
-          now,
-          ownership,
-        );
-        inserted += Number(result.changes);
-        if (!result.changes && (ownership || purchase.filed)) {
-          fillMissingMetadata.run(ownership, purchase.filed, id, ownership, purchase.filed);
-        }
+    let inserted = 0;
+    for (const purchase of purchases) {
+      const id = purchaseId(purchase);
+      const ownership = purchase.ownership ? JSON.stringify(purchase.ownership) : null;
+      const result = statement.run(
+        id,
+        purchase.accession,
+        purchase.filed,
+        purchase.issuerCik,
+        purchase.issuerName,
+        purchase.ticker,
+        purchase.ownerCik,
+        purchase.ownerName,
+        purchase.role,
+        purchase.officerTitle,
+        purchase.isDirector ? 1 : 0,
+        purchase.isOfficer ? 1 : 0,
+        purchase.isTenPercent ? 1 : 0,
+        purchase.tradeDate,
+        purchase.code,
+        purchase.shares,
+        purchase.price,
+        purchase.acquiredDisposed,
+        purchase.sharesAfter,
+        purchase.plan10b5_1 ? 1 : 0,
+        purchase.market,
+        purchase.value,
+        purchase.stakeChangePct,
+        now,
+        ownership,
+      );
+      inserted += Number(result.changes);
+      if (!result.changes && (ownership || purchase.filed)) {
+        fillMissingMetadata.run(ownership, purchase.filed, id, ownership, purchase.filed);
       }
-      return inserted;
+    }
+    return inserted;
+  }
+
+  filingDownloadOutcomes(jobId: string, day: string): FilingDownloadOutcome[] {
+    return this.db.prepare(LIST_FILING_DOWNLOADS).all(jobId, day).map((row) => this.mapFilingDownload(row));
+  }
+
+  recordFilingDownload(
+    jobId: string,
+    day: string,
+    accession: string,
+    result: { purchases: readonly Purchase[] } | { error: string },
+  ): FilingDownloadOutcome {
+    return this.transaction(() => {
+      const error = "error" in result ? result.error : null;
+      const record = this.db.prepare(RECORD_FILING_DOWNLOAD).run(jobId, day, accession, error);
+      if (!record.changes) {
+        const saved = this.db.prepare(`${LIST_FILING_DOWNLOADS} AND accession = ?`)
+          .get(jobId, day, accession) as Row;
+        return this.mapFilingDownload(saved);
+      }
+      const purchases = "purchases" in result ? this.insertPurchaseRows(result.purchases) : 0;
+      if (purchases) this.db.prepare(UPDATE_FILING_PURCHASES).run(purchases, jobId, day, accession);
+      return { accession, error, purchases };
     });
+  }
+
+  private mapFilingDownload(row: Row): FilingDownloadOutcome {
+    return {
+      accession: String(row["accession"]),
+      error: row["error"] === null ? null : String(row["error"]),
+      purchases: Number(row["purchases"]),
+    };
   }
 
   private mapPurchase(row: Row): Purchase {
@@ -1440,6 +1479,13 @@ export class OutsidersDb {
       lastDecisionAt:
         lastDecision["last_at"] === null ? null : String(lastDecision["last_at"]),
     };
+  }
+
+  storageBytes(): number {
+    const row = this.db
+      .prepare("SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()")
+      .get() as Row;
+    return Number(row["bytes"]);
   }
 
   stats(): DbStats {

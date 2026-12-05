@@ -1842,9 +1842,11 @@
           <div class="progress-track" aria-hidden="true">
             <div class="progress-fill" id="capture-bar"></div>
           </div>
+          <ul class="totals" id="capture-document-progress" hidden></ul>
           <ul class="totals" id="capture-totals"></ul>
           <div class="toolbar" style="padding: 0 0 10px; border: 0">
-            <button class="btn primary" id="capture-resume" type="button" hidden>Resume</button>
+            <button class="btn primary" id="capture-resume" type="button" value="resume" hidden>Resume</button>
+            <button class="btn primary" id="capture-retry" type="button" value="retry" hidden>Retry failed downloads</button>
             <button class="btn danger" id="capture-cancel" type="button">Cancel</button>
           </div>
           <div class="table-wrap log-scroll">
@@ -2030,6 +2032,7 @@
          const captureAnalyze = $("capture-analyze");
         const captureCancel = $("capture-cancel");
         const captureResume = $("capture-resume");
+        const captureRetry = $("capture-retry");
         const captureTask = $("capture-task");
         const captureError = $("capture-error");
         const captureProgress = $("capture-progress");
@@ -2420,12 +2423,15 @@
           const stats = data.stats || {};
           const counts = data.counts || {};
           const target = $("pipeline-kv");
+          const storage = kvRow("Database size", fmtStorage(data.storage_bytes));
+          storage.title = "Storage allocated to Outsiders Agent, including indexes.";
           target.replaceChildren(
             kvRow("Mode", data.mock_mode ? "Mock" : "Live"),
             kvRow("Scheduler", scheduler.enabled ? "on" : "off"),
             kvRow("Internal polls", String(scheduler.polls ?? 0)),
             kvRow("Purchases", number.format(stats.purchases ?? 0)),
             kvRow("Filings seen", number.format(stats.seenFilings ?? 0)),
+            storage,
             kvRow("Candidates", number.format(stats.candidates ?? 0)),
             kvRow("Pending", number.format(stats.pendingCandidates ?? 0)),
             kvRow("Signals", number.format(stats.signals ?? 0)),
@@ -2513,6 +2519,17 @@
           );
 
           renderMode(data.mock_mode);
+        }
+
+        function fmtStorage(bytes) {
+          if (!Number.isFinite(bytes) || bytes < 0) return "Unavailable";
+          const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+          let unit = 0;
+          while (bytes >= 1024 && unit < units.length - 1) {
+            bytes /= 1024;
+            unit += 1;
+          }
+          return number.format(Number(bytes.toFixed(2))) + " " + units[unit];
         }
 
         function renderMode(mockMode) {
@@ -2816,6 +2833,8 @@
             Boolean(job.request) &&
             (job.state === "interrupted" || job.state === "cancelled" || job.state === "failed");
           captureResume.hidden = !canResume;
+          const failedDocuments = sumDays(job.days, "document_errors");
+          captureRetry.hidden = job.state !== "completed" || !job.request?.downloadId || !failedDocuments;
           if (job.state === "idle") {
             captureProgress.hidden = true;
             return;
@@ -2823,7 +2842,10 @@
           captureProgress.hidden = false;
           renderCaptureTask(job.task);
           const operation = { download: "Download", analysis: "Analysis", replay: "Historical replay" }[mode];
-          captureStateLabel.textContent = operation + " " + job.state;
+          const hasErrors = job.days.some((day) => day.error);
+          captureStateLabel.textContent = job.state === "completed" && hasErrors
+            ? operation + " completed with failures"
+            : operation + " " + job.state;
           const showDownloads = mode !== "analysis";
           const showAnalysis = mode !== "download";
           for (const header of captureProgress.querySelectorAll("[data-download]")) header.hidden = !showDownloads;
@@ -2831,11 +2853,25 @@
           const done = Number(job.completed_days || 0);
           const total = Number(job.total_days || 0);
           const percent = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+          const retrying = running && Array.isArray(job.retry_days);
+          const datesToRetry = job.retry_days?.length ?? 0;
+          captureBar.parentElement.hidden = retrying;
           captureBar.style.width = percent + "%";
-          captureMeta.textContent =
-            total > 0
+          captureMeta.textContent = retrying
+            ? `${number.format(datesToRetry)} filing ${datesToRetry === 1 ? "date" : "dates"} left to retry`
+            : total > 0
               ? `${number.format(done)} / ${number.format(total)} days${job.current_day ? " · " + fmtDay(job.current_day) : ""}`
               : job.error || "";
+          const documentProgress = $("capture-document-progress");
+          const activeDates = job.download_progress ?? [];
+          documentProgress.hidden = !running || activeDates.length === 0;
+          documentProgress.replaceChildren(...activeDates.map((date) => {
+            const row = el("li");
+            row.append(el("b", "", fmtDay(date.day)), " · ",
+              `${number.format(date.downloaded)} / ${number.format(date.total)} downloaded`,
+              ` · ${number.format(date.retrying)} retrying · ${number.format(date.failed)} failed`);
+            return row;
+          }));
           captureTotals.replaceChildren();
           const result = job.result;
           const timedDays = (job.days || []).filter((day) => Number(day.total_ms) > 0);
@@ -3511,18 +3547,21 @@
           }
         }
 
-        async function resumeCapture() {
-          captureResume.disabled = true;
-          captureResume.setAttribute("aria-busy", "true");
-          captureResume.textContent = "Resuming…";
+        async function continueCapture(event) {
+          const button = event.currentTarget;
+          const label = button.textContent;
+          button.disabled = true;
+          button.setAttribute("aria-busy", "true");
+          button.textContent = button.value === "retry" ? "Retrying…" : "Resuming…";
+          clearError();
           try {
-            renderCapture(await api("/api/admin/capture/resume", { method: "POST" }));
+            renderCapture(await api("/api/admin/capture/" + button.value, { method: "POST" }));
           } catch (error) {
-            showError("Resume failed: " + error.message);
+            showError(label + " failed: " + error.message);
           } finally {
-            captureResume.removeAttribute("aria-busy");
-            captureResume.textContent = "Resume";
-            captureResume.disabled = false;
+            button.removeAttribute("aria-busy");
+            button.textContent = label;
+            button.disabled = false;
           }
         }
 
@@ -3547,7 +3586,8 @@
           });
           captureForm.addEventListener("submit", startCapture);
           captureCancel.addEventListener("click", cancelCapture);
-          captureResume.addEventListener("click", resumeCapture);
+          captureResume.addEventListener("click", continueCapture);
+          captureRetry.addEventListener("click", continueCapture);
           $("refresh").addEventListener("click", refreshCapture);
           void refreshCapture();
           window.setInterval(() => {

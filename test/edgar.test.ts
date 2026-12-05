@@ -71,15 +71,42 @@ test("a 403 AccessDenied on a missing daily index is an empty day, not a User-Ag
 });
 
 test("the SEC automated-tool 403 still surfaces the User-Agent diagnostic", async () => {
-  const fetchImpl: FetchLike = async () =>
-    new Response(
+  let requests = 0;
+  const fetchImpl: FetchLike = async () => {
+    requests += 1;
+    return new Response(
       "<html><title>SEC.gov | Your Request Originates from an Undeclared Automated Tool</title></html>",
       { status: 403, headers: { "content-type": "text/html" } },
     );
+  };
   await assert.rejects(
     () => client(fetchImpl).dailyIndex(new Date("2026-11-23T00:00:00.000Z")),
     /SEC_USER_AGENT/,
   );
+  assert.equal(requests, 1);
+});
+
+test("Retry-After pauses other workers sharing the SEC client", async () => {
+  const requests: number[] = [];
+  const sec = client(async () => {
+    requests.push(performance.now());
+    return requests.length === 1
+      ? new Response(null, { status: 429, headers: { "Retry-After": "1" } })
+      : new Response(FORM4);
+  });
+  const filing = { cik: "123456", filed: "2026-11-23" };
+  let retries = 0;
+  const results = await Promise.all([
+    sec.downloadFiling({ ...filing, accession: "0001" }, { onRetry: () => { retries += 1; } }),
+    sec.downloadFiling({ ...filing, accession: "0002" }),
+  ]);
+  assert.equal(results.flat().length, 2);
+  assert.equal(retries, 1);
+  assert.equal(requests.length, 3);
+  const [initial, afterCooldown, next] = requests;
+  assert.ok(initial !== undefined && afterCooldown !== undefined && next !== undefined);
+  assert.ok(afterCooldown - initial >= 980, "other workers wait for Retry-After");
+  assert.ok(next - afterCooldown >= 110, "cooldown does not release a burst");
 });
 
 test("captureDay fetches all Form 4 documents concurrently and keeps index order", async () => {

@@ -16,6 +16,7 @@ import type { ConnectorSet } from "../connectors/base.ts";
 import type { DeliveryResult } from "../connectors/telegram.ts";
 import type { LlmClient } from "./llm.ts";
 import type { SecClient } from "../edgar/client.ts";
+import { downloadDateRange, type DownloadProgress } from "../edgar/download.ts";
 import type { FetchLike } from "../http.ts";
 import type { Logger } from "../logger.ts";
 import type { SignalBus } from "../bus.ts";
@@ -93,6 +94,7 @@ export interface BackfillOptions {
   maxDocumentsPerDay: number;
   force?: boolean;
   deliver?: boolean;
+  download?: { id: string; retryDays?: readonly string[] };
 }
 
 export interface BackfillDay {
@@ -137,6 +139,8 @@ export interface BackfillHooks {
   /** May return a promise: the loop waits before starting the next day. */
   onProgress?: (progress: BackfillProgress) => void | Promise<void>;
   isCancelled?: () => boolean;
+  signal?: AbortSignal;
+  onDocuments?: (progress: DownloadProgress[]) => void;
 }
 
 function emptySummary(skipped = false): RunSummary {
@@ -401,6 +405,40 @@ export class AgentLoop {
     let cancelled = false;
 
     try {
+      if (options.mode === "download" && options.download && this.edgar) {
+        const { id, retryDays } = options.download;
+        const selectedDays = retryDays ?? days;
+        try {
+          await downloadDateRange(this.db, this.edgar, {
+            jobId: id,
+            days: selectedDays,
+            maxDocumentsPerDay: options.maxDocumentsPerDay,
+            concurrency: this.config.edgarDownloadConcurrency,
+            retryFailedOnly: retryDays !== undefined,
+            signal: hooks.signal,
+            onDocuments: hooks.onDocuments,
+            onDay: async (result) => {
+              results.push(result);
+              totals.purchases += result.purchases;
+              if (result.error) totals.errors.push(`${result.day}: ${result.error}`);
+              await hooks.onProgress?.({
+                totalDays: selectedDays.length,
+                completedDays: results.length,
+                currentDay: result.day,
+                result,
+              });
+            },
+          });
+        } catch (error) {
+          if (!hooks.signal?.aborted) throw error;
+          cancelled = true;
+        }
+        return {
+          from: options.from, to: options.to, days: results, totals, cancelled,
+          started_at: startedAt, finished_at: new Date().toISOString(),
+        };
+      }
+
       for (const day of days) {
         if (hooks.isCancelled?.()) {
           cancelled = true;

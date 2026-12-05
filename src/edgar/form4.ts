@@ -95,6 +95,7 @@ export interface ParseForm4Options {
   accession?: string;
   filed?: string;
   market?: string;
+  requireDocument?: boolean;
 }
 
 /**
@@ -102,23 +103,28 @@ export interface ParseForm4Options {
  * document. Malformed documents return an empty array instead of throwing.
  */
 export function parseForm4(text: string, options: ParseForm4Options = {}): Purchase[] {
+  function invalid(): Purchase[] {
+    if (options.requireDocument) throw new Error("Invalid Form 4 document");
+    return [];
+  }
+
   const wrapped = /<XML>([\s\S]*?)<\/XML>/i.exec(text);
   const xml = (wrapped?.[1] ?? text).trim();
-  if (!xml) return [];
+  if (!xml) return invalid();
 
   let parsed: unknown;
   try {
-    parsed = parser.parse(xml);
+    parsed = parser.parse(xml, options.requireDocument === true);
   } catch {
-    return [];
+    return invalid();
   }
 
   const parsedRecord = asRecord(parsed);
   const document = asRecord(parsedRecord?.ownershipDocument ?? parsedRecord);
-  if (!document) return [];
+  if (!document) return invalid();
 
   const issuer = asRecord(document.issuer);
-  if (!issuer) return [];
+  if (!issuer) return invalid();
   const issuerCik = pathText(issuer, ["issuerCik"]);
   const issuerName = pathText(issuer, ["issuerName"]);
   const rawTicker = pathText(issuer, ["issuerTradingSymbol"]).toUpperCase();
@@ -128,7 +134,7 @@ export function parseForm4(text: string, options: ParseForm4Options = {}): Purch
     .map((owner) => asRecord(owner))
     .filter((owner): owner is XmlRecord => owner !== null);
   const owner = owners[0];
-  if (!owner) return [];
+  if (!owner) return invalid();
   const relationship = asRecord(owner.reportingOwnerRelationship);
   const ownerNameBase = pathText(owner, ["reportingOwnerId", "rptOwnerName"]);
   const ownerName =

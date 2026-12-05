@@ -7,6 +7,7 @@
  * transient failures and treats 404 as a missing document.
  */
 
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseForm4 } from "./form4.ts";
 import type { Purchase } from "../rules/types.ts";
 import { type FetchLike, truncate } from "../http.ts";
@@ -15,6 +16,18 @@ import type { Logger } from "../logger.ts";
 const BASE = "https://www.sec.gov/Archives/";
 const ATOM_URL = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&output=atom&count=100";
 const FORM_TYPES = new Set(["4", "4/A"]);
+const MAX_ATTEMPTS = 5;
+
+interface SecRequestOptions {
+  signal?: AbortSignal;
+  onRetry?: () => void;
+}
+
+function retryAfter(header: string | null): number {
+  if (!header) return 0;
+  const ms = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  return Number.isFinite(ms) ? Math.max(ms, 0) : 0;
+}
 
 export interface SecFiling {
   form: string;
@@ -23,6 +36,8 @@ export interface SecFiling {
   filed: string;
   href: string;
 }
+
+export type DownloadFiling = Pick<SecFiling, "accession" | "cik" | "filed">;
 
 export interface IndexRow {
   form: string;
@@ -139,8 +154,9 @@ export class SecClient {
   private readonly minIntervalMs: number;
   private readonly concurrency: number;
   private readonly timeoutMs: number;
-  /** Next free request slot (epoch ms), reserved before awaiting. */
+  /** The next permitted request start, and any server-imposed cooldown. */
   private nextRequestAt = 0;
+  private cooldownUntil = 0;
 
   constructor(options: SecClientOptions) {
     if (!options.userAgent || !options.userAgent.includes("@")) {
@@ -157,48 +173,45 @@ export class SecClient {
     this.timeoutMs = options.timeoutMs ?? 30_000;
   }
 
-  /**
-   * Reserve the next request slot synchronously so concurrent workers cannot
-   * race on the same timestamp. Waiting happens after the reservation.
-   */
-  private async throttle(): Promise<void> {
-    const now = Date.now();
-    const slot = Math.max(now, this.nextRequestAt);
-    this.nextRequestAt = slot + this.minIntervalMs;
-    const wait = slot - now;
-    if (wait > 0) {
-      await new Promise((resolve) => setTimeout(resolve, wait));
+  private async throttle(signal?: AbortSignal): Promise<void> {
+    while (true) {
+      signal?.throwIfAborted();
+      const now = Date.now();
+      const wait = Math.max(this.nextRequestAt, this.cooldownUntil) - now;
+      if (wait <= 0) {
+        this.nextRequestAt = now + this.minIntervalMs;
+        return;
+      }
+      // Recheck after waiting: another worker may have received Retry-After.
+      await sleep(Math.min(wait, 2_147_483_647), undefined, { signal });
     }
   }
 
-  private async get(url: string): Promise<string | null> {
+  private async get(url: string, { signal, onRetry }: SecRequestOptions = {}): Promise<string | null> {
     let lastError: unknown = null;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      await this.throttle();
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+      await this.throttle(signal);
+      const backoff = Math.round(1000 * 2 ** attempt * (0.5 + Math.random() * 0.5));
       try {
+        const timeout = AbortSignal.timeout(this.timeoutMs);
         const response = await this.fetchImpl(url, {
           headers: {
             "User-Agent": this.userAgent,
             Accept: "application/xml,text/xml,text/html;q=0.9,*/*;q=0.8",
             "Accept-Encoding": "gzip, deflate",
           },
-          signal: AbortSignal.timeout(this.timeoutMs),
+          signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
         });
-        if (response.status === 200) return response.text();
+        if (response.status === 200) return await response.text();
         if (response.status === 404) return null;
         if (response.status === 403) {
           const body = await response.text();
           // SEC returns 403 with the automated-tool page for a bad User-Agent
           // and 403 with an S3 AccessDenied XML for a missing daily index or
           // document (weekends, holidays). Only the former is an error.
-          const contentType = response.headers.get("content-type") ?? "";
-          if (
-            contentType.includes("text/html") ||
-            body.includes("Undeclared Automated Tool") ||
-            body.includes("Your Request Originates")
-          ) {
+          if (!/<Code>\s*AccessDenied\s*<\/Code>/i.test(body)) {
             throw new SecError(
-              "EDGAR returned 403. Check that SEC_USER_AGENT contains a real name and email.",
+              "EDGAR blocked access (403). Check SEC_USER_AGENT or wait for the SEC to lift the block.",
               403,
             );
           }
@@ -206,17 +219,27 @@ export class SecClient {
           return null;
         }
         lastError = new SecError(`EDGAR returned HTTP ${response.status} for ${url}`, response.status);
-        if (response.status !== 429 && response.status < 500) break;
+        const transient = response.status === 429 || response.status === 408 ||
+          (response.status >= 500 && response.status < 600);
+        if (!transient) throw lastError;
+        const delay = retryAfter(response.headers.get("retry-after"));
+        if (response.status === 429 || delay > 0) {
+          this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + Math.max(backoff, delay));
+        }
+        await response.body?.cancel().catch(() => undefined);
       } catch (error) {
+        signal?.throwIfAborted();
+        if (error instanceof SecError) throw error;
         lastError = error;
       }
-      const backoff = 1000 * 2 ** attempt;
+      if (attempt === MAX_ATTEMPTS - 1) break;
+      onRetry?.();
       this.logger.warn("retrying EDGAR request", {
         attempt: attempt + 1,
         backoff_ms: backoff,
         reason: lastError instanceof Error ? lastError.message : String(lastError),
       });
-      await new Promise((resolve) => setTimeout(resolve, backoff));
+      await sleep(backoff, undefined, { signal });
     }
     throw lastError instanceof Error ? lastError : new SecError(`EDGAR request failed for ${url}`);
   }
@@ -227,11 +250,11 @@ export class SecClient {
     return text ? parseAtom(text) : [];
   }
 
-  async dailyIndex(day: Date): Promise<IndexRow[]> {
+  async dailyIndex(day: Date, options?: SecRequestOptions): Promise<IndexRow[]> {
     const quarter = Math.floor(day.getUTCMonth() / 3) + 1;
     const stamp = day.toISOString().slice(0, 10).replace(/-/g, "");
     const url = `${BASE}edgar/daily-index/${day.getUTCFullYear()}/QTR${quarter}/form.${stamp}.idx`;
-    const text = await this.get(url);
+    const text = await this.get(url, options);
     return text ? parseIndex(text) : [];
   }
 
@@ -244,6 +267,12 @@ export class SecClient {
     const issuerCik = cik.replace(/^0+/, "");
     const compact = accession.replace(/-/g, "");
     return `${BASE}edgar/data/${issuerCik}/${compact}/${accession}.txt`;
+  }
+
+  async downloadFiling(filing: DownloadFiling, options?: SecRequestOptions): Promise<Purchase[]> {
+    const text = await this.get(this.filingUrl(filing.cik, filing.accession), options);
+    if (text === null) throw new SecError("Form 4 document not found", 404);
+    return parseForm4(text, { accession: filing.accession, filed: filing.filed, requireDocument: true });
   }
 
   private async documentsToPurchases(
@@ -346,23 +375,14 @@ export class SecClient {
   async captureDay(day: Date, limit = 200): Promise<DayCapture> {
     const stamp = day.toISOString().slice(0, 10);
     const indexStartedAt = Date.now();
-    const rows = await this.dailyIndex(day);
+    const { indexRows, filings } = await this.indexFilings(day);
     const indexMs = Date.now() - indexStartedAt;
-    const filings: SecFiling[] = rows
-      .filter((row) => FORM_TYPES.has(row.form))
-      .map((row) => ({
-        form: row.form,
-        accession: accessionFromPath(row.file),
-        cik: row.cik,
-        filed: row.date,
-        href: `${BASE}${row.file}`,
-      }));
     const documentsStartedAt = Date.now();
     const result = await this.documentsToPurchases(filings, limit);
     const documentsMs = Date.now() - documentsStartedAt;
     return {
       day: stamp,
-      indexRows: rows.length,
+      indexRows,
       form4Filings: filings.length,
       documents: result.documents,
       documentErrors: result.documentErrors,
@@ -370,6 +390,20 @@ export class SecClient {
       documentsMs,
       filings: result.filings,
       purchases: result.purchases,
+    };
+  }
+
+  async indexFilings(day: Date, options?: SecRequestOptions): Promise<{ indexRows: number; filings: SecFiling[] }> {
+    const rows = await this.dailyIndex(day, options);
+    return {
+      indexRows: rows.length,
+      filings: rows.filter((row) => FORM_TYPES.has(row.form)).map((row) => ({
+        form: row.form,
+        accession: accessionFromPath(row.file),
+        cik: row.cik,
+        filed: row.date,
+        href: `${BASE}${row.file}`,
+      })),
     };
   }
 
