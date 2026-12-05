@@ -53,9 +53,11 @@ comes next.
 
 ## Operations console
 
-`/admin` explains why a cycle stayed quiet, lists recent purchases, replays an
-SEC date range, shows candidates and exposes every outgoing message. The console
-is protected by HTTP Basic and is disabled when `ADMIN_PASSWORD` is empty.
+`/admin` redirects to `/admin/info`, where you can see diagnostics, recent
+purchases and returns, candidates, and outgoing messages. Run an evaluation and
+review saved results at `/admin/evaluations`, or download and analyze historical
+filings at `/admin/operations`. The console is protected by HTTP Basic and is disabled
+when `ADMIN_PASSWORD` is empty.
 
 The screenshots below are captured from the live Sprite.
 
@@ -63,9 +65,11 @@ The screenshots below are captured from the live Sprite.
 
 ![Recent purchases](docs/images/admin-recent-purchases.png)
 
-**Historical capture** — replay an SEC date range through the full pipeline, with Telegram delivery off by default.
-
-![Historical capture](docs/images/admin-historical-capture.png)
+**Historical operations** — download Form 4 and 4/A purchases for an inclusive
+SEC filing-date range, then run the current rules on stored purchases for any
+selected range. Analysis can be rerun without contacting EDGAR. Existing
+candidates and signals remain deduplicated. Telegram delivery is opt-in for
+new alerts.
 
 **Candidates** — triage status, score and reasons, from the model or the fallback.
 
@@ -198,14 +202,16 @@ read-only and unauthorized chats are ignored. Details:
 | POST | `/api/eval` | start an async eval, secret `POLL_SECRET` |
 | POST | `/telegram/webhook` | Telegram webhook with secret header |
 | GET | `/api/events` | SSE stream of new alerts |
-| GET | `/admin` | operations console, HTTP Basic |
-| GET | `/admin/evaluations` | returns, current rules and advisory rule proposals, HTTP Basic |
+| GET | `/admin` | redirects to `/admin/info`, HTTP Basic |
+| GET | `/admin/info` | pipeline diagnostics, purchases, candidates, messages and recent returns, HTTP Basic |
+| GET | `/admin/evaluations` | run evaluations, review returns, current rules and advisory rule proposals, HTTP Basic |
+| GET | `/admin/operations` | download SEC filings and analyze stored purchases, HTTP Basic |
 | GET | `/api/admin/overview` | silence diagnostics and pipeline counters |
 | GET | `/api/admin/messages` | composed Telegram messages and errors |
 | GET | `/api/admin/purchases` | recent purchases; query `q`, `limit` |
 | GET | `/api/admin/candidates` | candidates; filter `status` |
-| POST | `/api/admin/capture` | replay SEC dates |
-| GET | `/api/admin/capture` | replay status and progress |
+| POST | `/api/admin/capture` | start historical `mode: "download"` or `mode: "analysis"` for `from` and `to` (YYYY-MM-DD); omitting `mode` retains the legacy combined replay |
+| GET | `/api/admin/capture` | historical operation status and progress |
 
 Responses never contain tokens, gateway URLs or environment variables.
 

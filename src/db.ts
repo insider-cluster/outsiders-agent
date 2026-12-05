@@ -220,6 +220,7 @@ CREATE INDEX IF NOT EXISTS idx_purchases_issuer_window
   ON purchases (issuer_cik, trade_date, code);
 CREATE INDEX IF NOT EXISTS idx_purchases_owner
   ON purchases (owner_cik, issuer_cik, trade_date);
+CREATE INDEX IF NOT EXISTS idx_purchases_filed ON purchases (filed);
 
 CREATE TABLE IF NOT EXISTS signals (
   event_id TEXT PRIMARY KEY,
@@ -479,8 +480,10 @@ export class OutsidersDb {
         value, stake_change_pct, created_at, ownership_json
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const addOwnership = this.db.prepare(`
-      UPDATE purchases SET ownership_json = ? WHERE id = ? AND ownership_json IS NULL
+    const fillMissingMetadata = this.db.prepare(`
+      UPDATE purchases SET ownership_json = COALESCE(ownership_json, ?),
+        filed = COALESCE(NULLIF(filed, ''), ?)
+      WHERE id = ? AND ((ownership_json IS NULL AND ? IS NOT NULL) OR (filed = '' AND ? <> ''))
     `);
     const now = new Date().toISOString();
     return this.transaction(() => {
@@ -516,7 +519,9 @@ export class OutsidersDb {
           ownership,
         );
         inserted += Number(result.changes);
-        if (!result.changes && ownership) addOwnership.run(ownership, id);
+        if (!result.changes && (ownership || purchase.filed)) {
+          fillMissingMetadata.run(ownership, purchase.filed, id, ownership, purchase.filed);
+        }
       }
       return inserted;
     });
@@ -553,6 +558,13 @@ export class OutsidersDb {
           ? null
           : Number(row["stake_change_pct"]),
     };
+  }
+
+  purchasesFiledOn(day: string): Purchase[] {
+    const rows = this.db
+      .prepare("SELECT * FROM purchases WHERE filed = ? ORDER BY accession, trade_date, id")
+      .all(day);
+    return asRows<Row>(rows).map((row) => this.mapPurchase(row));
   }
 
   allPurchasesForIssuer(issuerCik: string): Purchase[] {
@@ -1087,13 +1099,13 @@ export class OutsidersDb {
   }
 
   /** Triage queue: highest weighted score first, independent of the admin order. */
-  pendingCandidates(limit = 20): CandidateRow[] {
+  pendingCandidates(limit = 20, filed?: string): CandidateRow[] {
     const rows = this.db
       .prepare(
-        "SELECT * FROM candidates WHERE status = 'pending' " +
+        "SELECT * FROM candidates WHERE status = 'pending' " + (filed ? "AND filed = ? " : "") +
           "ORDER BY weighted_score DESC, created_at ASC, event_id ASC LIMIT ?",
       )
-      .all(limit);
+      .all(...(filed ? [filed, limit] : [limit]));
     return asRows<Row>(rows).map((row) => this.mapCandidate(row));
   }
 
@@ -1108,10 +1120,11 @@ export class OutsidersDb {
    * candidate in `selected`. There is no concurrent pipeline, so any selected
    * row found at the start of a triage cycle belongs to an interrupted run.
    */
-  requeueSelectedCandidates(): number {
+  requeueSelectedCandidates(filed?: string): number {
     const result = this.db
-      .prepare("UPDATE candidates SET status = 'pending', updated_at = ? WHERE status = 'selected'")
-      .run(new Date().toISOString());
+      .prepare("UPDATE candidates SET status = 'pending', updated_at = ? WHERE status = 'selected'" +
+        (filed ? " AND filed = ?" : ""))
+      .run(new Date().toISOString(), ...(filed ? [filed] : []));
     return Number(result.changes);
   }
 

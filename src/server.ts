@@ -228,7 +228,12 @@ export function createApp(deps: AppDeps): Hono {
     return c.html(renderIndex(indexHtml, resolveBaseUrl(config, c.req.raw.headers, c.req.url)));
   });
 
-  app.on("GET", ["/admin", "/admin/evaluations"], (c) => {
+  app.get("/admin", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.redirect("/admin/info");
+  });
+
+  app.on("GET", ["/admin/info", "/admin/evaluations", "/admin/operations"], (c) => {
     c.header("Cache-Control", "no-store");
     return c.html(adminHtml);
   });
@@ -695,6 +700,7 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get("/api/admin/capture", async (c) => {
     await capture.whenReady();
+    c.header("Cache-Control", "no-store");
     return c.json(capture.status());
   });
 

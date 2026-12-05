@@ -98,8 +98,9 @@ poll pipeline.
 | `GET /api/admin/evaluations` | HTTP Basic | Reads the job slot and the latest evaluation run since service start. |
 | `POST /api/admin/evaluations` | HTTP Basic and `X-Outsiders-Action: evaluate` | Starts the same evaluation job as the Fly Machine, with `admin` recorded as the trigger. |
 
-The admin console refreshes run status while evaluation is active. Saved results
-remain available after a restart; the latest run status is in memory.
+The `/admin/evaluations` page can start an evaluation and refreshes the run
+status while it is active. Saved results remain available after a restart;
+the latest run status is in memory.
 
 `/admin/evaluations` lists all saved results for the active horizons, 25 per page,
 with a filter for signals or watchlist entries. It shows the current rules and

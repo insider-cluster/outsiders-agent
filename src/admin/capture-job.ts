@@ -1,9 +1,7 @@
 /**
- * Background controller for the admin date-range capture.
+ * Background controller for historical downloads and analysis.
  *
- * A capture is a long-running EDGAR replay: one HTTP request per daily index
- * plus one document fetch per Form 4. It runs in the background and the admin
- * page polls this controller for progress. Only one capture can run at a time,
+ * The admin page polls this controller for progress. Only one job can run at a time,
  * and the AgentLoop holds its scheduler lock for the entire range.
  *
  * The snapshot is persisted in `app_state` after every completed day, so a
@@ -16,7 +14,7 @@
 import type { AppConfig } from "../config.ts";
 import type { AgentDb } from "../db-interface.ts";
 import type { AgentLoop } from "../agent/loop.ts";
-import type { BackfillDay, BackfillProgress, BackfillResult, RunSummary } from "../agent/loop.ts";
+import type { BackfillDay, BackfillMode, BackfillProgress, BackfillResult, RunSummary } from "../agent/loop.ts";
 import type { Logger } from "../logger.ts";
 import {
   SpriteTaskHold,
@@ -33,6 +31,8 @@ export type CaptureState =
   | "cancelled";
 
 export interface CaptureRequest {
+  /** Older snapshots without a mode resume as combined replays. */
+  mode?: BackfillMode;
   from: string;
   to: string;
   maxDocumentsPerDay: number;
@@ -204,6 +204,7 @@ export class CaptureJobManager {
   private snapshot: CaptureSnapshot = initialSnapshot();
   private readonly ready: Promise<void>;
   private persistChain: Promise<void> = Promise.resolve();
+  private active = false;
 
   constructor(deps: CaptureJobDeps) {
     this.config = deps.config;
@@ -240,11 +241,15 @@ export class CaptureJobManager {
 
   async start(input: unknown): Promise<CaptureSnapshot> {
     await this.ready;
-    if (this.snapshot.state === "running") {
+    if (this.active) {
       throw new CaptureError("capture_running", "A capture is already running.", 409);
     }
 
     const body = input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {};
+    const mode = body["mode"] ?? "replay";
+    if (mode !== "download" && mode !== "analysis" && mode !== "replay") {
+      throw new CaptureError("invalid_mode", "Choose download or analysis.");
+    }
     const from = body["from"];
     const to = body["to"];
     if (!validIsoDate(from) || !validIsoDate(to)) {
@@ -264,7 +269,7 @@ export class CaptureJobManager {
       );
     }
 
-    const rawLimit = body["max_documents_per_day"];
+    const rawLimit = mode === "analysis" ? undefined : body["max_documents_per_day"];
     const requestedLimit =
       typeof rawLimit === "number" ||
       (typeof rawLimit === "string" && rawLimit.trim().length > 0)
@@ -282,29 +287,15 @@ export class CaptureJobManager {
       );
     }
 
-    if (this.config.mockMode) {
-      throw new CaptureError(
-        "capture_unavailable",
-        "The backfill requires MOCK_MODE=false and a valid SEC_USER_AGENT.",
-        409,
-      );
-    }
-
-    const scheduler = this.loop.schedulerStatus();
-    if (!scheduler.edgar_configured) {
-      throw new CaptureError(
-        "capture_unavailable",
-        "EDGAR is not configured: set SEC_USER_AGENT and restart the agent.",
-        409,
-      );
-    }
+    this.assertAvailable(mode);
 
     const request: CaptureRequest = {
+      mode,
       from,
       to,
       maxDocumentsPerDay,
-      force: body["force"] === true,
-      deliver: body["deliver"] === true,
+      force: mode === "replay" && body["force"] === true,
+      deliver: mode !== "download" && body["deliver"] === true,
     };
     await this.acquireTask();
     try {
@@ -318,12 +309,13 @@ export class CaptureJobManager {
       };
       await this.persist();
     } catch (error) {
-      await this.hold.release();
+      await this.releaseTask();
       throw error;
     }
     this.logger.info("backfill started", {
       from,
       to,
+      mode,
       days: totalDays,
       max_documents_per_day: maxDocumentsPerDay,
       force: request.force,
@@ -339,7 +331,7 @@ export class CaptureJobManager {
    */
   async resume(): Promise<CaptureSnapshot> {
     await this.ready;
-    if (this.snapshot.state === "running") {
+    if (this.active) {
       throw new CaptureError("capture_running", "A capture is already running.", 409);
     }
     const request = this.snapshot.request;
@@ -357,6 +349,7 @@ export class CaptureJobManager {
         409,
       );
     }
+    this.assertAvailable(request.mode ?? "replay");
 
     const last = this.snapshot.days.at(-1);
     let from = request.from;
@@ -403,16 +396,47 @@ export class CaptureJobManager {
     await this.hold.release();
   }
 
-  private async acquireTask(): Promise<void> {
-    const acquired = await this.hold.acquire();
-    if (!acquired.ok) {
+  private assertAvailable(mode: BackfillMode): void {
+    if (this.config.mockMode) {
+      throw new CaptureError("capture_unavailable", "Historical operations require MOCK_MODE=false.", 409);
+    }
+    const scheduler = this.loop.schedulerStatus();
+    if (mode !== "analysis" && !scheduler.edgar_configured) {
       throw new CaptureError(
-        "sprite_task_unavailable",
-        acquired.error
-          ? `Could not acquire the Sprites task: ${acquired.error}`
-          : "Could not acquire the Sprites task to prevent the pause.",
+        "capture_unavailable",
+        "EDGAR is not configured: set SEC_USER_AGENT and restart the agent.",
         409,
       );
+    }
+    if (scheduler.running) {
+      throw new CaptureError("agent_running", "The agent is already running. Try again when the current job ends.", 409);
+    }
+  }
+
+  private async acquireTask(): Promise<void> {
+    this.active = true;
+    try {
+      const acquired = await this.hold.acquire();
+      if (!acquired.ok) {
+        throw new CaptureError(
+          "sprite_task_unavailable",
+          acquired.error
+            ? `Could not acquire the Sprites task: ${acquired.error}`
+            : "Could not acquire the Sprites task to prevent the pause.",
+          409,
+        );
+      }
+    } catch (error) {
+      this.active = false;
+      throw error;
+    }
+  }
+
+  private async releaseTask(): Promise<void> {
+    try {
+      await this.hold.release();
+    } finally {
+      this.active = false;
     }
   }
 
@@ -441,6 +465,7 @@ export class CaptureJobManager {
     try {
       const result = await this.loop.runBackfill(
         {
+          mode: request.mode,
           from,
           to: request.to,
           maxDocumentsPerDay: request.maxDocumentsPerDay,
@@ -486,7 +511,7 @@ export class CaptureJobManager {
       this.logger.error("backfill failed", { error: message });
       await this.persist();
     } finally {
-      await this.hold.release();
+      await this.releaseTask();
     }
   }
 

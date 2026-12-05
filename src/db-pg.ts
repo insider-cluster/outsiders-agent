@@ -111,6 +111,7 @@ CREATE INDEX IF NOT EXISTS idx_purchases_issuer_window
   ON purchases (issuer_cik, trade_date, code);
 CREATE INDEX IF NOT EXISTS idx_purchases_owner
   ON purchases (owner_cik, issuer_cik, trade_date);
+CREATE INDEX IF NOT EXISTS idx_purchases_filed ON purchases (filed);
 
 CREATE TABLE IF NOT EXISTS signals (
   event_id TEXT PRIMARY KEY,
@@ -436,10 +437,12 @@ export class PostgresDb implements AgentDb {
           ],
         );
         inserted += changes;
-        if (!changes && ownership) {
+        if (!changes && (ownership || purchase.filed)) {
           await tx.run(
-            "UPDATE purchases SET ownership_json = ? WHERE id = ? AND ownership_json IS NULL",
-            [ownership, id],
+            `UPDATE purchases SET ownership_json = COALESCE(ownership_json, ?),
+             filed = COALESCE(NULLIF(filed, ''), ?)
+             WHERE id = ? AND ((ownership_json IS NULL AND ?::jsonb IS NOT NULL) OR (filed = '' AND ? <> ''))`,
+            [ownership, purchase.filed, id, ownership, purchase.filed],
           );
         }
       }
@@ -475,6 +478,14 @@ export class PostgresDb implements AgentDb {
       value: num(row["value"]),
       stakeChangePct: nullableNum(row["stake_change_pct"]),
     };
+  }
+
+  async purchasesFiledOn(day: string): Promise<Purchase[]> {
+    const rows = await this.runner.all(
+      "SELECT * FROM purchases WHERE filed = ? ORDER BY accession, trade_date, id",
+      [day],
+    );
+    return rows.map((row) => this.mapPurchase(row));
   }
 
   async allPurchasesForIssuer(issuerCik: string): Promise<Purchase[]> {
@@ -1014,19 +1025,20 @@ export class PostgresDb implements AgentDb {
     return rows.map((row) => this.mapCandidate(row));
   }
 
-  async pendingCandidates(limit = 20): Promise<CandidateRow[]> {
+  async pendingCandidates(limit = 20, filed?: string): Promise<CandidateRow[]> {
     const rows = await this.runner.all(
-      "SELECT * FROM candidates WHERE status = 'pending' " +
+      "SELECT * FROM candidates WHERE status = 'pending' " + (filed ? "AND filed = ? " : "") +
         "ORDER BY weighted_score DESC, created_at ASC, event_id ASC LIMIT ?",
-      [limit],
+      filed ? [filed, limit] : [limit],
     );
     return rows.map((row) => this.mapCandidate(row));
   }
 
-  async requeueSelectedCandidates(): Promise<number> {
+  async requeueSelectedCandidates(filed?: string): Promise<number> {
     return this.runner.run(
-      "UPDATE candidates SET status = 'pending', updated_at = ? WHERE status = 'selected'",
-      [new Date().toISOString()],
+      "UPDATE candidates SET status = 'pending', updated_at = ? WHERE status = 'selected'" +
+        (filed ? " AND filed = ?" : ""),
+      [new Date().toISOString(), ...(filed ? [filed] : [])],
     );
   }
 

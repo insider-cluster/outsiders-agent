@@ -679,16 +679,16 @@ const MAX_RATIONALE = 400;
  * Drain pending candidates: triage, news, decision, persistence, delivery,
  * evaluation and weight feedback. Serialized by the caller (AgentLoop).
  */
-export async function triagePending(deps: TriageDeps): Promise<TriageSummary> {
+export async function triagePending(deps: TriageDeps, filed?: string): Promise<TriageSummary> {
   const summary = emptyTriageSummary();
   if (!deps.config.agent.enabled) return summary;
 
-  const requeued = await deps.db.requeueSelectedCandidates();
+  const requeued = await deps.db.requeueSelectedCandidates(filed);
   if (requeued > 0) {
     deps.logger.warn("requeued selected candidates left by a previous run", { count: requeued });
   }
-  await refreshPendingCandidateScores(deps);
-  const candidates = await deps.db.pendingCandidates(deps.config.agent.triageMaxCandidates);
+  await refreshPendingCandidateScores(deps, filed);
+  const candidates = await deps.db.pendingCandidates(deps.config.agent.triageMaxCandidates, filed);
   if (candidates.length === 0) {
     const feedback = await applyFeedback(deps.config.agent.feedbackHorizon, deps);
     summary.feedbackApplied = feedback.applied;

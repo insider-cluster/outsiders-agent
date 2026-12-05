@@ -52,6 +52,7 @@ export interface AgentDb {
     synthetic?: boolean,
     status?: "alert" | "watchlist",
   ): Awaitable<boolean>;
+  purchasesFiledOn(day: string): Awaitable<Purchase[]>;
   updateSignalPayload(event: SignalEvent): Awaitable<void>;
   listSignals(
     limit?: number,
@@ -103,8 +104,8 @@ export interface AgentDb {
   }): Awaitable<boolean>;
   getCandidate(eventId: string): Awaitable<CandidateRow | null>;
   listCandidates(status?: CandidateStatus, limit?: number, query?: string): Awaitable<CandidateRow[]>;
-  pendingCandidates(limit?: number): Awaitable<CandidateRow[]>;
-  requeueSelectedCandidates(): Awaitable<number>;
+  pendingCandidates(limit?: number, filed?: string): Awaitable<CandidateRow[]>;
+  requeueSelectedCandidates(filed?: string): Awaitable<number>;
   updateCandidateStatus(eventId: string, status: CandidateStatus): Awaitable<void>;
   updateCandidateWeightedScore(eventId: string, weightedScore: number): Awaitable<void>;
   reasonCodesForEvent(eventId: string): Awaitable<ReasonCode[]>;

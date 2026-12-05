@@ -81,9 +81,9 @@ export function scoreForCandidate(
  * Recompute pending candidates with the current weights so a weight update
  * affects the next triage ranking, not only new candidates.
  */
-export async function refreshPendingCandidateScores(deps: WeightDeps): Promise<number> {
+export async function refreshPendingCandidateScores(deps: WeightDeps, filed?: string): Promise<number> {
   const weights = await deps.db.weightMap();
-  const pending = await deps.db.pendingCandidates(1_000);
+  const pending = await deps.db.pendingCandidates(1_000, filed);
   let updated = 0;
   for (const candidate of pending) {
     const next = scoreForCandidate(candidate, weights, deps.config.agent);

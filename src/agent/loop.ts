@@ -66,6 +66,8 @@ export interface ProcessOptions {
   synthetic?: boolean;
   /** false records a skipped delivery instead of calling Telegram. */
   deliver?: boolean;
+  /** Reanalyze stored purchases and limit triage to this SEC filing date. */
+  storedFilingDay?: string;
 }
 
 export interface SchedulerStatus {
@@ -82,7 +84,10 @@ export interface SchedulerStatus {
   last_summary?: RunSummary | null;
 }
 
+export type BackfillMode = "replay" | "download" | "analysis";
+
 export interface BackfillOptions {
+  mode?: BackfillMode;
   from: string;
   to: string;
   maxDocumentsPerDay: number;
@@ -307,6 +312,7 @@ export class AgentLoop {
   }
 
   async runPoll(): Promise<RunSummary> {
+    if (this.running) return emptySummary(true);
     if (this.config.mockMode) {
       this.logger.debug("poll skipped in mock mode");
       const summary = emptySummary(true);
@@ -366,18 +372,18 @@ export class AgentLoop {
   }
 
   /**
-   * Replay a closed date range from the EDGAR daily index. The running flag is
-   * held for the whole range so the live poller cannot interleave. Delivery is
-   * opt-in: by default historical alerts are recorded as skipped, not sent.
+   * Run one historical operation over an inclusive range under the agent lock.
+   * The legacy replay combines download and analysis for existing callers.
    */
   async runBackfill(
     options: BackfillOptions,
     hooks: BackfillHooks = {},
   ): Promise<BackfillResult> {
+    const mode = options.mode ?? "replay";
     if (this.config.mockMode) {
-      throw new Error("backfill is not available in mock mode: the EDGAR poller is disabled");
+      throw new Error("historical operations are not available in mock mode");
     }
-    if (!this.edgar) {
+    if (!this.edgar && mode !== "analysis") {
       throw new Error("EDGAR client is not configured: set SEC_USER_AGENT");
     }
     if (this.running) {
@@ -410,42 +416,53 @@ export class AgentLoop {
         const dayStartedAt = Date.now();
         let dayResult: BackfillDay;
         try {
-          const batch = await this.edgar.captureDay(
+          const batch = mode === "analysis" ? null : await this.edgar?.captureDay(
             new Date(`${day}T00:00:00.000Z`),
             options.maxDocumentsPerDay,
           );
           const fetchedAt = Date.now();
-          if (options.force) {
-            await this.db.forgetSeenFilings(batch.filings.map((filing) => filing.accession));
+          const summary = emptySummary();
+          if (mode === "download" && batch) {
+            const purchases = batch.purchases.filter((purchase) => isPurchaseRecord(purchase) && purchase.issuerCik);
+            summary.purchases = await this.db.insertPurchases(purchases);
+          } else if (mode === "analysis") {
+            const purchases = await this.db.purchasesFiledOn(day);
+            mergeSummary(summary, await this.processBatch(purchases, {
+              synthetic: false,
+              deliver: options.deliver === true,
+              storedFilingDay: day,
+            }));
+          } else if (batch) {
+            if (options.force) {
+              await this.db.forgetSeenFilings(batch.filings.map((filing) => filing.accession));
+            }
+            mergeSummary(summary, await this.processBatch(batch.purchases, {
+              synthetic: false,
+              deliver: options.deliver === true,
+            }));
           }
-          const summary = await this.processBatch(batch.purchases, {
-            synthetic: false,
-            deliver: options.deliver === true,
-          });
           const pipelineMs = Date.now() - fetchedAt;
           mergeSummary(totals, summary);
           const fetchErrors =
-            batch.documentErrors > 0
+            batch && batch.documentErrors > 0
               ? `${batch.documentErrors} documents not downloaded`
               : null;
+          if (fetchErrors) totals.errors.push(`${day}: ${fetchErrors}`);
           dayResult = {
             day,
-            index_rows: batch.indexRows,
-            form4_filings: batch.form4Filings,
-            documents: batch.documents,
-            document_errors: batch.documentErrors,
-            purchases: batch.purchases.length,
+            index_rows: batch?.indexRows ?? 0,
+            form4_filings: batch?.form4Filings ?? 0,
+            documents: batch?.documents ?? 0,
+            document_errors: batch?.documentErrors ?? 0,
+            purchases: mode === "replay" ? batch?.purchases.length ?? 0 : summary.purchases,
             new_candidates: summary.newCandidates,
             new_signals: summary.newSignals,
             duplicates: summary.duplicates,
             delivered: summary.delivered,
             skipped: options.deliver !== true && summary.newSignals > 0,
-            error:
-              summary.errors.length > 0
-                ? summary.errors.join("; ")
-                : fetchErrors,
-            index_ms: batch.indexMs,
-            documents_ms: batch.documentsMs,
+            error: [...summary.errors, ...(fetchErrors ? [fetchErrors] : [])].join("; ") || null,
+            index_ms: batch?.indexMs ?? 0,
+            documents_ms: batch?.documentsMs ?? 0,
             pipeline_ms: pipelineMs,
             total_ms: Date.now() - dayStartedAt,
           };
@@ -519,8 +536,9 @@ export class AgentLoop {
     options: ProcessOptions = {},
   ): Promise<RunSummary> {
     const summary = emptySummary();
-    // Drain candidates left pending by a previous cycle before the new batch.
-    if (this.config.agent.enabled) await this.drainTriageInto(summary, options);
+    const storedDay = options.storedFilingDay;
+    // Existing pending work on the filing date is considered with the new candidates.
+    if (this.config.agent.enabled && !storedDay) await this.drainTriageInto(summary, options);
 
     const relevant = purchases.filter(
       (purchase) => isPurchaseRecord(purchase) && purchase.issuerCik,
@@ -539,11 +557,11 @@ export class AgentLoop {
       const first = group[0];
       if (!first) continue;
       const accession = first.accession;
-      if (await this.db.hasSeenFiling(accession || groupKey)) {
+      if (!storedDay && await this.db.hasSeenFiling(accession || groupKey)) {
         summary.duplicates += group.length;
         continue;
       }
-      await this.db.insertPurchases(group);
+      if (!storedDay) await this.db.insertPurchases(group);
       const ordered = [...group].sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
       for (const purchase of ordered) {
         try {
@@ -557,14 +575,12 @@ export class AgentLoop {
           });
         }
       }
-      if (accession) {
-        await this.db.markSeenFilings([{ accession, formType: "4", filed: first.filed }]);
-      } else {
-        await this.db.markSeenFilings([{ accession: groupKey, formType: "4", filed: first.filed }]);
+      if (!storedDay) {
+        await this.db.markSeenFilings([{ accession: accession || groupKey, formType: "4", filed: first.filed }]);
       }
     }
 
-    if (!options.synthetic && this.config.jobs.evalOnPoll) {
+    if (!storedDay && !options.synthetic && this.config.jobs.evalOnPoll) {
       summary.evaluated += await this.evaluatePending(10);
     }
     if (this.config.agent.enabled) await this.drainTriageInto(summary, options);
@@ -622,7 +638,10 @@ export class AgentLoop {
     options: ProcessOptions,
     batchOwnershipReports: readonly Purchase[],
   ): Promise<void> {
-    const history = await this.db.allPurchasesForIssuer(purchase.issuerCik);
+    const purchases = await this.db.allPurchasesForIssuer(purchase.issuerCik);
+    const history = options.storedFilingDay
+      ? purchases.filter((row) => row.filed && row.filed <= purchase.filed)
+      : purchases;
     const decision = await this.decide(purchase, history, batchOwnershipReports);
     if (!decision) return;
 
@@ -778,7 +797,7 @@ export class AgentLoop {
       fetchImpl: this.fetchImpl,
       deliver: (event) =>
         options.deliver === false ? this.skipDelivery(event) : this.deliverWithRetry(event),
-    });
+    }, options.storedFilingDay);
   }
 
   private async drainTriageInto(

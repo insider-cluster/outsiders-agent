@@ -61,7 +61,7 @@ function makeDay(day: string): BackfillDay {
   };
 }
 
-function fakeLoop() {
+function fakeLoop(edgarConfigured = true) {
   const calls: string[] = [];
   let finish: (() => void) | null = null;
   const done = new Promise<void>((resolve) => {
@@ -75,7 +75,7 @@ function fakeLoop() {
       last_run_at: null,
       polls: 0,
       last_error: null,
-      edgar_configured: true,
+      edgar_configured: edgarConfigured,
     }),
     async runBackfill(
       options: BackfillOptions,
@@ -300,6 +300,31 @@ test("capture refuses to start when the Sprite task cannot be acquired", async (
     );
     assert.equal(manager.status().state, "idle");
     assert.equal(await db.getAppState("capture:current"), null);
+  } finally {
+    db.close();
+  }
+});
+
+test("analysis can start without EDGAR and reserves the only job slot before acquiring its lease", async () => {
+  const { config, db, logger } = setup();
+  const hold = new FakeHold();
+  const { loop, done } = fakeLoop(false);
+  const manager = new CaptureJobManager({ config, loop, db, logger, hold });
+  const dates = { from: "2026-11-20", to: "2026-11-20" };
+  try {
+    await assert.rejects(
+      manager.start({ ...dates, mode: "download" }),
+      (error: unknown) => error instanceof CaptureError && error.code === "capture_unavailable",
+    );
+    const analysis = manager.start({ ...dates, mode: "analysis" });
+    await assert.rejects(
+      manager.start({ ...dates, mode: "analysis" }),
+      (error: unknown) => error instanceof CaptureError && error.code === "capture_running",
+    );
+    assert.equal((await analysis).request?.mode, "analysis");
+    await done;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(hold.calls, ["acquire", "release"]);
   } finally {
     db.close();
   }

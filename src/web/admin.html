@@ -462,10 +462,25 @@
 
       .capture-form {
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px;
         align-items: end;
+        max-width: 540px;
       }
+
+      .capture-step {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(180px, 260px);
+        align-items: start;
+        gap: 16px 24px;
+        padding: 18px 0;
+        border-top: 1px solid var(--line);
+      }
+
+      .capture-step:first-of-type { margin-top: 18px; }
+      .capture-step .hint { margin-bottom: 0; }
+      .capture-step .btn { align-self: start; margin-top: 6px; }
+      .capture-step .check { margin: 0; }
 
       .field {
         display: flex;
@@ -474,8 +489,7 @@
         min-width: 0;
       }
 
-      .field label,
-      .field .label {
+      .field label:not(.check) {
         color: var(--muted);
         font-size: 11px;
         font-weight: 700;
@@ -1191,7 +1205,7 @@
 
         .top-actions {
           display: grid;
-          grid-template-columns: repeat(3, minmax(0, 1fr));
+          grid-template-columns: repeat(2, minmax(0, 1fr));
           gap: 6px;
         }
 
@@ -1214,7 +1228,9 @@
 
         .top-actions .btn,
         .review-layout :is(button, select),
-        #evaluations :is(button, select) {
+        #evaluations :is(button, select),
+        #evaluation-run button,
+        #capture-form :is(button, input[type="number"]) {
           min-height: 44px;
         }
 
@@ -1238,10 +1254,6 @@
           font-size: 26px;
         }
 
-        .capture-form {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-
         .rail {
           grid-template-columns: 1fr;
         }
@@ -1259,6 +1271,9 @@
         .capture-form {
           grid-template-columns: 1fr;
         }
+
+        .capture-step { grid-template-columns: minmax(0, 1fr); }
+        .capture-step .btn { align-self: stretch; }
       }
 
       .review-layout {
@@ -1274,6 +1289,29 @@
       #review-rules { grid-area: rules; }
       #review-proposals { grid-area: proposals; }
       .review-links { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; }
+
+      .admin-pages {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-bottom: 14px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .admin-pages a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 12px;
+        border-bottom: 2px solid transparent;
+        color: var(--muted);
+      }
+
+      .admin-pages a:hover,
+      .admin-pages a[aria-current="page"] { color: var(--accent); }
+      .admin-pages a[aria-current="page"] { border-bottom-color: var(--accent); }
+      #evaluation-run { margin-bottom: 18px; }
+      #evaluation-run .toolbar { border-bottom: 0; }
 
       .admin-section-nav {
         position: sticky;
@@ -1459,7 +1497,6 @@
         </a>
         <nav class="top-actions" aria-label="Actions">
           <a class="link" href="/">Public status<span class="top-link-arrow" aria-hidden="true"> ↗</span></a>
-          <a class="link" id="admin-review-link" href="/admin/evaluations">Evaluations</a>
           <span class="pill" id="mode-pill">
             <span class="dot" id="mode-dot"></span>
             <span id="mode-text">Connecting</span>
@@ -1468,15 +1505,23 @@
         </nav>
       </header>
 
-      <div id="admin-view">
-      <nav class="admin-section-nav" aria-label="Jump to an operations section">
-        <select class="input admin-section-jump" id="admin-section-jump" aria-label="Jump to an operations section">
+      <nav class="admin-pages" aria-label="Admin pages">
+        <a class="link" href="/admin/info">Info</a>
+        <a class="link" href="/admin/evaluations">Evaluations</a>
+        <a class="link" href="/admin/operations">Operations</a>
+      </nav>
+      <div class="banner" id="error-banner" role="alert"></div>
+      <div id="admin-view"></div>
+    </main>
+
+    <template id="admin-info">
+      <nav class="admin-section-nav" aria-label="Jump to an info section">
+        <select class="input admin-section-jump" id="admin-section-jump" aria-label="Jump to an info section">
           <option value="" selected disabled>Jump to section…</option>
         </select>
         <a class="btn ghost" href="#diagnostics-title">Diagnostics</a>
         <a class="btn ghost" href="#evaluations">Return evaluations</a>
         <a class="btn ghost" href="#purchases-title">Purchases</a>
-        <a class="btn ghost" href="#capture-title">Historical capture</a>
         <a class="btn ghost" href="#candidates-title">Candidates</a>
         <a class="btn ghost" href="#messages-title">Messages</a>
         <a class="btn ghost" href="#pipeline-title">Pipeline</a>
@@ -1484,8 +1529,6 @@
         <a class="btn ghost" href="#connectors-title">Connectors</a>
         <a class="btn ghost" href="#thresholds-title">Thresholds</a>
       </nav>
-
-      <div class="banner" id="error-banner" role="alert"></div>
 
       <div class="layout">
         <div class="main-col">
@@ -1509,13 +1552,7 @@
                 <h2 id="evaluations-title">Return evaluations</h2>
                 <p>Review recent returns or open the <a href="/admin/evaluations">full evaluation dashboard</a>.</p>
               </div>
-              <button class="btn primary" id="eval-start" type="button" disabled>Run evaluation</button>
             </div>
-            <div class="toolbar">
-              <span class="badge info" id="eval-state">Loading</span>
-              <span class="progress-meta eval-run" id="eval-run" role="status"></span>
-            </div>
-            <div class="toolbar error-text" id="eval-action-error" role="alert" hidden></div>
             <div class="table-wrap evaluation-table overview-evaluations" role="region" aria-label="Evaluation details" tabindex="0">
               <table role="table" aria-label="Recent evaluation rows">
                 <thead role="rowgroup">
@@ -1586,149 +1623,6 @@
               <div class="pager-buttons" id="purchases-pages"></div>
               <button class="btn ghost pager-step" id="purchases-next" type="button">Next →</button>
             </nav>
-          </section>
-
-          <section class="panel" aria-labelledby="capture-title">
-            <div class="panel-body">
-              <h2 id="capture-title">Historical capture</h2>
-              <p class="hint">
-                Re-reads the EDGAR daily index and reruns the rules → triage → decision
-                pipeline. Telegram sending is off by default: the replay records signals,
-                decisions and messages without publishing them to the channel.
-              </p>
-              <form id="capture-form">
-                <div class="capture-form">
-                  <div class="field">
-                    <label for="capture-from-display">From</label>
-                    <div class="date-field">
-                      <input id="capture-from" name="from" type="hidden" />
-                      <button
-                        class="input date-trigger"
-                        id="capture-from-display"
-                        type="button"
-                        aria-haspopup="dialog"
-                        aria-expanded="false"
-                      >
-                        Choose date
-                      </button>
-                      <div
-                        class="date-popover"
-                        id="capture-from-popover"
-                        role="dialog"
-                        aria-label="Choose the start date"
-                        hidden
-                      ></div>
-                    </div>
-                  </div>
-                  <div class="field">
-                    <label for="capture-to-display">To</label>
-                    <div class="date-field">
-                      <input id="capture-to" name="to" type="hidden" />
-                      <button
-                        class="input date-trigger"
-                        id="capture-to-display"
-                        type="button"
-                        aria-haspopup="dialog"
-                        aria-expanded="false"
-                      >
-                        Choose date
-                      </button>
-                      <div
-                        class="date-popover"
-                        id="capture-to-popover"
-                        role="dialog"
-                        aria-label="Choose the end date"
-                        hidden
-                      ></div>
-                    </div>
-                  </div>
-                  <div class="field">
-                    <label for="capture-docs">Documents / day</label>
-                    <input
-                      class="input"
-                      id="capture-docs"
-                      name="max_documents_per_day"
-                      type="number"
-                      min="1"
-                      step="1"
-                      inputmode="numeric"
-                      required
-                    />
-                  </div>
-                  <div class="field">
-                    <span class="label" aria-hidden="true">&nbsp;</span>
-                    <button class="btn primary" id="capture-start" type="submit">Start capture</button>
-                  </div>
-                </div>
-                <div class="checks">
-                  <label class="check">
-                    <input id="capture-force" type="checkbox" />
-                    <span>
-                      <strong>Force the replay</strong>
-                      Ignore dedup of filings already seen for the selected range.
-                    </span>
-                  </label>
-                  <label class="check">
-                    <input id="capture-deliver" type="checkbox" />
-                    <span>
-                      <strong>Send to Telegram</strong>
-                      Also publish historical alerts. Use it only on a test channel.
-                    </span>
-                  </label>
-                </div>
-                <p class="form-error" id="capture-error" hidden></p>
-              </form>
-            </div>
-            <div class="panel-body" id="capture-progress" hidden aria-live="polite">
-              <div class="progress-top">
-                <strong id="capture-state-label">Capture</strong>
-                <span class="badge" id="capture-task">Task API …</span>
-                <span class="progress-meta" id="capture-meta"></span>
-              </div>
-              <div class="progress-track" aria-hidden="true">
-                <div class="progress-fill" id="capture-bar"></div>
-              </div>
-              <ul class="totals" id="capture-totals"></ul>
-              <div class="toolbar" style="padding: 0 0 10px; border: 0">
-                <button class="btn primary" id="capture-resume" type="button" hidden>Resume</button>
-                <button class="btn danger" id="capture-cancel" type="button">Cancel</button>
-              </div>
-              <div class="table-wrap log-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th scope="col">Day</th>
-                      <th
-                        scope="col"
-                        title="Total rows in the SEC daily index, all form types"
-                      >
-                        Index rows
-                      </th>
-                      <th scope="col" title="Form 4 / 4-A filings in the index">
-                        Form 4
-                      </th>
-                      <th scope="col" title="Form 4 documents downloaded within the daily limit">
-                        Docs
-                      </th>
-                      <th scope="col">Purchases</th>
-                      <th scope="col">Cand.</th>
-                      <th scope="col">Signals</th>
-                      <th scope="col" title="Total time for the day: index + downloads + pipeline">
-                        Time
-                      </th>
-                      <th scope="col">Outcome</th>
-                    </tr>
-                  </thead>
-                  <tbody id="capture-days"></tbody>
-                </table>
-              </div>
-              <p class="hint" style="margin: 10px 0 0">
-                <b>Index rows</b>: all rows in the SEC daily index (every form
-                type). <b>Form 4</b>: how many are Form 4/4-A. <b>Docs</b>: how many documents
-                were downloaded, within the daily limit. <b>Time</b>: index +
-                downloads + agent pipeline.
-              </p>
-            </div>
           </section>
 
           <section class="panel" aria-labelledby="candidates-title">
@@ -1845,19 +1739,165 @@
           </section>
         </aside>
       </div>
-      </div>
-    </main>
+    </template>
 
-    <template id="evaluation-review">
+    <template id="admin-operations">
+      <section class="panel" aria-labelledby="capture-title">
+        <div class="panel-body">
+          <h1 id="capture-title">Historical operations</h1>
+          <p class="hint">Choose the SEC filing dates to use for either action.</p>
+          <p class="hint" id="capture-availability" role="status" hidden></p>
+          <form id="capture-form">
+            <div class="capture-form">
+              <div class="field">
+                <label for="capture-from-display">From</label>
+                <div class="date-field">
+                  <input id="capture-from" name="from" type="hidden" />
+                  <button
+                    class="input date-trigger"
+                    id="capture-from-display"
+                    type="button"
+                    aria-haspopup="dialog"
+                    aria-expanded="false"
+                  >
+                    Choose date
+                  </button>
+                  <div
+                    class="date-popover"
+                    id="capture-from-popover"
+                    role="dialog"
+                    aria-label="Choose the start date"
+                    hidden
+                  ></div>
+                </div>
+              </div>
+              <div class="field">
+                <label for="capture-to-display">To</label>
+                <div class="date-field">
+                  <input id="capture-to" name="to" type="hidden" />
+                  <button
+                    class="input date-trigger"
+                    id="capture-to-display"
+                    type="button"
+                    aria-haspopup="dialog"
+                    aria-expanded="false"
+                  >
+                    Choose date
+                  </button>
+                  <div
+                    class="date-popover"
+                    id="capture-to-popover"
+                    role="dialog"
+                    aria-label="Choose the end date"
+                    hidden
+                  ></div>
+                </div>
+              </div>
+            </div>
+            <section class="capture-step" aria-labelledby="capture-download-title">
+              <div>
+                <h2 id="capture-download-title">1. Download SEC filings</h2>
+                <p class="hint">Fetch Form 4 and 4/A filings from EDGAR and store their purchase records.</p>
+              </div>
+              <div class="field">
+                <label for="capture-docs">Documents / day</label>
+                <input
+                  class="input"
+                  id="capture-docs"
+                  name="max_documents_per_day"
+                  type="number"
+                  min="1"
+                  step="1"
+                  inputmode="numeric"
+                  required
+                />
+                <button class="btn primary" id="capture-start" type="submit" value="download" disabled>Download filings</button>
+              </div>
+            </section>
+            <section class="capture-step" aria-labelledby="capture-analysis-title">
+              <div>
+                <h2 id="capture-analysis-title">2. Analyze stored purchases</h2>
+                <p class="hint">Apply the current rules to the stored purchases to find candidates and generate new signals. You can rerun this step without downloading again.</p>
+              </div>
+              <div class="field">
+                <label class="check">
+                  <input id="capture-deliver" type="checkbox" />
+                  <span>
+                    <strong>Send new alerts to Telegram</strong>
+                    Off by default. Previously recorded signals are not sent again.
+                  </span>
+                </label>
+                <button class="btn primary" id="capture-analyze" type="submit" value="analysis" formnovalidate disabled>Run analysis</button>
+              </div>
+            </section>
+            <p class="form-error" id="capture-error" role="alert" hidden></p>
+          </form>
+        </div>
+        <div class="panel-body" id="capture-progress" hidden aria-live="polite">
+          <div class="progress-top">
+            <strong id="capture-state-label">Capture</strong>
+            <span class="badge" id="capture-task">Task API …</span>
+            <span class="progress-meta" id="capture-meta"></span>
+          </div>
+          <div class="progress-track" aria-hidden="true">
+            <div class="progress-fill" id="capture-bar"></div>
+          </div>
+          <ul class="totals" id="capture-totals"></ul>
+          <div class="toolbar" style="padding: 0 0 10px; border: 0">
+            <button class="btn primary" id="capture-resume" type="button" hidden>Resume</button>
+            <button class="btn danger" id="capture-cancel" type="button">Cancel</button>
+          </div>
+          <div class="table-wrap log-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Day</th>
+                  <th scope="col" data-download title="Total rows in the SEC daily index, all form types">
+                    Index rows
+                  </th>
+                  <th scope="col" data-download title="Form 4 / 4-A filings in the index">
+                    Form 4
+                  </th>
+                  <th scope="col" data-download title="Form 4 documents attempted within the daily limit">
+                    Documents
+                  </th>
+                  <th scope="col">Purchases</th>
+                  <th scope="col" data-analysis>Candidates</th>
+                  <th scope="col" data-analysis>Signals</th>
+                  <th scope="col">Time</th>
+                  <th scope="col">Outcome</th>
+                </tr>
+              </thead>
+              <tbody id="capture-days"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </template>
+
+    <template id="admin-evaluations">
       <div class="page-head">
         <h1>Evaluation dashboard</h1>
         <p>Compare signals and watchlist entries against SPY at 20, 40 and 60 trading days.</p>
         <nav class="review-links" aria-label="Evaluation dashboard sections">
           <a class="link" href="#review-rules">Current rules</a>
           <a class="link" href="#review-proposals">Proposals</a>
-          <a class="link" href="/admin#evaluations">Run evaluation</a>
         </nav>
       </div>
+      <section class="panel" id="evaluation-run" aria-labelledby="evaluation-run-title">
+        <div class="panel-head">
+          <div>
+            <h2 id="evaluation-run-title">Evaluation run</h2>
+            <p>Check for newly matured trading-day horizons.</p>
+          </div>
+          <button class="btn primary" id="eval-start" type="button" disabled>Run evaluation</button>
+        </div>
+        <div class="toolbar">
+          <span class="badge info" id="eval-state">Loading</span>
+          <span class="progress-meta eval-run" id="eval-run" role="status"></span>
+        </div>
+        <div class="toolbar error-text" id="eval-action-error" role="alert" hidden></div>
+      </section>
       <div class="review-layout">
         <section class="panel" id="review-results-panel" aria-labelledby="review-results-title">
           <div class="panel-head">
@@ -1971,27 +2011,11 @@
         });
 
         const $ = (id) => document.getElementById(id);
-        if (window.location.pathname === "/admin/evaluations") {
-          setupEvaluationReview();
-          return;
-        }
-        const sectionJump = $("admin-section-jump");
-        const sectionLinks = new Map();
-        for (const link of sectionJump.closest("nav").querySelectorAll("a")) {
-          sectionLinks.set(link.hash, link);
-          const option = el("option", "", link.textContent);
-          option.value = link.hash;
-          sectionJump.append(option);
-        }
-        sectionJump.addEventListener("change", () => {
-          const link = sectionLinks.get(sectionJump.value);
-          sectionJump.value = "";
-          if (!link) return;
-          const destination = $(link.hash.slice(1));
-          destination.tabIndex = -1;
-          destination.focus({ preventScroll: true });
-          link.click();
-        });
+        const page = location.pathname.split("/").pop();
+        $("admin-view").append($("admin-" + page).content.cloneNode(true));
+        const current = document.querySelector('.admin-pages a[href="/admin/' + page + '"]');
+        current.setAttribute("aria-current", "page");
+        document.title = current.textContent + " · Outsiders admin";
 
         const diagnosticsEl = $("diagnostics");
         const diagnosticsMeta = $("diagnostics-meta");
@@ -2001,9 +2025,9 @@
         const captureFrom = $("capture-from");
         const captureTo = $("capture-to");
         const captureDocs = $("capture-docs");
-        const captureForce = $("capture-force");
         const captureDeliver = $("capture-deliver");
-        const captureStart = $("capture-start");
+         const captureStart = $("capture-start");
+         const captureAnalyze = $("capture-analyze");
         const captureCancel = $("capture-cancel");
         const captureResume = $("capture-resume");
         const captureTask = $("capture-task");
@@ -2023,7 +2047,12 @@
         const messagesMeta = $("messages-meta");
         const messagesSearch = $("messages-search");
 
-        let overview = null;
+         let captureMockMode = null;
+         let captureEdgarConfigured = false;
+         let captureSubmitting = false;
+         let captureRequestStartedAt;
+        let captureFromPicker;
+        let captureToPicker;
         let captureTimer = null;
         let captureRunning = false;
         const PAGE_SIZE = 10;
@@ -2038,11 +2067,7 @@
         let messagePage = 0;
         let evalRows = [];
         let evalPage = 0;
-        let evalStatus = null;
-        let evalSubmitting = false;
-        let evalStatusRequest;
         let evalRowsRequest;
-        let evalTimer;
 
         function showError(message) {
           banner.textContent = message;
@@ -2340,24 +2365,6 @@
           return picker;
         }
 
-        document.addEventListener("click", () => closeAllDatePickers());
-        document.addEventListener("keydown", (event) => {
-          if (event.key === "Escape") closeAllDatePickers();
-        });
-
-        const captureFromPicker = setupDatePicker({
-          input: captureFrom,
-          trigger: $("capture-from-display"),
-          popover: $("capture-from-popover"),
-          maxToday: false,
-        });
-        const captureToPicker = setupDatePicker({
-          input: captureTo,
-          trigger: $("capture-to-display"),
-          popover: $("capture-to-popover"),
-          maxToday: true,
-        });
-
         function badge(text, kind) {
           return el("span", "badge " + (kind || "info"), text);
         }
@@ -2505,9 +2512,18 @@
             kvRow("Watchlist confidence", String(agent.watchlistMinConfidence ?? "—")),
           );
 
-          $("mode-text").textContent = data.mock_mode ? "Mock mode" : "Live";
-          $("mode-dot").className = "dot " + (data.mock_mode ? "mock" : "live");
+          renderMode(data.mock_mode);
+        }
 
+        function renderMode(mockMode) {
+          $("mode-text").textContent = mockMode ? "Mock mode" : "Live";
+          $("mode-dot").className = "dot " + (mockMode ? "mock" : "live");
+        }
+
+        function renderCaptureSettings(data) {
+          captureMockMode = data.mock_mode;
+          captureEdgarConfigured = Boolean(data.scheduler?.edgar_configured);
+          renderMode(captureMockMode);
           const maxLimit =
             data.thresholds && data.thresholds.capture_max_documents_per_day;
           const defaultLimit =
@@ -2516,29 +2532,22 @@
           if (defaultLimit && !captureDocs.value) {
             captureDocs.value = String(defaultLimit);
           }
-          if (data.mock_mode) {
-            captureFrom.disabled = true;
-            captureTo.disabled = true;
-            $("capture-from-display").disabled = true;
-            $("capture-to-display").disabled = true;
-            captureDocs.disabled = true;
-            captureForce.disabled = true;
-            captureDeliver.disabled = true;
-            captureStart.disabled = true;
-            captureError.hidden = false;
-            captureError.textContent =
-              "Capture is disabled in mock mode. Set MOCK_MODE=false and SEC_USER_AGENT for the real replay.";
-          } else {
-            captureFrom.disabled = false;
-            captureTo.disabled = false;
-            $("capture-from-display").disabled = false;
-            $("capture-to-display").disabled = false;
-            captureDocs.disabled = false;
-            captureForce.disabled = false;
-            captureDeliver.disabled = false;
-            captureStart.disabled = captureRunning;
-            captureError.hidden = true;
-          }
+          const availability = $("capture-availability");
+          availability.textContent = captureMockMode
+            ? "Historical operations are disabled in mock mode."
+            : captureEdgarConfigured ? "" : "Set SEC_USER_AGENT to enable downloads. Analysis can still use stored purchases.";
+          availability.hidden = !availability.textContent;
+          updateCaptureControls();
+        }
+
+        function updateCaptureControls() {
+          const locked = captureRunning || captureSubmitting || captureMockMode !== false;
+          $("capture-from-display").disabled = locked;
+          $("capture-to-display").disabled = locked;
+          captureDocs.disabled = locked || !captureEdgarConfigured;
+          captureDeliver.disabled = locked;
+          captureStart.disabled = locked || !captureEdgarConfigured;
+          captureAnalyze.disabled = locked;
         }
 
         function renderRecentPurchases(purchases) {
@@ -2567,7 +2576,10 @@
           body.replaceChildren();
           if (!state.rows.length) {
             const row = el("tr");
-            const cell = el("td", "empty", "No purchases stored: use the historical capture below.");
+            const cell = el("td", "empty", "No purchases stored yet.");
+            const operations = el("a", "link", "Download SEC filings");
+            operations.href = "/admin/operations";
+            cell.append(" ", operations);
             cell.colSpan = 5;
             row.append(cell);
             body.append(row);
@@ -2790,14 +2802,14 @@
           if (!job) return;
           const running = job.state === "running";
           captureRunning = running;
-          if (job.request) {
+          const mode = job.request?.mode ?? "replay";
+          if (job.request && job.started_at !== captureRequestStartedAt) {
+            captureRequestStartedAt = job.started_at;
             captureFromPicker.setValue(job.request.from);
             captureToPicker.setValue(job.request.to);
-            captureDocs.value = String(job.request.maxDocumentsPerDay);
-            captureForce.checked = Boolean(job.request.force);
-            captureDeliver.checked = Boolean(job.request.deliver);
+            if (mode !== "analysis") captureDocs.value = String(job.request.maxDocumentsPerDay);
           }
-          captureStart.disabled = running || (overview && overview.mock_mode);
+          updateCaptureControls();
           captureCancel.hidden = !running;
           const canResume =
             !running &&
@@ -2810,14 +2822,12 @@
           }
           captureProgress.hidden = false;
           renderCaptureTask(job.task);
-          const labels = {
-            running: "Capture running",
-            interrupted: "Capture interrupted",
-            completed: "Capture completed",
-            cancelled: "Capture cancelled",
-            failed: "Capture failed",
-          };
-          captureStateLabel.textContent = labels[job.state] || "Capture";
+          const operation = { download: "Download", analysis: "Analysis", replay: "Historical replay" }[mode];
+          captureStateLabel.textContent = operation + " " + job.state;
+          const showDownloads = mode !== "analysis";
+          const showAnalysis = mode !== "download";
+          for (const header of captureProgress.querySelectorAll("[data-download]")) header.hidden = !showDownloads;
+          for (const header of captureProgress.querySelectorAll("[data-analysis]")) header.hidden = !showAnalysis;
           const done = Number(job.completed_days || 0);
           const total = Number(job.total_days || 0);
           const percent = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
@@ -2840,11 +2850,14 @@
             0,
           );
           const values = [
-            ["Purchases", number.format(result ? result.totals.purchases : sumDays(job.days, "purchases"))],
-            ["Candidates", number.format(result ? result.totals.newCandidates : sumDays(job.days, "new_candidates"))],
-            ["Signals", number.format(result ? result.totals.newSignals : sumDays(job.days, "new_signals"))],
-            ["Delivered", number.format(result ? result.totals.delivered : sumDays(job.days, "delivered"))],
-            ["Errors", number.format(result ? result.totals.errors.length : job.days.filter((day) => day.error).length)],
+            [mode === "download" ? "Purchases added" : "Purchases analyzed",
+              number.format(result ? result.totals.purchases : sumDays(job.days, "purchases"))],
+            ...(!showAnalysis ? [] : [
+              ["Candidates", number.format(result ? result.totals.newCandidates : sumDays(job.days, "new_candidates"))],
+              ["Signals", number.format(result ? result.totals.newSignals : sumDays(job.days, "new_signals"))],
+              ["Delivered", number.format(result ? result.totals.delivered : sumDays(job.days, "delivered"))],
+            ]),
+            ["Days with errors", number.format(job.days.filter((day) => day.error).length)],
             ["Average time", fmtDuration(averageMs)],
             ["Max time", fmtDuration(maxMs)],
           ];
@@ -2863,7 +2876,7 @@
           if (!days.length) {
             const row = el("tr");
             const cell = el("td", "empty", running ? "Waiting for the first day…" : "No days recorded.");
-            cell.colSpan = 9;
+            cell.colSpan = 4 + (showDownloads ? 3 : 0) + (showAnalysis ? 2 : 0);
             row.append(cell);
             captureDays.append(row);
           } else {
@@ -2881,23 +2894,25 @@
                 errors.title = "Documents not downloaded after retries";
                 docCell.append(errors);
               }
-              row.append(
-                el("td", "mono", fmtDay(day.day)),
+              row.append(el("td", "mono", fmtDay(day.day)));
+              if (showDownloads) row.append(
                 el("td", "num", number.format(day.index_rows)),
                 el("td", "num", number.format(day.form4_filings)),
                 docCell,
-                el("td", "num", number.format(day.purchases)),
+              );
+              row.append(el("td", "num", number.format(day.purchases)));
+              if (showAnalysis) row.append(
                 el("td", "num", number.format(day.new_candidates)),
                 el("td", "num", number.format(day.new_signals)),
-                el("td", "num", fmtDuration(day.total_ms)),
               );
+              row.append(el("td", "num", fmtDuration(day.total_ms)));
               const outcome = el("td", "wrap");
               if (day.error) {
                 outcome.append(el("span", "error-text", day.error));
               } else if (day.skipped) {
                 outcome.append(badge("not sent", "skipped"));
               } else {
-                outcome.append(el("span", "", "ok"));
+                outcome.append(el("span", "", mode === "analysis" && day.purchases === 0 ? "No stored purchases" : "OK"));
               }
               row.append(outcome);
               captureDays.append(row);
@@ -2916,11 +2931,6 @@
         }
 
         function setupEvaluationReview() {
-          $("admin-view").replaceChildren($("evaluation-review").content.cloneNode(true));
-          document.title = "Evaluation dashboard · Outsiders";
-          $("admin-review-link").href = "/admin";
-          $("admin-review-link").textContent = "Operations console";
-
           const tabs = [...document.querySelectorAll(".review-tabs [role=tab]")];
           const horizonOf = (tab) => Number(tab.dataset.horizon);
           const initial = new URL(location.href).searchParams;
@@ -2996,8 +3006,7 @@
 
           function renderReport(data) {
             const { summary, evals, limit, mock_mode: mockMode } = data;
-            $("mode-text").textContent = mockMode ? "Mock mode" : "Live";
-            $("mode-dot").className = "dot " + (mockMode ? "mock" : "live");
+            renderMode(mockMode);
             $("review-avg-excess").textContent = formatReturn(summary.avgExcess, " pp");
             $("review-avg-return").textContent = formatReturn(summary.avgReturn, "%");
             const sampleText = number.format(summary.comparable) + " of " + number.format(summary.total) + " compared with SPY";
@@ -3147,7 +3156,11 @@
             offset += report.limit;
             void loadReport();
           });
-          $("refresh").addEventListener("click", () => { void loadReport(); });
+          const loadEvaluationStatus = setupEvaluationRun(() => { void loadReport(); });
+          $("refresh").addEventListener("click", () => {
+            void loadEvaluationStatus();
+            void loadReport();
+          });
           $("review-propose").addEventListener("click", async () => {
             const selected = selection().toString();
             proposing = selected;
@@ -3167,6 +3180,7 @@
             }
           });
           selectTab(tabs.find((tab) => horizonOf(tab) === horizon));
+          void loadEvaluationStatus();
         }
 
         function evaluationTicker(result) {
@@ -3258,111 +3272,107 @@
           }
         }
 
-        function updateEvaluationButton() {
+        function setupEvaluationRun(onComplete) {
+          let status;
+          let submitting = false;
+          let statusRequest;
+          let timer;
           const button = $("eval-start");
-          button.disabled = evalSubmitting || !evalStatus || Boolean(evalStatus.running);
-          button.textContent = evalSubmitting ? "Starting…" : "Run evaluation";
-          button.setAttribute("aria-busy", String(evalSubmitting));
-        }
-
-        function renderEvaluationStatus() {
           const state = $("eval-state");
           const details = $("eval-run");
-          const run = evalStatus.last_run;
-          let label = "Ready";
-          let tone = "info";
-          let text = "No evaluation run recorded since service start.";
-          if (evalStatus.running === "eval") {
-            label = "Running";
-            text = "Evaluating available trading horizons…";
-          } else if (run?.finished_at) {
-            label = run.error ? "Failed" : "Completed";
-            tone = run.error ? "critical" : "ok";
-            text = (run.error || number.format(run.evaluated) + " rows written") + " · " +
-              fmtDate(run.finished_at);
-          }
-          if (run) {
-            const source = { admin: "Admin", external: "External trigger", telegram: "Telegram", internal: "Internal" };
-            text += " · " + (source[run.reason] || run.reason) + " · Run " + run.run_id;
-          }
-          if (evalStatus.running === "poll") {
-            label = "Poll running";
-            tone = "warning";
-            text = "Evaluation can start after this poll finishes. " + text;
-          }
-          state.textContent = label;
-          state.className = "badge " + tone;
-          if (details.textContent !== text) details.textContent = text;
-          updateEvaluationButton();
-        }
-
-        async function loadEvaluationStatus() {
-          window.clearTimeout(evalTimer);
-          evalStatusRequest?.abort();
-          const request = new AbortController();
-          evalStatusRequest = request;
-          try {
-            const status = await api("/api/admin/evaluations", { signal: request.signal });
-            if (request.signal.aborted) return;
-            const finished = status.last_run?.finished_at;
-            const previous = evalStatus?.last_run;
-            evalStatus = status;
-            renderEvaluationStatus();
-            if (finished && (!previous?.finished_at || previous.run_id !== status.last_run.run_id)) {
-              void loadEvaluationRows();
-            }
-          } catch (error) {
-            if (request.signal.aborted) return;
-            $("eval-state").textContent = "Status unavailable";
-            $("eval-state").className = "badge warning";
-            $("eval-run").textContent = "Could not refresh run status: " + error.message;
-            evalStatus = null;
-            updateEvaluationButton();
-          } finally {
-            if (!request.signal.aborted) {
-              evalTimer = window.setTimeout(loadEvaluationStatus, evalStatus?.running ? 2500 : 15000);
-            }
-          }
-        }
-
-        $("eval-start").addEventListener("click", async () => {
           const error = $("eval-action-error");
-          error.hidden = true;
-          evalSubmitting = true;
-          updateEvaluationButton();
-          try {
-            await api("/api/admin/evaluations", {
-              method: "POST",
-              headers: { Accept: "application/json", "X-Outsiders-Action": "evaluate" },
-            });
-            evalPage = 0;
-          } catch (failure) {
-            error.textContent = failure.message;
-            error.hidden = false;
-          } finally {
-            await loadEvaluationStatus();
-            evalSubmitting = false;
-            updateEvaluationButton();
-          }
-        });
 
-        $("eval-prev").addEventListener("click", () => {
-          evalPage -= 1;
-          renderEvaluationRows();
-        });
-        $("eval-next").addEventListener("click", () => {
-          evalPage += 1;
-          renderEvaluationRows();
-        });
+          function updateButton() {
+            button.disabled = submitting || !status || Boolean(status.running);
+            button.textContent = submitting ? "Starting…" : "Run evaluation";
+            button.setAttribute("aria-busy", String(submitting));
+          }
+
+          function renderStatus() {
+            const run = status.last_run;
+            let label = "Ready";
+            let tone = "info";
+            let text = "No evaluation run recorded since service start.";
+            if (status.running === "eval") {
+              label = "Running";
+              text = "Evaluating available trading horizons…";
+            } else if (run?.finished_at) {
+              label = run.error ? "Failed" : "Completed";
+              tone = run.error ? "critical" : "ok";
+              text = (run.error || number.format(run.evaluated) + " rows written") + " · " +
+                fmtDate(run.finished_at);
+            }
+            if (run) {
+              const source = { admin: "Admin", external: "External trigger", telegram: "Telegram", internal: "Internal" };
+              text += " · " + (source[run.reason] || run.reason) + " · Run " + run.run_id;
+            }
+            if (status.running === "poll") {
+              label = "Poll running";
+              tone = "warning";
+              text = "Evaluation can start after this poll finishes. " + text;
+            }
+            state.textContent = label;
+            state.className = "badge " + tone;
+            if (details.textContent !== text) details.textContent = text;
+            updateButton();
+          }
+
+          async function loadStatus() {
+            window.clearTimeout(timer);
+            statusRequest?.abort();
+            const request = new AbortController();
+            statusRequest = request;
+            try {
+              const next = await api("/api/admin/evaluations", { signal: request.signal });
+              if (request.signal.aborted) return;
+              const previous = status?.last_run;
+              status = next;
+              renderStatus();
+              if (next.last_run?.finished_at && (!previous?.finished_at || previous.run_id !== next.last_run.run_id)) {
+                onComplete();
+              }
+            } catch (failure) {
+              if (request.signal.aborted) return;
+              state.textContent = "Status unavailable";
+              state.className = "badge warning";
+              details.textContent = "Could not refresh run status: " + failure.message;
+              status = null;
+              updateButton();
+            } finally {
+              if (!request.signal.aborted) {
+                timer = window.setTimeout(loadStatus, status?.running ? 2500 : 15000);
+              }
+            }
+          }
+
+          button.addEventListener("click", async () => {
+            error.hidden = true;
+            submitting = true;
+            updateButton();
+            try {
+              await api("/api/admin/evaluations", {
+                method: "POST",
+                headers: { Accept: "application/json", "X-Outsiders-Action": "evaluate" },
+              });
+            } catch (failure) {
+              error.textContent = failure.message;
+              error.hidden = false;
+            } finally {
+              await loadStatus();
+              submitting = false;
+              updateButton();
+            }
+          });
+          return loadStatus;
+        }
 
         async function loadOverview() {
           try {
             clearError();
-            overview = await api("/api/admin/overview");
+            const overview = await api("/api/admin/overview");
             renderDiagnostics(overview.diagnostics);
             renderPipeline(overview);
             if (!purchasesQuery) renderRecentPurchases(overview.recent_purchases);
-            renderCapture(overview.capture);
           } catch (error) {
             diagnosticsState.textContent = "Error";
             diagnosticsState.className = "badge critical";
@@ -3377,6 +3387,21 @@
             renderCapture(job);
           } catch (error) {
             showError("Capture unavailable: " + error.message);
+          }
+        }
+
+        async function refreshCapture() {
+          const button = $("refresh");
+          button.disabled = true;
+          clearError();
+          try {
+            const overview = await api("/api/admin/overview");
+            renderCaptureSettings(overview);
+            renderCapture(overview.capture);
+          } catch (error) {
+            showError("Capture unavailable: " + error.message);
+          } finally {
+            button.disabled = false;
           }
         }
 
@@ -3432,81 +3457,50 @@
           return load;
         }
 
-        const loadCandidates = bindListSearch(
-          "candidates", candidatesSearch, candidatesMeta, renderCandidates,
-          (error) => {
-            const row = el("tr");
-            const cell = el("td", "empty error-text", "Could not load candidates: " + error.message);
-            cell.colSpan = 7;
-            row.append(cell);
-            candidatesBody.replaceChildren(row);
-          },
-          () => { candidatePage = 0; },
-          candidateStatus,
-        );
-        const loadMessages = bindListSearch(
-          "messages", messagesSearch, messagesMeta, renderMessages,
-          (error) => messagesEl.replaceChildren(el("div", "empty error-text", "Could not load messages: " + error.message)),
-          () => { messagePage = 0; },
-        );
-
-        async function refreshAll() {
-          const button = $("refresh");
-          button.disabled = true;
-          button.setAttribute("aria-busy", "true");
-          button.textContent = "Refreshing…";
-          try {
-            await Promise.all([
-              loadOverview(), loadCandidates(), loadMessages(), loadEvaluationStatus(), loadEvaluationRows(),
-            ]);
-          } finally {
-            button.disabled = false;
-            button.removeAttribute("aria-busy");
-            button.textContent = "Refresh";
-          }
-        }
-
-        captureForm.addEventListener("submit", async (event) => {
+        async function startCapture(event) {
           event.preventDefault();
-          if (captureStart.disabled) return;
+          const button = event.submitter;
+          if (!button || button.disabled) return;
           if (!captureFrom.value || !captureTo.value) {
             captureError.hidden = false;
             captureError.textContent = "Choose the start date and the end date.";
             return;
           }
-          captureStart.disabled = true;
-          captureStart.setAttribute("aria-busy", "true");
-          captureStart.textContent = "Starting…";
+          const mode = button.value;
+          const label = button.textContent;
+          captureSubmitting = true;
+          updateCaptureControls();
+          button.setAttribute("aria-busy", "true");
+          button.textContent = "Starting…";
           captureError.hidden = true;
           try {
             const body = {
+              mode,
               from: captureFrom.value,
               to: captureTo.value,
-              max_documents_per_day: Number(captureDocs.value),
-              force: captureForce.checked,
-              deliver: captureDeliver.checked,
+              ...(mode === "download"
+                ? { max_documents_per_day: Number(captureDocs.value) }
+                : { deliver: captureDeliver.checked }),
             };
-            const response = await fetch("/api/admin/capture", {
+            const payload = await api("/api/admin/capture", {
               method: "POST",
               headers: { "Content-Type": "application/json", Accept: "application/json" },
               body: JSON.stringify(body),
             });
-            const payload = await response.json().catch(() => null);
-            if (!response.ok) {
-              throw new Error((payload && (payload.detail || payload.error)) || "HTTP " + response.status);
-            }
+            if (mode === "analysis") captureDeliver.checked = false;
             renderCapture(payload);
           } catch (error) {
             captureError.hidden = false;
-            captureError.textContent = "Could not start the capture: " + error.message;
+            captureError.textContent = "Could not start " + mode + ": " + error.message;
           } finally {
-            captureStart.removeAttribute("aria-busy");
-            captureStart.textContent = "Start capture";
-            captureStart.disabled = captureRunning || Boolean(overview && overview.mock_mode);
+            button.removeAttribute("aria-busy");
+            button.textContent = label;
+            captureSubmitting = false;
+            updateCaptureControls();
           }
-        });
+        }
 
-        captureCancel.addEventListener("click", async () => {
+        async function cancelCapture() {
           captureCancel.disabled = true;
           try {
             renderCapture(await api("/api/admin/capture/cancel", { method: "POST" }));
@@ -3515,9 +3509,9 @@
           } finally {
             captureCancel.disabled = false;
           }
-        });
+        }
 
-        captureResume.addEventListener("click", async () => {
+        async function resumeCapture() {
           captureResume.disabled = true;
           captureResume.setAttribute("aria-busy", "true");
           captureResume.textContent = "Resuming…";
@@ -3530,82 +3524,160 @@
             captureResume.textContent = "Resume";
             captureResume.disabled = false;
           }
-        });
+        }
 
-        $("purchases-search").addEventListener("input", (event) => {
-          const value = event.target.value;
-          $("purchases-clear").hidden = value.length === 0;
-          purchasesQuery = value.trim();
-          if (purchasesSearchTimer) window.clearTimeout(purchasesSearchTimer);
-          if (!value.trim()) {
-            purchasesRequestId += 1;
-            $("purchases-search-status").textContent = "";
+        function setupCapture() {
+          captureFromPicker = setupDatePicker({
+            input: captureFrom,
+            trigger: $("capture-from-display"),
+            popover: $("capture-from-popover"),
+            maxToday: false,
+          });
+          captureToPicker = setupDatePicker({
+            input: captureTo,
+            trigger: $("capture-to-display"),
+            popover: $("capture-to-popover"),
+            maxToday: true,
+          });
+          captureFromPicker.setValue(daysAgoIso(14));
+          captureToPicker.setValue(todayIso());
+          document.addEventListener("click", () => closeAllDatePickers());
+          document.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") closeAllDatePickers();
+          });
+          captureForm.addEventListener("submit", startCapture);
+          captureCancel.addEventListener("click", cancelCapture);
+          captureResume.addEventListener("click", resumeCapture);
+          $("refresh").addEventListener("click", refreshCapture);
+          void refreshCapture();
+          window.setInterval(() => {
+            if (!captureTimer) void loadCapture();
+          }, 15000);
+        }
+
+        function setupInfo() {
+          const sectionJump = $("admin-section-jump");
+          const sectionLinks = new Map();
+          for (const link of sectionJump.closest("nav").querySelectorAll("a")) {
+            sectionLinks.set(link.hash, link);
+            const option = el("option", "", link.textContent);
+            option.value = link.hash;
+            sectionJump.append(option);
           }
-          purchasesSearchTimer = window.setTimeout(() => {
+          sectionJump.addEventListener("change", () => {
+            const link = sectionLinks.get(sectionJump.value);
+            sectionJump.value = "";
+            if (!link) return;
+            const destination = $(link.hash.slice(1));
+            destination.tabIndex = -1;
+            destination.focus({ preventScroll: true });
+            link.click();
+          });
+
+          const loadCandidates = bindListSearch(
+            "candidates", candidatesSearch, candidatesMeta, renderCandidates,
+            (error) => {
+              const row = el("tr");
+              const cell = el("td", "empty error-text", "Could not load candidates: " + error.message);
+              cell.colSpan = 7;
+              row.append(cell);
+              candidatesBody.replaceChildren(row);
+            },
+            () => { candidatePage = 0; },
+            candidateStatus,
+          );
+          const loadMessages = bindListSearch(
+            "messages", messagesSearch, messagesMeta, renderMessages,
+            (error) => messagesEl.replaceChildren(el("div", "empty error-text", "Could not load messages: " + error.message)),
+            () => { messagePage = 0; },
+          );
+
+          async function refresh() {
+            const button = $("refresh");
+            button.disabled = true;
+            button.setAttribute("aria-busy", "true");
+            button.textContent = "Refreshing…";
+            try {
+              await Promise.all([loadOverview(), loadCandidates(), loadMessages(), loadEvaluationRows()]);
+            } finally {
+              button.disabled = false;
+              button.removeAttribute("aria-busy");
+              button.textContent = "Refresh";
+            }
+          }
+
+          $("purchases-search").addEventListener("input", (event) => {
+            const value = event.target.value;
+            $("purchases-clear").hidden = value.length === 0;
+            purchasesQuery = value.trim();
+            if (purchasesSearchTimer) window.clearTimeout(purchasesSearchTimer);
+            if (!value.trim()) {
+              purchasesRequestId += 1;
+              $("purchases-search-status").textContent = "";
+            }
+            purchasesSearchTimer = window.setTimeout(() => {
+              purchasesSearchTimer = null;
+              void loadPurchases(value);
+            }, 250);
+          });
+
+          $("purchases-clear").addEventListener("click", () => {
+            const input = $("purchases-search");
+            input.value = "";
+            $("purchases-clear").hidden = true;
+            if (purchasesSearchTimer) window.clearTimeout(purchasesSearchTimer);
             purchasesSearchTimer = null;
-            void loadPurchases(value);
-          }, 250);
-        });
+            purchasesQuery = "";
+            void loadPurchases("");
+            input.focus();
+          });
 
-        $("purchases-clear").addEventListener("click", () => {
-          const input = $("purchases-search");
-          input.value = "";
-          $("purchases-clear").hidden = true;
-          if (purchasesSearchTimer) window.clearTimeout(purchasesSearchTimer);
-          purchasesSearchTimer = null;
-          purchasesQuery = "";
-          void loadPurchases("");
-          input.focus();
-        });
+          $("purchases-prev").addEventListener("click", () => {
+            purchasePage -= 1;
+            renderPurchasesPage();
+          });
+          $("purchases-next").addEventListener("click", () => {
+            purchasePage += 1;
+            renderPurchasesPage();
+          });
+          $("candidates-prev").addEventListener("click", () => {
+            candidatePage -= 1;
+            renderCandidatesPage();
+          });
+          $("candidates-next").addEventListener("click", () => {
+            candidatePage += 1;
+            renderCandidatesPage();
+          });
+          $("messages-prev").addEventListener("click", () => {
+            messagePage -= 1;
+            renderMessagesPage();
+          });
+          $("messages-next").addEventListener("click", () => {
+            messagePage += 1;
+            renderMessagesPage();
+          });
+          $("eval-prev").addEventListener("click", () => {
+            evalPage -= 1;
+            renderEvaluationRows();
+          });
+          $("eval-next").addEventListener("click", () => {
+            evalPage += 1;
+            renderEvaluationRows();
+          });
 
-        $("purchases-prev").addEventListener("click", () => {
-          purchasePage -= 1;
-          renderPurchasesPage();
-        });
+          $("refresh").addEventListener("click", refresh);
+          void refresh();
+          window.setInterval(loadOverview, 15000);
+          window.setInterval(() => {
+            void loadCandidates();
+            void loadMessages();
+            void loadEvaluationRows();
+          }, 30000);
+        }
 
-        $("purchases-next").addEventListener("click", () => {
-          purchasePage += 1;
-          renderPurchasesPage();
-        });
-
-        $("candidates-prev").addEventListener("click", () => {
-          candidatePage -= 1;
-          renderCandidatesPage();
-        });
-
-        $("candidates-next").addEventListener("click", () => {
-          candidatePage += 1;
-          renderCandidatesPage();
-        });
-
-        $("messages-prev").addEventListener("click", () => {
-          messagePage -= 1;
-          renderMessagesPage();
-        });
-
-        $("messages-next").addEventListener("click", () => {
-          messagePage += 1;
-          renderMessagesPage();
-        });
-
-        $("refresh").addEventListener("click", () => {
-          void refreshAll();
-        });
-
-        captureFromPicker.setValue(daysAgoIso(14));
-        captureToPicker.setValue(todayIso());
-
-        void refreshAll().then(() => {
-          void loadCapture();
-        });
-        window.setInterval(() => {
-          void loadOverview();
-          void loadCapture();
-        }, 15000);
-        window.setInterval(() => {
-          void loadCandidates();
-          void loadMessages();
-        }, 30000);
+        if (page === "operations") setupCapture();
+        else if (page === "evaluations") setupEvaluationReview();
+        else setupInfo();
       })();
     </script>
   </body>

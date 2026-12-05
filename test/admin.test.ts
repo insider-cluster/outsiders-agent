@@ -56,9 +56,16 @@ test("admin surface requires HTTP Basic credentials", async () => {
     });
     assert.equal(wrong.status, 401);
 
-    const page = await app.request("/admin", { headers: { Authorization: AUTH } });
-    assert.equal(page.status, 200);
-    assert.match(await page.text(), /Operations console/);
+    const redirect = await app.request("/admin", { headers: { Authorization: AUTH } });
+    assert.equal(redirect.status, 302);
+    assert.equal(redirect.headers.get("location"), "/admin/info");
+
+    for (const path of ["/admin/info", "/admin/evaluations", "/admin/operations"]) {
+      assert.equal((await app.request(path)).status, 401, path);
+      const page = await app.request(path, { headers: { Authorization: AUTH } });
+      assert.equal(page.status, 200, path);
+      assert.match(await page.text(), /Operations console/);
+    }
   } finally {
     db.close();
   }

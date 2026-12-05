@@ -12,6 +12,7 @@ import { AgentLoop } from "../src/agent/loop.ts";
 import { parseForm4 } from "../src/edgar/form4.ts";
 import type { SecClient } from "../src/edgar/client.ts";
 import type { Purchase } from "../src/rules/types.ts";
+import { makeSignal } from "./helpers.ts";
 
 function purchase(accession: string, day: string): Purchase {
   const xml = readFileSync(new URL("./fixtures/purchase.xml", import.meta.url), "utf8");
@@ -43,6 +44,11 @@ function setup() {
   const db = new OutsidersDb(":memory:");
   const bus = new SignalBus();
   const connectors = createConnectors({ config, db, logger });
+  const delivered: string[] = [];
+  connectors.telegram.deliver = async (event) => {
+    delivered.push(event.event_id);
+    return { ok: true, status: "sent", chunks: 1, sent: 1, messageIds: ["1"] };
+  };
   const llm = createLlm(config, logger);
   const calls: string[] = [];
   const fakeEdgar = {
@@ -72,8 +78,49 @@ function setup() {
     },
   } as unknown as SecClient;
   const loop = new AgentLoop({ config, db, connectors, llm, bus, logger, edgar: fakeEdgar });
-  return { loop, db, calls };
+  return { loop, db, calls, delivered };
 }
+
+test("download only stores purchases; analysis processes the selected filing dates without SEC", async () => {
+  const { loop, db, calls, delivered } = setup();
+  const range = { from: "2026-11-20", to: "2026-11-21", maxDocumentsPerDay: 10 };
+  try {
+    const download = await loop.runBackfill({ ...range, mode: "download", deliver: true });
+    assert.equal(download.totals.purchases, 2);
+    assert.equal(db.stats().purchases, 2);
+    assert.equal(db.stats().candidates, 0);
+    assert.equal(db.stats().signals, 0);
+    assert.equal(db.stats().seenFilings, 0);
+    assert.deepEqual(delivered, []);
+
+    // Analysis also works for purchases the live poller already marked as seen.
+    db.markSeenFilings([{ accession: "acc-2026-11-20", formType: "4", filed: "2026-11-20" }]);
+    const unrelated = makeSignal({ ticker: "OTHER" });
+    db.insertCandidate({
+      event: unrelated, status: "pending", filed: "2026-11-19",
+      baseScore: 90, weightedScore: 90, reasonCodes: [],
+    });
+    const analysis = await loop.runBackfill({ ...range, mode: "analysis", deliver: true });
+    assert.equal(analysis.totals.purchases, 2);
+    assert.equal(analysis.totals.newCandidates, 1);
+    assert.equal(analysis.totals.newSignals, 1);
+    assert.equal(analysis.totals.delivered, 1);
+    assert.equal(db.getCandidate(unrelated.event_id)?.status, "pending");
+    assert.deepEqual(calls, ["2026-11-20", "2026-11-21"]);
+
+    const rerun = await loop.runBackfill({ ...range, mode: "analysis", deliver: true });
+    assert.equal(rerun.totals.purchases, 2);
+    assert.equal(rerun.totals.newSignals, 0);
+    assert.deepEqual(calls, ["2026-11-20", "2026-11-21"]);
+    assert.equal(delivered.length, 1);
+
+    const repeatDownload = await loop.runBackfill({ ...range, mode: "download" });
+    assert.equal(repeatDownload.totals.purchases, 0);
+    assert.equal(db.stats().purchases, 2);
+  } finally {
+    db.close();
+  }
+});
 
 test("backfill replays an inclusive date range without sending Telegram", async () => {
   const { loop, db, calls } = setup();
