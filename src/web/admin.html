@@ -771,20 +771,10 @@
         text-underline-offset: 2px;
       }
 
+      .evaluation-table .mobile-cell-label { display: none; }
+
       .eval-run {
         overflow-wrap: anywhere;
-      }
-
-      @media (max-width: 460px) {
-        #evaluations .panel-head { flex-wrap: wrap; }
-        .evaluation-table table { table-layout: fixed; }
-        .evaluation-table :is(th, td) { padding-inline: 7px; }
-        .evaluation-table th { font-size: 11px; letter-spacing: 0.04em; }
-        .evaluation-table :is(th:nth-child(1), th:nth-child(2), th:nth-child(4)) { width: 60px; }
-        .evaluation-table th:nth-child(3) { width: 70px; }
-        .evaluation-table th:nth-child(5) { width: 82px; }
-        .evaluation-table th:nth-child(1) { width: 90px; }
-        .evaluation-table .mono { overflow-wrap: anywhere; }
       }
 
       table {
@@ -1185,8 +1175,63 @@
         }
 
         .topbar {
-          align-items: flex-start;
+          position: relative;
+          align-items: stretch;
           flex-direction: column;
+          gap: 8px;
+          padding: 4px 0 10px;
+        }
+
+        .topbar .brand {
+          min-height: 44px;
+          padding-right: 104px;
+        }
+
+        .topbar .brand-sub { letter-spacing: 0.07em; }
+
+        .top-actions {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 6px;
+        }
+
+        .top-actions .pill {
+          position: absolute;
+          top: 10px;
+          right: 0;
+        }
+
+        .top-actions .link {
+          display: grid;
+          place-items: center;
+          min-height: 44px;
+          padding: 4px;
+          text-align: center;
+          line-height: 1.25;
+        }
+
+        .top-link-arrow { display: none; }
+
+        .top-actions .btn,
+        .review-layout :is(button, select),
+        #evaluations :is(button, select) {
+          min-height: 44px;
+        }
+
+        .page-head {
+          padding: 20px 0 14px;
+        }
+
+        .panel-head {
+          flex-wrap: wrap;
+          gap: 8px;
+          padding: 14px 16px 12px;
+        }
+
+        .panel-body,
+        .toolbar,
+        .diag-item {
+          padding-inline: 16px;
         }
 
         h1 {
@@ -1247,6 +1292,7 @@
       .admin-section-nav a { flex: 0 0 auto; white-space: nowrap; text-decoration: none; }
       .admin-section-nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       .admin-section-nav ~ .layout :is(h2[id], #evaluations) { scroll-margin-top: 76px; }
+      .admin-section-jump { display: none; }
 
       .review-tabs {
         display: flex;
@@ -1298,12 +1344,106 @@
         }
       }
 
-      @media (max-width: 540px) {
-        .review-layout .panel-head { flex-wrap: wrap; }
-        .review-tabs { flex-wrap: wrap; }
-        #review-table th { font-size: 11px; }
-        #review-table th:nth-child(4) { width: 86px; }
-        #review-table th:nth-child(5) { width: 86px; }
+      @media (max-width: 720px) {
+        .admin-section-nav {
+          margin: 4px 0 8px;
+          padding: 6px 2px;
+          overflow: visible;
+        }
+
+        .admin-section-nav a { display: none; }
+        .admin-section-jump {
+          display: block;
+          width: 100%;
+          min-height: 44px;
+          font-size: 16px;
+        }
+
+        .review-links { gap: 0 14px; margin-top: 6px; }
+        .review-links a { display: inline-flex; align-items: center; min-height: 44px; }
+        .review-tabs { width: 100%; }
+        .review-tabs button { flex: 1; }
+        .review-cohort { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+        .review-cohort select { width: 100%; min-width: 0; font-size: 16px; }
+        .review-metric {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          align-items: start;
+          gap: 8px 12px;
+          padding: 14px 16px;
+        }
+        .review-metric strong { font-size: 25px; overflow-wrap: anywhere; }
+        .review-metric .review-row-count { grid-column: 1 / -1; }
+
+        .evaluation-table { padding: 0; overflow: visible; }
+        .evaluation-table :is(table, tbody) { display: block; min-width: 0; }
+
+        .evaluation-table thead {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+        }
+
+        .evaluation-table tbody tr {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 8px 12px;
+          padding: 12px 16px;
+          border-bottom: 1px solid var(--line);
+        }
+
+        .evaluation-table tbody tr:last-child { border-bottom: 0; }
+
+        .evaluation-table td {
+          padding: 0;
+          border: 0;
+          overflow-wrap: anywhere;
+        }
+
+        .evaluation-table td[colspan],
+        #review-table td:first-child { grid-column: 1 / -1; }
+        .overview-evaluations td:first-child:not([colspan]),
+        .overview-evaluations td:last-child:not([colspan]) { grid-column: span 2; }
+
+        .evaluation-table td:first-child:not([colspan]) {
+          display: flex;
+          align-items: flex-start;
+          flex-wrap: wrap;
+          gap: 4px 8px;
+        }
+
+        .evaluation-table .mobile-cell-label {
+          display: block;
+          color: var(--muted);
+          font-size: 12px;
+          font-weight: 500;
+        }
+
+        .evaluation-table .eval-number {
+          text-align: left;
+          white-space: normal;
+          font-size: 14px;
+          font-weight: 600;
+        }
+
+        .evaluation-table a.eval-note { display: inline-flex; min-height: 44px; align-items: center; }
+
+        #review-table tbody tr { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+        #review-table .eval-number { grid-column: span 2; }
+        #review-table td:nth-child(5),
+        #review-table td:nth-child(6) { grid-column: span 3; }
+        #review-table .eval-recorded {
+          display: grid;
+          grid-column: 1 / -1;
+          grid-template-columns: minmax(0, 1fr) auto;
+          align-items: center;
+          column-gap: 8px;
+        }
+        #review-table .eval-recorded .mobile-cell-label { grid-area: 1 / 1; }
+        #review-table .eval-recorded .eval-note { grid-area: 1 / 2 / span 2; }
+        #review-table .eval-recorded .evaluation-cell-value { grid-area: 2 / 1; }
       }
     </style>
   </head>
@@ -1318,7 +1458,7 @@
           </span>
         </a>
         <nav class="top-actions" aria-label="Actions">
-          <a class="link" href="/">Public status ↗</a>
+          <a class="link" href="/">Public status<span class="top-link-arrow" aria-hidden="true"> ↗</span></a>
           <a class="link" id="admin-review-link" href="/admin/evaluations">Evaluations</a>
           <span class="pill" id="mode-pill">
             <span class="dot" id="mode-dot"></span>
@@ -1330,6 +1470,9 @@
 
       <div id="admin-view">
       <nav class="admin-section-nav" aria-label="Jump to an operations section">
+        <select class="input admin-section-jump" id="admin-section-jump" aria-label="Jump to an operations section">
+          <option value="" selected disabled>Jump to section…</option>
+        </select>
         <a class="btn ghost" href="#diagnostics-title">Diagnostics</a>
         <a class="btn ghost" href="#evaluations">Return evaluations</a>
         <a class="btn ghost" href="#purchases-title">Purchases</a>
@@ -1373,10 +1516,10 @@
               <span class="progress-meta eval-run" id="eval-run" role="status"></span>
             </div>
             <div class="toolbar error-text" id="eval-action-error" role="alert" hidden></div>
-            <div class="table-wrap evaluation-table" role="region" aria-label="Evaluation details" tabindex="0">
-              <table aria-label="Recent evaluation rows">
-                <thead>
-                  <tr>
+            <div class="table-wrap evaluation-table overview-evaluations" role="region" aria-label="Evaluation details" tabindex="0">
+              <table role="table" aria-label="Recent evaluation rows">
+                <thead role="rowgroup">
+                  <tr role="row">
                     <th scope="col">Ticker</th>
                     <th scope="col">Horizon</th>
                     <th scope="col" class="eval-number">Return</th>
@@ -1386,8 +1529,8 @@
                     <th scope="col">Evaluated</th>
                   </tr>
                 </thead>
-                <tbody id="eval-body">
-                  <tr><td colspan="7" class="empty">Loading results…</td></tr>
+                <tbody id="eval-body" role="rowgroup">
+                  <tr role="row"><td role="cell" colspan="7" class="empty">Loading results…</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1711,8 +1854,8 @@
         <p>Compare signals and watchlist entries against SPY at 20, 40 and 60 trading days.</p>
         <nav class="review-links" aria-label="Evaluation dashboard sections">
           <a class="link" href="#review-rules">Current rules</a>
-          <a class="link" href="#review-proposals">Rule proposals</a>
-          <a class="link" href="/admin#evaluations">Run an evaluation</a>
+          <a class="link" href="#review-proposals">Proposals</a>
+          <a class="link" href="/admin#evaluations">Run evaluation</a>
         </nav>
       </div>
       <div class="review-layout">
@@ -1750,9 +1893,9 @@
             </div>
             <p class="panel-body status-line" role="status" id="review-result-status">Loading saved evaluations…</p>
             <div class="table-wrap evaluation-table" id="review-table" role="region" aria-label="Saved returns and price sources" tabindex="0" hidden>
-              <table aria-label="Saved evaluations for the selected horizon">
-                <thead>
-                  <tr>
+              <table role="table" aria-label="Saved evaluations for the selected horizon">
+                <thead role="rowgroup">
+                  <tr role="row">
                     <th scope="col">Ticker</th>
                     <th scope="col" class="eval-number">Return</th>
                     <th scope="col" class="eval-number">SPY</th>
@@ -1762,7 +1905,7 @@
                     <th scope="col">Evaluated</th>
                   </tr>
                 </thead>
-                <tbody id="review-eval-rows"></tbody>
+                <tbody id="review-eval-rows" role="rowgroup"></tbody>
               </table>
             </div>
             <nav class="pager" id="review-pages" aria-label="Saved evaluation pages" hidden>
@@ -1832,6 +1975,24 @@
           setupEvaluationReview();
           return;
         }
+        const sectionJump = $("admin-section-jump");
+        const sectionLinks = new Map();
+        for (const link of sectionJump.closest("nav").querySelectorAll("a")) {
+          sectionLinks.set(link.hash, link);
+          const option = el("option", "", link.textContent);
+          option.value = link.hash;
+          sectionJump.append(option);
+        }
+        sectionJump.addEventListener("change", () => {
+          const link = sectionLinks.get(sectionJump.value);
+          sectionJump.value = "";
+          if (!link) return;
+          const destination = $(link.hash.slice(1));
+          destination.tabIndex = -1;
+          destination.focus({ preventScroll: true });
+          link.click();
+        });
+
         const diagnosticsEl = $("diagnostics");
         const diagnosticsMeta = $("diagnostics-meta");
         const diagnosticsState = $("diagnostics-state");
@@ -2851,15 +3012,16 @@
             $("review-table").hidden = !evals.length;
             $("review-eval-rows").replaceChildren(...evals.map((row) => {
               const tr = el("tr");
-              const evaluated = el("td", "", fmtDate(row.evaluatedAt));
+              tr.setAttribute("role", "row");
+              const evaluated = evaluationCell("Evaluated", fmtDate(row.evaluatedAt), "eval-recorded");
               evaluated.append(evaluationSource(row));
               tr.append(
                 evaluationTicker(row),
-                el("td", "eval-number", formatReturn(row.returnPct, "%")),
-                el("td", "eval-number", formatReturn(row.spyReturnPct, "%")),
-                el("td", "eval-number", formatReturn(row.excessPct, "")),
-                el("td", "", fmtDay(row.filingDate)),
-                el("td", "", fmtDay(row.entryDate)),
+                evaluationCell("Return", formatReturn(row.returnPct, "%"), "eval-number"),
+                evaluationCell("SPY", formatReturn(row.spyReturnPct, "%"), "eval-number"),
+                evaluationCell("vs SPY (pp)", formatReturn(row.excessPct, ""), "eval-number"),
+                evaluationCell("Filing date", fmtDay(row.filingDate)),
+                evaluationCell("Entry date", fmtDay(row.entryDate)),
                 evaluated,
               );
               return tr;
@@ -3009,6 +3171,7 @@
 
         function evaluationTicker(result) {
           const ticker = el("td");
+          ticker.setAttribute("role", "cell");
           ticker.append(el("span", "mono", result.ticker));
           const status = {
             alert: ["Signal", "ok"],
@@ -3018,6 +3181,15 @@
           note.append(badge(...status));
           ticker.append(note);
           return ticker;
+        }
+
+        function evaluationCell(label, value, className = "") {
+          const cell = el("td", className);
+          cell.setAttribute("role", "cell");
+          const caption = el("span", "mobile-cell-label", label);
+          caption.setAttribute("aria-hidden", "true");
+          cell.append(caption, el("span", "evaluation-cell-value", value));
+          return cell;
         }
 
         function evaluationSource(result) {
@@ -3033,6 +3205,8 @@
         function showEvaluationRowsMessage(message, tone = "") {
           const row = el("tr");
           const cell = el("td", ("empty " + tone).trim(), message);
+          row.setAttribute("role", "row");
+          cell.setAttribute("role", "cell");
           cell.colSpan = 7;
           row.append(cell);
           $("eval-body").replaceChildren(row);
@@ -3048,16 +3222,17 @@
           evalPage = page.page;
           $("eval-body").replaceChildren(...page.rows.map((result) => {
             const row = el("tr");
-            const evaluated = el("td", "", fmtDate(result.evaluatedAt));
+            row.setAttribute("role", "row");
+            const evaluated = evaluationCell("Evaluated", fmtDate(result.evaluatedAt));
             evaluated.append(evaluationSource(result));
             const formatReturn = (value, unit) => value == null ? "—" : returns.format(value * 100) + unit;
             row.append(
               evaluationTicker(result),
-              el("td", "", result.horizon + "d"),
-              el("td", "eval-number", formatReturn(result.returnPct, "%")),
-              el("td", "eval-number", formatReturn(result.spyReturnPct, "%")),
-              el("td", "eval-number", formatReturn(result.excessPct, "")),
-              el("td", "", fmtDay(result.entryDate)),
+              evaluationCell("Horizon", result.horizon + "d"),
+              evaluationCell("Return", formatReturn(result.returnPct, "%"), "eval-number"),
+              evaluationCell("SPY", formatReturn(result.spyReturnPct, "%"), "eval-number"),
+              evaluationCell("vs SPY (pp)", formatReturn(result.excessPct, ""), "eval-number"),
+              evaluationCell("Entry date", fmtDay(result.entryDate)),
               evaluated,
             );
             return row;

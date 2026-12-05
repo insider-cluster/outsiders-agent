@@ -58,9 +58,13 @@ test("formatEvent escapes HTML and includes the SEC link and disclaimer", () => 
   assert.ok(text.includes(DISCLAIMER));
 });
 
-test("formatEvent includes the trade date from the event", () => {
-  const text = formatEvent(signal({ trade_date: "2026-11-19" }));
-  assert.ok(text.includes("Trade date: 11/19/2026"));
+test("formatEvent leads with the signal title and lists the two dates separately", () => {
+  const text = formatEvent(signal({
+    trade_date: "2026-12-03",
+    filing_date: "2026-12-06T23:30:00-05:00",
+  }));
+  assert.ok(text.startsWith("<b>$ACMR · Acme Corporation</b>\nBUYING CLUSTER · <b>HIGH</b>"));
+  assert.ok(text.includes("Trade date: 03 Dec 2026\nFiling date: 06 Dec 2026"));
 });
 
 test("formatEvent falls back to the latest member trade date", () => {
@@ -86,7 +90,8 @@ test("formatEvent falls back to the latest member trade date", () => {
       ],
     }),
   );
-  assert.ok(text.includes("Trade date: 11/20/2026"));
+  assert.ok(text.includes("Trade date: 20 Nov 2026"));
+  assert.ok(!text.includes("Filing date:"));
 });
 
 test("splitMessage keeps every chunk under the Telegram limit", () => {

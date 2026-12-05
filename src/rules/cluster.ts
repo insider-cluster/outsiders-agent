@@ -47,11 +47,20 @@ export function money(value: number, currency = "USD"): string {
   return `${symbol}${text}`.trim();
 }
 
+const alertDateFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
 export function shortDate(value: string | null | undefined): string {
   if (!value) return "";
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
-  if (!match) return value;
-  return `${match[2]}/${match[3]}/${match[1]}`;
+  const day = /^\d{4}-\d{2}-\d{2}/.exec(value)?.[0];
+  if (!day) return value;
+  const date = new Date(`${day}T00:00:00Z`);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== day) return value;
+  return alertDateFormat.format(date);
 }
 
 function percent(value: number): string {

@@ -41,14 +41,17 @@ export function formatEvent(event: SignalEvent): string {
   const label = event.kind.startsWith("cluster") ? "BUYING CLUSTER" : "SIGNIFICANT PURCHASE";
   const total = money(event.total_value, event.currency);
   const header =
-    `<b>${escapeHtml(label)} · ${escapeHtml(title)}</b>\n` +
-    `<b>${escapeHtml(priority)}</b> · ${event.insider_count} insider` +
+    `<b>${escapeHtml(title)}</b>\n` +
+    `${escapeHtml(label)} · <b>${escapeHtml(priority)}</b> · ${event.insider_count} insider` +
     `${event.insider_count === 1 ? "" : "s"} · ${escapeHtml(total)}` +
     (event.window_days ? ` · ${event.window_days} days` : "");
   const tradeDate = latestTradeDate(event);
   const tradeLine = tradeDate ? `\nTrade date: ${escapeHtml(shortDate(tradeDate))}` : "";
+  const filingLine = event.filing_date
+    ? `\nFiling date: ${escapeHtml(shortDate(event.filing_date))}`
+    : "";
 
-  const parts: string[] = [header + tradeLine, "", escapeHtml(event.summary.trim())];
+  const parts: string[] = [header + tradeLine + filingLine, "", escapeHtml(event.summary.trim())];
   if (event.explanation) {
     parts.push("", `<i>${escapeHtml(event.explanation.trim())}</i>`);
   }
