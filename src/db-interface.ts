@@ -40,8 +40,19 @@ export interface EvalFilters {
   cohort?: EvalCohort;
 }
 
+export interface SignalFilters {
+  ticker?: string;
+  kind?: string;
+  query?: string;
+  status?: "alert" | "watchlist";
+  generatedFrom?: string;
+  generatedBefore?: string;
+  order?: "newest" | "oldest";
+}
+
 export interface AgentDb {
   insertPurchases(purchases: readonly Purchase[]): Awaitable<number>;
+  purchasesFiledOn(day: string): Awaitable<Purchase[]>;
   allPurchasesForIssuer(issuerCik: string): Awaitable<Purchase[]>;
   purchasesForOwner(ownerCik: string, issuerCik: string): Awaitable<Purchase[]>;
   recentPurchases(limit?: number): Awaitable<Purchase[]>;
@@ -52,11 +63,10 @@ export interface AgentDb {
     synthetic?: boolean,
     status?: "alert" | "watchlist",
   ): Awaitable<boolean>;
-  purchasesFiledOn(day: string): Awaitable<Purchase[]>;
   updateSignalPayload(event: SignalEvent): Awaitable<void>;
   listSignals(
     limit?: number,
-    filters?: { ticker?: string; kind?: string; query?: string },
+    filters?: SignalFilters,
   ): Awaitable<SignalEvent[]>;
   getSignal(eventId: string): Awaitable<SignalEvent | null>;
   signalCount(): Awaitable<number>;

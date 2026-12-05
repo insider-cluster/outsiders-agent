@@ -1,8 +1,24 @@
-# Telegram Commands
+# Telegram Chat and Commands
 
-The agent exposes a set of read-only commands in the configured Telegram chat.
+You can message the agent directly or use its slash commands in authorized chats.
 The bot uses the webhook when `TELEGRAM_WEBHOOK_URL` is set and falls back to
 long polling (`getUpdates`) otherwise.
+
+## Chat with the agent
+
+Open a private chat with the bot and send a text message, such as “What is SEC
+Form 4?” or “What are the latest signals?” Reply directly to an alert or an
+earlier message to include it as context. The bot replies to your message.
+
+Add your private chat ID to `TELEGRAM_ALLOWED_CHAT_IDS` if alerts are delivered
+to a separate channel. Chat replies use the configured `LLM_PROVIDER` and
+`LLM_BASE_URL` (or your Ollama connector). When your question needs stored data,
+the bot searches the full signal archive by ticker, keywords, date generated
+(UTC), or status. Try “Show me ACMR signals from October” or “What's the
+earliest watchlist signal for ROL?” The model receives your question, any
+message you replied to, and up to five matching signals per lookup. Narrow the
+date range if you need to see more of the older results. Slash commands remain
+available when the model is disabled.
 
 ## List
 
@@ -65,9 +81,9 @@ TELEGRAM_ALLOWED_CHAT_IDS=<chat id 1>,<chat id 2>
 ```
 
 - `TELEGRAM_CHAT_ID` is the delivery chat for alerts.
-- `TELEGRAM_ALLOWED_CHAT_IDS` is the command allowlist. If it is empty, only
+- `TELEGRAM_ALLOWED_CHAT_IDS` controls who can chat with the bot or use commands. If it is empty, only
   `TELEGRAM_CHAT_ID` applies.
-- Commands from unauthorized chats are ignored and logged.
+- Messages from unauthorized chats are ignored and logged.
 - In `MOCK_MODE=true` the command bot is disabled: it makes no network calls.
 
 On the Sprite, the values live in `.env`:
@@ -102,4 +118,4 @@ automatically at startup.
 - The allowlist must be set before making the bot public.
 - The bot token stays in `.env` or a secret store, not in the status page and not
   in the logs.
-- The responses include only data already present in the DB and public SEC links.
+- Command responses use data already present in the agent and public SEC links.

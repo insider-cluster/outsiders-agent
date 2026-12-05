@@ -17,8 +17,8 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import type { EvalCohort, EvalFilters } from "./db-interface.ts";
-import { likePattern, signalTextSearch } from "./db-search.ts";
+import type { EvalCohort, EvalFilters, SignalFilters } from "./db-interface.ts";
+import { likePattern, signalListSearch, signalTextSearch } from "./db-search.ts";
 import { latestTradeDate, normalizePriority, REASON_CODES } from "./rules/types.ts";
 import type {
   CandidateStatus,
@@ -679,23 +679,11 @@ export class OutsidersDb {
     return event;
   }
 
-  listSignals(limit = 50, filters: { ticker?: string; kind?: string; query?: string } = {}): SignalEvent[] {
-    const search = signalTextSearch(filters.query ?? "", "signals", "sqlite");
-    const clauses = search.clauses;
-    const params: SqlValue[] = search.params;
-    if (filters.ticker) {
-      clauses.push("UPPER(ticker) = UPPER(?)");
-      params.push(filters.ticker);
-    }
-    if (filters.kind) {
-      clauses.push("kind = ?");
-      params.push(filters.kind);
-    }
-    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-    params.push(limit);
+  listSignals(limit = 50, filters: SignalFilters = {}): SignalEvent[] {
+    const { where, direction, params } = signalListSearch(filters, "sqlite");
     const rows = this.db
-      .prepare(`SELECT payload, status FROM signals ${where} ORDER BY generated_at DESC LIMIT ?`)
-      .all(...params);
+      .prepare(`SELECT payload, status FROM signals ${where} ORDER BY generated_at ${direction}, event_id LIMIT ?`)
+      .all(...params, limit);
     const delivered = this.deliveredEventIds();
     return asRows<Row>(rows).map((row) => this.mapSignal(row, delivered));
   }

@@ -1,8 +1,8 @@
 /**
- * Telegram command bot.
+ * Telegram commands and private chat replies.
  *
  * It uses long polling (`getUpdates`) so the app does not need a webhook. Only
- * the configured chat ids can use the commands. `/help` and the native `/`
+ * the configured chat ids can interact with the bot. `/help` and the native `/`
  * menu are populated with `setMyCommands`.
  */
 
@@ -11,6 +11,7 @@ import type { AgentDb } from "../db-interface.ts";
 import type { ConnectorSet } from "./base.ts";
 import type { LlmClient } from "../agent/llm.ts";
 import type { SchedulerStatus } from "../agent/loop.ts";
+import { answerTelegramMessage } from "../agent/telegram-chat.ts";
 import type { FetchLike } from "../http.ts";
 import { readJson } from "../http.ts";
 import type { Logger } from "../logger.ts";
@@ -32,8 +33,11 @@ export interface TelegramCommandDeps {
 export interface TelegramUpdate {
   update_id?: number;
   message?: {
+    message_id?: number;
     chat?: { id?: number | string; type?: string };
+    from?: { is_bot?: boolean };
     text?: string;
+    reply_to_message?: { text?: string };
   };
 }
 
@@ -269,30 +273,41 @@ export class TelegramCommands {
   }
 
   async handleUpdate(update: TelegramUpdate): Promise<void> {
-    const chatId = update.message?.chat?.id;
-    const text = update.message?.text?.trim();
-    if (chatId === undefined || !text || !text.startsWith("/")) return;
+    const message = update?.message;
+    if (!message || message.from?.is_bot) return;
+    const chatId = message.chat?.id;
+    const text = typeof message.text === "string" ? message.text.trim() : "";
+    if (chatId === undefined || !text) return;
+    const isCommand = text.startsWith("/");
+    if (!isCommand && message.chat?.type !== "private") return;
     const chat = String(chatId);
     if (!this.allowed(chat)) {
-      this.logger.warn("telegram command from unauthorized chat", { chat_id: chat });
+      this.logger.warn("telegram message from unauthorized chat", { chat_id: chat });
       return;
     }
 
-    const [rawCommand, ...args] = text.split(/\s+/);
-    const command = (rawCommand ?? "").replace(/@.*$/, "").toLowerCase();
-    this.logger.info("telegram command", { command, chat_id: chat });
-
     const hold = new SpriteTaskHold(this.logger, "2m", "outsiders-agent-command");
     await hold.acquire();
+    let reply: string;
     try {
-      const reply = await this.reply(command, args);
-      await this.send(chat, reply);
+      if (isCommand) {
+        const [rawCommand = "", ...args] = text.split(/\s+/);
+        const command = rawCommand.replace(/@.*$/, "").toLowerCase();
+        this.logger.info("telegram command", { command, chat_id: chat });
+        reply = await this.reply(command, args);
+      } else {
+        reply = await answerTelegramMessage(this.db, this.llm, text, message.reply_to_message?.text);
+      }
     } catch (error) {
-      this.logger.error("telegram command failed", {
-        command,
+      this.logger.error("telegram reply generation failed", {
         error: error instanceof Error ? error.message : String(error),
       });
-      await this.send(chat, "Command failed. Try again in a moment.");
+      reply = isCommand
+        ? "Command failed. Try again in a moment."
+        : "I couldn't answer that right now. Please try again in a moment.";
+    }
+    try {
+      await this.send(chat, reply, { html: isCommand, replyTo: message.message_id });
     } finally {
       await hold.release();
     }
@@ -345,6 +360,7 @@ export class TelegramCommands {
       ...lines,
       "",
       "You can add a number: <code>/signals 10</code>.",
+      "In a private chat, ask about an alert or search past signals by ticker, keyword, or date.",
     ].join("\n");
   }
 
@@ -454,8 +470,12 @@ export class TelegramCommands {
     ].join("\n");
   }
 
-  private async send(chatId: string, html: string): Promise<void> {
-    for (const chunk of splitMessage(html)) {
+  private async send(
+    chatId: string,
+    text: string,
+    options: { html: boolean; replyTo: number | undefined },
+  ): Promise<void> {
+    for (const chunk of splitMessage(text).filter(Boolean)) {
       let lastError: unknown = null;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
@@ -465,7 +485,13 @@ export class TelegramCommands {
             body: JSON.stringify({
               chat_id: chatId,
               text: chunk,
-              parse_mode: "HTML",
+              ...(options.html ? { parse_mode: "HTML" } : {}),
+              ...(options.replyTo !== undefined && {
+                reply_parameters: {
+                  message_id: options.replyTo,
+                  allow_sending_without_reply: true,
+                },
+              }),
               disable_web_page_preview: true,
             }),
             signal: AbortSignal.timeout(30_000),

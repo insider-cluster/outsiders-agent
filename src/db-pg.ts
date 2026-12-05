@@ -28,8 +28,8 @@ import type {
   WeightChange,
   WeightRow,
 } from "./db.ts";
-import type { AgentDb, EvalCohort, EvalFilters } from "./db-interface.ts";
-import { likePattern, signalTextSearch } from "./db-search.ts";
+import type { AgentDb, EvalCohort, EvalFilters, SignalFilters } from "./db-interface.ts";
+import { likePattern, signalListSearch, signalTextSearch } from "./db-search.ts";
 import type { Logger } from "./logger.ts";
 import { latestTradeDate, normalizePriority, REASON_CODES } from "./rules/types.ts";
 import type {
@@ -597,24 +597,12 @@ export class PostgresDb implements AgentDb {
 
   async listSignals(
     limit = 50,
-    filters: { ticker?: string; kind?: string; query?: string } = {},
+    filters: SignalFilters = {},
   ): Promise<SignalEvent[]> {
-    const search = signalTextSearch(filters.query ?? "", "signals", "postgres");
-    const clauses = search.clauses;
-    const params: SqlValue[] = search.params;
-    if (filters.ticker) {
-      clauses.push("UPPER(ticker) = UPPER(?)");
-      params.push(filters.ticker);
-    }
-    if (filters.kind) {
-      clauses.push("kind = ?");
-      params.push(filters.kind);
-    }
-    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-    params.push(limit);
+    const { where, direction, params } = signalListSearch(filters, "postgres");
     const rows = await this.runner.all(
-      `SELECT payload, status FROM signals ${where} ORDER BY generated_at DESC LIMIT ?`,
-      params,
+      `SELECT payload, status FROM signals ${where} ORDER BY generated_at ${direction}, event_id LIMIT ?`,
+      [...params, limit],
     );
     const delivered = await this.deliveredEventIds();
     return rows.map((row) => this.mapSignal(row, delivered));
