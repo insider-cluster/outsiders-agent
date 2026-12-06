@@ -259,9 +259,18 @@ test("the rules catalog requires admin auth and identifies the active version", 
     const response = await app.request("/api/admin/rules", { headers });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
-    const catalog = await response.json() as { active: string; rulesets: Array<{ id: string }> };
+    const catalog = await response.json() as {
+      active: string;
+      rulesets: Array<{ id: string; code: { cluster: string; single: string } }>;
+    };
     assert.equal(catalog.active, "2026-12-04-min-cluster-size");
-    assert.ok(catalog.rulesets.some((ruleset) => ruleset.id === "2026-12-06-officer-or-breadth"));
+    const active = catalog.rulesets.find((ruleset) => ruleset.id === catalog.active);
+    const alternative = catalog.rulesets.find((ruleset) => ruleset.id === "2026-12-06-officer-or-breadth");
+    assert.ok(active && alternative);
+    assert.match(active.code.cluster, /const confirmation = null;[\s\S]*function clusterQualification/);
+    assert.match(active.code.single, /const requireStakeJump = false;[\s\S]*function qualifiesSingleTrade/);
+    assert.match(alternative.code.cluster, /"minTradeDates": 2/);
+    assert.match(alternative.code.single, /const requireStakeJump = true;/);
   } finally {
     db.close();
   }

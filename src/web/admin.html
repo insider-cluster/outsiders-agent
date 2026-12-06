@@ -1318,6 +1318,25 @@
       .ruleset-logic { max-width: 72ch; margin: 12px 0 0; }
       .ruleset-logic dt { font-weight: 600; margin-top: 10px; }
       .ruleset-logic dd { margin: 2px 0 0; color: var(--muted); }
+      .ruleset-code summary {
+        width: fit-content;
+        padding: 7px 0;
+        color: var(--accent);
+        cursor: pointer;
+        font-size: 13px;
+      }
+      .ruleset-code pre {
+        margin: 0 0 12px;
+        padding: 12px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--bg);
+        color: var(--text);
+        overflow-x: auto;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        line-height: 1.5;
+      }
       #evaluation-run { margin-bottom: 18px; }
       #evaluation-run .toolbar { border-bottom: 0; }
 
@@ -2996,8 +3015,20 @@
           const status = $("rules-status");
           const list = $("rulesets");
 
+          function ruleDetail(description, summary, source) {
+            const detail = el("dd", "", description);
+            const disclosure = el("details", "ruleset-code");
+            const block = el("pre");
+            block.tabIndex = 0;
+            block.setAttribute("aria-label", summary);
+            block.append(el("code", "", source));
+            disclosure.append(el("summary", "", summary), block);
+            detail.append(disclosure);
+            return detail;
+          }
+
           function renderRuleset(ruleset, active, settings) {
-            const { id, label, confirmation } = ruleset;
+            const { id, label, confirmation, code } = ruleset;
             const section = el("section", "panel-body");
             const heading = el("div", "ruleset-heading");
             const title = el("h2", "", label);
@@ -3019,9 +3050,9 @@
             const logic = el("dl", "ruleset-logic");
             logic.append(
               el("dt", "", "Clusters"),
-              el("dd", "", cluster + clusterConfirmation),
+              ruleDetail(cluster + clusterConfirmation, "View cluster code", code.cluster),
               el("dt", "", settings.singleBigEnabled ? "Single large buys" : "Single large buys · Disabled in settings"),
-              el("dd", "", single),
+              ruleDetail(single, "View single-buy code", code.single),
             );
             section.append(heading, logic);
             return section;

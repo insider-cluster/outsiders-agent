@@ -28,6 +28,7 @@ import { CaptureError, CaptureJobManager } from "./admin/capture-job.ts";
 import { buildDiagnostics } from "./admin/diagnostics.ts";
 import { isHorizon } from "./eval/returns.ts";
 import { proposeRules } from "./eval/proposals.ts";
+import { clusterQualification, qualifiesSingleTrade } from "./rules/cluster.ts";
 import { RULESETS } from "./rules/registry.ts";
 
 export const SERVICE_NAME = "outsiders-agent";
@@ -246,7 +247,20 @@ export function createApp(deps: AppDeps): Hono {
       active: rulesetId,
       settings,
       mock_mode: config.mockMode,
-      rulesets: Object.entries(RULESETS).map(([id, definition]) => ({ id, ...definition })),
+      rulesets: Object.entries(RULESETS).map(([id, definition]) => ({
+        id,
+        ...definition,
+        code: {
+          cluster: `const settings = { clusterMinInsiders: ${settings.clusterMinInsiders}, minTotal: ${settings.minTotal} };\n` +
+            `const confirmation = ${JSON.stringify(definition.confirmation, null, 2)};\n\n` +
+            clusterQualification.toString(),
+          single: `const enabled = ${settings.singleBigEnabled};\n` +
+            `const isBigTrade = value >= ${settings.bigTrade};\n` +
+            `const hasStakeJump = jumpPct !== null && jumpPct >= ${settings.stakeJumpPct};\n` +
+            `const requireStakeJump = ${Boolean(definition.confirmation)};\n\n` +
+            qualifiesSingleTrade.toString(),
+        },
+      })),
     });
   });
 

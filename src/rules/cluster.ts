@@ -296,6 +296,35 @@ export function isStateExpired(state: CorrelationState, now: Date): boolean {
   return !Number.isFinite(expires) || expires < now.getTime();
 }
 
+export function clusterQualification(
+  count: number,
+  total: number,
+  qualifyingPurchases: readonly Purchase[],
+  settings: Pick<RuleOptions, "clusterMinInsiders" | "minTotal">,
+  confirmation: (typeof RULESETS)[keyof typeof RULESETS]["confirmation"],
+): "minimums" | "officer" | "breadth" | null {
+  const meetsMinimums = count >= settings.clusterMinInsiders && total >= settings.minTotal;
+  if (!meetsMinimums) return null;
+  if (!confirmation) return "minimums";
+  if (qualifyingPurchases.some((buyer) => buyer.isOfficer)) return "officer";
+  if (count >= confirmation.minBuyers && total >= confirmation.minTotal &&
+    new Set(qualifyingPurchases.map((buyer) => buyer.tradeDate)).size >= confirmation.minTradeDates) {
+    return "breadth";
+  }
+  return null;
+}
+
+export function qualifiesSingleTrade(
+  enabled: boolean,
+  isBigTrade: boolean,
+  isTopRole: boolean,
+  isFirstBuy: boolean,
+  hasStakeJump: boolean,
+  requireStakeJump: boolean,
+): boolean {
+  return enabled && isBigTrade && (requireStakeJump ? hasStakeJump : isTopRole || isFirstBuy || hasStakeJump);
+}
+
 /**
  * Evaluate one newly ingested purchase against the full purchase history.
  * Returns null when the purchase is not significant or is already covered by
@@ -341,18 +370,8 @@ export function evaluatePurchase(
   );
   const count = buyers.length;
   const total = buyers.reduce((sum, member) => sum + member.value, 0);
-  const baseCluster = count >= options.clusterMinInsiders && total >= options.minTotal;
-  let clusterConfirmation: string | null = null;
-  if (baseCluster && confirmation) {
-    if (qualifyingPurchases.some((buyer) => buyer.isOfficer)) {
-      clusterConfirmation = "a qualifying buyer is a reported officer";
-    } else if (count >= confirmation.minBuyers && total >= confirmation.minTotal &&
-      new Set(qualifyingPurchases.map((buyer) => buyer.tradeDate)).size >= confirmation.minTradeDates) {
-      clusterConfirmation = `at least ${confirmation.minBuyers} buyers and ${money(confirmation.minTotal)} total, ` +
-        `with qualifying purchases on at least ${confirmation.minTradeDates} trade dates`;
-    }
-  }
-  const cluster = baseCluster && (!confirmation || clusterConfirmation !== null);
+  const qualification = clusterQualification(count, total, qualifyingPurchases, options, confirmation);
+  const cluster = qualification !== null;
 
   const role = purchase.role || "";
   const officerTitle = purchase.officerTitle || "";
@@ -368,8 +387,7 @@ export function evaluatePurchase(
   const big = value >= options.bigTrade;
   const change1m = context.enrichment?.change1m ?? null;
   const drop = change1m !== null && change1m <= -options.dropPct;
-  const single = options.singleBigEnabled && big &&
-    (confirmation ? jump : top || first || jump);
+  const single = qualifiesSingleTrade(options.singleBigEnabled, big, top, first, jump, Boolean(confirmation));
 
   if (!cluster && !single) return null;
 
@@ -390,7 +408,12 @@ export function evaluatePurchase(
     reasons.push(
       `cluster of ${count} insiders buying in the last ${options.clusterDays} days`,
     );
-    if (clusterConfirmation) reasons.push(clusterConfirmation);
+    if (qualification === "officer") {
+      reasons.push("a qualifying buyer is a reported officer");
+    } else if (qualification === "breadth" && confirmation) {
+      reasons.push(`at least ${confirmation.minBuyers} buyers and ${money(confirmation.minTotal)} total, ` +
+        `with qualifying purchases on at least ${confirmation.minTradeDates} trade dates`);
+    }
     reasonCodes.push("cluster");
   } else {
     reasons.push(`single purchase of ${money(value)} by a relevant insider`);
