@@ -1311,25 +1311,70 @@
       .admin-pages a:hover,
       .admin-pages a[aria-current="page"] { color: var(--accent); }
       .admin-pages a[aria-current="page"] { border-bottom-color: var(--accent); }
-      .ruleset-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+      .ruleset-header {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 12px;
+      }
+      .ruleset-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
       .ruleset-heading h2 { margin: 0; }
       #rulesets { border-top: 1px solid var(--line); }
       .panel-body > .ruleset-help { margin: 0; }
       .ruleset-select {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        min-height: 44px;
-        margin-top: 4px;
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 48px;
+        height: 44px;
         cursor: pointer;
       }
       .ruleset-select input {
-        width: 18px;
-        height: 18px;
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
         margin: 0;
-        accent-color: var(--accent);
+        opacity: 0;
+        cursor: inherit;
       }
       .ruleset-select:has(input:disabled) { cursor: wait; }
+      .ruleset-toggle {
+        display: flex;
+        align-items: center;
+        width: 44px;
+        height: 24px;
+        padding: 3px;
+        border: 1px solid var(--muted);
+        border-radius: 999px;
+        background: var(--bg);
+        pointer-events: none;
+      }
+      .ruleset-toggle::before {
+        content: "";
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: var(--muted);
+      }
+      .ruleset-select:hover .ruleset-toggle,
+      .ruleset-select input:checked + .ruleset-toggle { border-color: var(--accent); }
+      .ruleset-select input:checked + .ruleset-toggle { background: var(--accent); }
+      .ruleset-select input:checked + .ruleset-toggle::before {
+        transform: translateX(20px);
+        background: var(--bg);
+      }
+      .ruleset-select input:focus-visible + .ruleset-toggle {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      @media (forced-colors: active) {
+        .ruleset-toggle { forced-color-adjust: none; border-color: ButtonText; background: ButtonFace; }
+        .ruleset-toggle::before { background: ButtonText; }
+        .ruleset-select input:checked + .ruleset-toggle { border-color: Highlight; background: Highlight; }
+        .ruleset-select input:checked + .ruleset-toggle::before { background: HighlightText; }
+        .ruleset-select input:focus-visible + .ruleset-toggle { outline-color: Highlight; }
+      }
       .ruleset-logic { max-width: 72ch; margin: 12px 0 0; }
       .ruleset-logic dt { font-weight: 600; margin-top: 10px; }
       .ruleset-logic dd { margin: 2px 0 0; color: var(--muted); }
@@ -3087,6 +3132,7 @@
           function renderRuleset(ruleset, settings) {
             const { id, label, confirmation, code } = ruleset;
             const section = el("section", "panel-body");
+            const header = el("div", "ruleset-header");
             const heading = el("div", "ruleset-heading");
             const title = el("h2", "", label);
             title.id = id;
@@ -3100,7 +3146,10 @@
             radio.value = id;
             radio.setAttribute("aria-label", `Use ${label}`);
             radio.addEventListener("change", () => { void activate(radio); });
-            selection.append(radio, document.createTextNode("Use this ruleset"));
+            const toggle = el("span", "ruleset-toggle");
+            toggle.setAttribute("aria-hidden", "true");
+            selection.append(radio, toggle);
+            header.append(heading, selection);
 
             const cluster = `At least ${settings.clusterMinInsiders} distinct buyers within ` +
               `${settings.clusterDays} calendar days through the triggering trade, with at least one purchase worth ` +
@@ -3120,7 +3169,7 @@
               el("dt", "", settings.singleBigEnabled ? "Single large buys" : "Single large buys · Disabled in settings"),
               ruleDetail(single, "View single-buy code", code.single),
             );
-            section.append(heading, selection, logic);
+            section.append(header, logic);
             return section;
           }
 
