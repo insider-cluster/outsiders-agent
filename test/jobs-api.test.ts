@@ -249,6 +249,24 @@ test("the evaluation dashboard paginates and averages each cohort, and keeps pro
   }
 });
 
+test("the rules catalog requires admin auth and identifies the active version", async () => {
+  const { app, db } = setup();
+  const headers = { Authorization: "Basic " + Buffer.from("admin:admin-test-password").toString("base64") };
+  try {
+    assert.equal((await app.request("/admin/rules")).status, 401);
+    assert.equal((await app.request("/api/admin/rules")).status, 401);
+    assert.match(await (await app.request("/admin/rules", { headers })).text(), /id="admin-rules"/);
+    const response = await app.request("/api/admin/rules", { headers });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const catalog = await response.json() as { active: string; rulesets: Array<{ id: string }> };
+    assert.equal(catalog.active, "2026-12-04-base");
+    assert.ok(catalog.rulesets.some((ruleset) => ruleset.id === "2026-12-06-confirm"));
+  } finally {
+    db.close();
+  }
+});
+
 test("Telegram webhook requires its secret and dispatches updates", async () => {
   const { app, db, updates } = setup();
   try {

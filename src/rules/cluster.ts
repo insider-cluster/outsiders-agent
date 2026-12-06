@@ -16,6 +16,7 @@
 
 import { createHash } from "node:crypto";
 
+import { DEFAULT_RULESET, RULESETS } from "./registry.ts";
 import type {
   CorrelationState,
   Enrichment,
@@ -309,6 +310,8 @@ export function evaluatePurchase(
   if ((purchase.market || "US").toUpperCase() !== "US") return null;
   if (!purchase.issuerCik) return null;
 
+  const { rulesetId = DEFAULT_RULESET, ...settings } = options;
+  const { confirmation } = RULESETS[rulesetId];
   const now = context.now ?? new Date();
   const endDate = /^\d{4}-\d{2}-\d{2}$/.test(purchase.tradeDate)
     ? purchase.tradeDate
@@ -340,15 +343,16 @@ export function evaluatePurchase(
   const total = buyers.reduce((sum, member) => sum + member.value, 0);
   const baseCluster = count >= options.clusterMinInsiders && total >= options.minTotal;
   let clusterConfirmation: string | null = null;
-  if (baseCluster && options.requireSignalConfirmation) {
+  if (baseCluster && confirmation) {
     if (qualifyingPurchases.some((buyer) => buyer.isOfficer)) {
       clusterConfirmation = "a qualifying buyer is a reported officer";
-    } else if (count >= 4 && total >= 1_000_000 &&
-      new Set(qualifyingPurchases.map((buyer) => buyer.tradeDate)).size >= 2) {
-      clusterConfirmation = "at least four buyers and $1M total, with qualifying purchases on multiple dates";
+    } else if (count >= confirmation.minBuyers && total >= confirmation.minTotal &&
+      new Set(qualifyingPurchases.map((buyer) => buyer.tradeDate)).size >= confirmation.minTradeDates) {
+      clusterConfirmation = `at least ${confirmation.minBuyers} buyers and ${money(confirmation.minTotal)} total, ` +
+        `with qualifying purchases on at least ${confirmation.minTradeDates} trade dates`;
     }
   }
-  const cluster = baseCluster && (!options.requireSignalConfirmation || clusterConfirmation !== null);
+  const cluster = baseCluster && (!confirmation || clusterConfirmation !== null);
 
   const role = purchase.role || "";
   const officerTitle = purchase.officerTitle || "";
@@ -365,7 +369,7 @@ export function evaluatePurchase(
   const change1m = context.enrichment?.change1m ?? null;
   const drop = change1m !== null && change1m <= -options.dropPct;
   const single = options.singleBigEnabled && big &&
-    (options.requireSignalConfirmation ? jump : top || first || jump);
+    (confirmation ? jump : top || first || jump);
 
   if (!cluster && !single) return null;
 
@@ -450,6 +454,7 @@ export function evaluatePurchase(
 
   const event: SignalEvent = {
     event_id: eventId,
+    ruleset: { id: rulesetId, settings },
     generated_at: now.toISOString(),
     kind,
     source: "sec_form4",
