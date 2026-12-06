@@ -1319,8 +1319,6 @@
       }
       .ruleset-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
       .ruleset-heading h2 { margin: 0; }
-      #rulesets { border-top: 1px solid var(--line); }
-      .panel-body > .ruleset-help { margin: 0; }
       .ruleset-select {
         position: relative;
         display: grid;
@@ -2080,10 +2078,7 @@
             <p>Compare the rules that qualify new purchases before agent review.</p>
           </div>
         </div>
-        <div class="panel-body">
-          <p class="hint ruleset-help">Select one ruleset for new processing. Your selection is saved and takes effect without a restart.</p>
-          <p class="status-line" id="rules-status" role="status">Loading rulesets…</p>
-        </div>
+        <div class="panel-body status-line" id="rules-status" role="status">Loading rulesets…</div>
         <div id="rulesets" role="group" aria-label="Ruleset selection" hidden></div>
       </section>
     </template>
@@ -3080,9 +3075,6 @@
             activeId = id;
             for (const radio of list.querySelectorAll('input[name="active-ruleset"]')) {
               radio.checked = radio.value === id;
-              const state = radio.closest("section").querySelector(".ruleset-state");
-              state.textContent = radio.checked ? "Active" : "Inactive";
-              state.className = "ruleset-state badge " + (radio.checked ? "ok" : "info");
             }
           }
 
@@ -3108,7 +3100,7 @@
                 body: JSON.stringify({ ruleset_id: radio.value }),
               });
               updateSelection(active);
-              showStatus(`Active ruleset: ${active}.`);
+              status.hidden = true;
             } catch {
               showStatus("Could not confirm the change. Refresh to check which ruleset is active.", true);
             } finally {
@@ -3137,7 +3129,7 @@
             const title = el("h2", "", label);
             title.id = id;
             section.setAttribute("aria-labelledby", id);
-            heading.append(title, el("code", "", id), el("span", "ruleset-state"));
+            heading.append(title, el("code", "", id));
 
             const selection = el("label", "ruleset-select");
             const radio = el("input");
