@@ -28,8 +28,7 @@ import { CaptureError, CaptureJobManager } from "./admin/capture-job.ts";
 import { buildDiagnostics } from "./admin/diagnostics.ts";
 import { isHorizon } from "./eval/returns.ts";
 import { proposeRules } from "./eval/proposals.ts";
-import { clusterQualification, qualifiesSingleTrade } from "./rules/cluster.ts";
-import { ACTIVE_RULESET_STATE_KEY, RULESETS, isRulesetId } from "./rules/registry.ts";
+import { ACTIVE_RULESET_STATE_KEY, RULESETS, getRulesConfig, isRulesetId } from "./rules/registry.ts";
 
 export const SERVICE_NAME = "outsiders-agent";
 export const SERVICE_VERSION = "0.1.0";
@@ -248,20 +247,20 @@ export function createApp(deps: AppDeps): Hono {
       active: rulesetId,
       settings,
       mock_mode: config.mockMode,
-      rulesets: Object.entries(RULESETS).map(([id, definition]) => ({
-        id,
-        ...definition,
-        code: {
-          cluster: `const settings = { clusterMinInsiders: ${settings.clusterMinInsiders}, minTotal: ${settings.minTotal} };\n` +
-            `const confirmation = ${JSON.stringify(definition.confirmation, null, 2)};\n\n` +
-            clusterQualification.toString(),
-          single: `const enabled = ${settings.singleBigEnabled};\n` +
-            `const isBigTrade = value >= ${settings.bigTrade};\n` +
-            `const hasStakeJump = jumpPct !== null && jumpPct >= ${settings.stakeJumpPct};\n` +
-            `const requireStakeJump = ${Boolean(definition.confirmation)};\n\n` +
-            qualifiesSingleTrade.toString(),
-        },
-      })),
+      rulesets: Object.entries(RULESETS).map(([id, ruleset]) => {
+        const { label, description, thresholds, clusterCodePreamble, singleCodePreamble } = ruleset.metadata;
+        return {
+          id,
+          label,
+          description,
+          code: {
+            cluster: `const thresholds = { clusterMinInsiders: ${thresholds.clusterMinInsiders}, minTotal: ${thresholds.minTotal} };\n\n` +
+              (clusterCodePreamble ?? "") + ruleset.qualityMinimumCluster.toString(),
+            single: `const thresholds = { bigTrade: ${thresholds.bigTrade}, stakeJumpPct: ${thresholds.stakeJumpPct} };\n\n` +
+              (singleCodePreamble ?? "") + ruleset.qualitySingleTrade.toString(),
+          },
+        };
+      }),
     });
   });
 
@@ -281,7 +280,7 @@ export function createApp(deps: AppDeps): Hono {
     const write = rulesetWrites.then(async () => {
       const previous = config.rules.rulesetId;
       await db.setAppState(ACTIVE_RULESET_STATE_KEY, id);
-      config.rules = { ...config.rules, rulesetId: id };
+      config.rules = getRulesConfig(id);
       if (previous !== id) logger.info("active ruleset changed", { previous, active: id });
     });
     rulesetWrites = write.catch(() => {});

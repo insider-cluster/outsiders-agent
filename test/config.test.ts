@@ -58,21 +58,17 @@ test("connector gateway URLs are derived from one base", () => {
   assert.equal(config.llm.enabled, false, "mock mode keeps the model disabled");
 });
 
-test("rules can be overridden without touching code", () => {
+test("legacy environment variables cannot override fixed ruleset thresholds", () => {
   const config = loadConfig({
     CLUSTER_DAYS: "10",
     CLUSTER_MIN_INSIDERS: "4",
     MIN_TOTAL: "750000",
     SINGLE_BIG_ENABLED: "false",
   });
-  assert.equal(config.rules.clusterDays, 10);
-  assert.equal(config.rules.clusterMinInsiders, 4);
-  assert.equal(config.rules.minTotal, 750_000);
-  assert.equal(config.rules.singleBigEnabled, false);
-});
-
-test("cluster minimum cannot be lowered below three insiders", () => {
-  assert.throws(() => loadConfig({ CLUSTER_MIN_INSIDERS: "2" }), /CLUSTER_MIN_INSIDERS/);
+  assert.equal(config.rules.clusterDays, 5);
+  assert.equal(config.rules.clusterMinInsiders, 3);
+  assert.equal(config.rules.minTotal, 500_000);
+  assert.equal(config.rules.singleBigEnabled, true);
 });
 
 test("an unknown active ruleset reports the available IDs", () => {

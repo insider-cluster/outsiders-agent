@@ -16,7 +16,8 @@
 
 import { createHash } from "node:crypto";
 
-import { DEFAULT_RULESET, RULESETS } from "./registry.ts";
+import { DEFAULT_RULESET, getRuleset, type RulesetId } from "./registry.ts";
+import { money } from "./format.ts";
 import type {
   CorrelationState,
   Enrichment,
@@ -25,7 +26,6 @@ import type {
   ReasonCode,
   RuleContext,
   RuleDecision,
-  RuleOptions,
   SignalEvent,
   SignalKind,
   SignalMember,
@@ -33,20 +33,7 @@ import type {
 
 const TOP_ROLES = ["ceo", "chief executive", "cfo", "chief financial", "president", "chair"];
 
-export function money(value: number, currency = "USD"): string {
-  const symbol = currency === "USD" ? "$" : currency === "EUR" ? "€" : "";
-  let text: string;
-  if (value >= 1e9) {
-    text = `${(value / 1e9).toFixed(1)}B`;
-  } else if (value >= 1e6) {
-    text = `${(value / 1e6).toFixed(1)}M`;
-  } else if (value >= 1e3) {
-    text = `${(value / 1e3).toFixed(0)}k`;
-  } else {
-    text = value.toFixed(0);
-  }
-  return `${symbol}${text}`.trim();
-}
+export { money };
 
 const alertDateFormat = new Intl.DateTimeFormat("en-GB", {
   day: "2-digit",
@@ -296,37 +283,6 @@ export function isStateExpired(state: CorrelationState, now: Date): boolean {
   return !Number.isFinite(expires) || expires < now.getTime();
 }
 
-export function clusterQualification(
-  buyerCount: number,
-  totalValue: number,
-  qualifyingPurchases: readonly Purchase[],
-  settings: Pick<RuleOptions, "clusterMinInsiders" | "minTotal">,
-  confirmation: (typeof RULESETS)[keyof typeof RULESETS]["confirmation"],
-): "minimums" | "officer" | "breadth" | null {
-  const meetsMinimums = buyerCount >= settings.clusterMinInsiders && totalValue >= settings.minTotal;
-  if (!meetsMinimums) return null;
-  if (!confirmation) return "minimums";
-
-  if (qualifyingPurchases.some((buyer) => buyer.isOfficer)) return "officer";
-
-  const tradeDates = new Set(qualifyingPurchases.map((buyer) => buyer.tradeDate));
-  const enoughBuyers = buyerCount >= confirmation.minBuyers;
-  const enoughValue = totalValue >= confirmation.minTotal;
-  const enoughDates = tradeDates.size >= confirmation.minTradeDates;
-  return enoughBuyers && enoughValue && enoughDates ? "breadth" : null;
-}
-
-export function qualifiesSingleTrade(
-  enabled: boolean,
-  isBigTrade: boolean,
-  isTopRole: boolean,
-  isFirstBuy: boolean,
-  hasStakeJump: boolean,
-  requireStakeJump: boolean,
-): boolean {
-  return enabled && isBigTrade && (requireStakeJump ? hasStakeJump : isTopRole || isFirstBuy || hasStakeJump);
-}
-
 /**
  * Evaluate one newly ingested purchase against the full purchase history.
  * Returns null when the purchase is not significant or is already covered by
@@ -335,14 +291,14 @@ export function qualifiesSingleTrade(
 export function evaluatePurchase(
   purchase: Purchase,
   history: readonly Purchase[],
-  options: RuleOptions,
+  rulesetId: RulesetId = DEFAULT_RULESET,
   context: RuleContext = {},
 ): RuleDecision | null {
   if ((purchase.market || "US").toUpperCase() !== "US") return null;
   if (!purchase.issuerCik) return null;
 
-  const { rulesetId = DEFAULT_RULESET, ...settings } = options;
-  const { confirmation } = RULESETS[rulesetId];
+  const ruleset = getRuleset(rulesetId);
+  const { thresholds, clusterReasons } = ruleset.metadata;
   const now = context.now ?? new Date();
   const endDate = /^\d{4}-\d{2}-\d{2}$/.test(purchase.tradeDate)
     ? purchase.tradeDate
@@ -367,12 +323,16 @@ export function evaluatePurchase(
     all,
     purchase.issuerCik,
     endDate,
-    options.clusterDays,
-    options.minBuyCluster,
+    thresholds.clusterDays,
+    thresholds.minBuyCluster,
   );
   const count = buyers.length;
   const total = buyers.reduce((sum, member) => sum + member.value, 0);
-  const qualification = clusterQualification(count, total, qualifyingPurchases, options, confirmation);
+  const qualification = ruleset.qualityMinimumCluster({
+    buyerCount: count,
+    totalValue: total,
+    qualifyingPurchases,
+  });
   const cluster = qualification !== null;
 
   const role = purchase.role || "";
@@ -382,14 +342,21 @@ export function evaluatePurchase(
     context.previousBuyDate !== undefined
       ? context.previousBuyDate
       : previousBuyDate(all, ownerKeyOf(purchase), purchase.issuerCik, endDate);
-  const first = previous === null || dayDistance(endDate, previous) > 365;
+  const daysSincePreviousPurchase = previous === null ? null : dayDistance(endDate, previous);
+  const first = daysSincePreviousPurchase === null || daysSincePreviousPurchase > 365;
   const jumpPct = purchase.stakeChangePct ?? stakeChangeFromShares(purchase.shares, purchase.sharesAfter);
-  const jump = jumpPct !== null && jumpPct >= options.stakeJumpPct;
+  const jump = jumpPct !== null && jumpPct >= thresholds.stakeJumpPct;
   const value = Number.isFinite(purchase.value) ? purchase.value : purchase.shares * purchase.price;
-  const big = value >= options.bigTrade;
+  const big = value >= thresholds.bigTrade;
   const change1m = context.enrichment?.change1m ?? null;
-  const drop = change1m !== null && change1m <= -options.dropPct;
-  const single = qualifiesSingleTrade(options.singleBigEnabled, big, top, first, jump, Boolean(confirmation));
+  const drop = change1m !== null && change1m <= -thresholds.dropPct;
+  const single = ruleset.qualitySingleTrade({
+    value,
+    role,
+    officerTitle,
+    daysSincePreviousPurchase,
+    stakeIncreasePct: jumpPct,
+  });
 
   if (!cluster && !single) return null;
 
@@ -408,14 +375,10 @@ export function evaluatePurchase(
   const reasonCodes: ReasonCode[] = [];
   if (cluster) {
     reasons.push(
-      `cluster of ${count} insiders buying in the last ${options.clusterDays} days`,
+      `cluster of ${count} insiders buying in the last ${thresholds.clusterDays} days`,
     );
-    if (qualification === "officer") {
-      reasons.push("a qualifying buyer is a reported officer");
-    } else if (qualification === "breadth" && confirmation) {
-      reasons.push(`at least ${confirmation.minBuyers} buyers and ${money(confirmation.minTotal)} total, ` +
-        `with qualifying purchases on at least ${confirmation.minTradeDates} trade dates`);
-    }
+    const matchReason = clusterReasons?.[qualification];
+    if (matchReason) reasons.push(matchReason);
     reasonCodes.push("cluster");
   } else {
     reasons.push(`single purchase of ${money(value)} by a relevant insider`);
@@ -431,9 +394,9 @@ export function evaluatePurchase(
   }
   if (big) {
     reasons.push(
-      options.bigTrade === 1_000_000
+      thresholds.bigTrade === 1_000_000
         ? "purchase above $1 million"
-        : `purchase above ${money(options.bigTrade)}`,
+        : `purchase above ${money(thresholds.bigTrade)}`,
     );
     reasonCodes.push("big_trade");
   }
@@ -450,7 +413,7 @@ export function evaluatePurchase(
   const priority = priorityFor(score);
   const ownerCiks = buyers.map((member) => member.ownerCik || member.ownerName);
   const eventId = cluster
-    ? clusterEventId(ticker, options.clusterDays, ownerCiks)
+    ? clusterEventId(ticker, thresholds.clusterDays, ownerCiks)
     : singleEventId(ticker, ownerKeyOf(purchase), endDate);
   const latestAccession = buyers
     .map((member) => member.accession)
@@ -460,7 +423,7 @@ export function evaluatePurchase(
   const summaryLines: string[] = [];
   if (cluster) {
     summaryLines.push(
-      `${count} insiders at ${issuerName} bought shares in the ${options.clusterDays} days ` +
+      `${count} insiders at ${issuerName} bought shares in the ${thresholds.clusterDays} days ` +
         `through ${shortDate(endDate)}, for ${money(total)} in total.`,
     );
   } else {
@@ -479,7 +442,7 @@ export function evaluatePurchase(
 
   const event: SignalEvent = {
     event_id: eventId,
-    ruleset: { id: rulesetId, settings },
+    ruleset: { id: rulesetId, settings: thresholds },
     generated_at: now.toISOString(),
     kind,
     source: "sec_form4",
@@ -488,11 +451,11 @@ export function evaluatePurchase(
     ticker,
     issuer_cik: purchase.issuerCik,
     issuer_name: issuerName,
-    window_days: options.clusterDays,
+    window_days: thresholds.clusterDays,
     insider_count: count,
     total_value: Math.round(total * 100) / 100,
-    min_insiders: options.clusterMinInsiders,
-    min_total: options.minTotal,
+    min_insiders: thresholds.clusterMinInsiders,
+    min_total: thresholds.minTotal,
     trigger_owner_name: purchase.ownerName,
     trigger_value: Math.round(value * 100) / 100,
     members: buyers,
@@ -514,6 +477,6 @@ export function evaluatePurchase(
     issuerKey,
     count,
     total,
-    expiresAt: new Date(now.getTime() + options.expireDays * 86_400_000).toISOString(),
+    expiresAt: new Date(now.getTime() + thresholds.expireDays * 86_400_000).toISOString(),
   };
 }

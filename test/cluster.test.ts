@@ -7,25 +7,13 @@ import {
   evaluatePurchase,
   isStateExpired,
 } from "../src/rules/cluster.ts";
+import { DEFAULT_RULESET as BASELINE } from "../src/rules/registry.ts";
 import type {
   CorrelationState,
   Purchase,
-  RuleOptions,
 } from "../src/rules/types.ts";
 
 const NOW = new Date("2026-11-20T12:00:00.000Z");
-
-const OPTIONS: RuleOptions = {
-  clusterDays: 5,
-  clusterMinInsiders: 2,
-  minBuyCluster: 10_000,
-  minTotal: 500_000,
-  bigTrade: 1_000_000,
-  stakeJumpPct: 25,
-  dropPct: 15,
-  expireDays: 10,
-  singleBigEnabled: true,
-};
 
 function purchase(overrides: Partial<Purchase> = {}): Purchase {
   const base: Purchase = {
@@ -96,12 +84,11 @@ function stateFor(
 const recentContext = { now: NOW, previousBuyDate: "2026-06-01" };
 
 test("the default cluster rule waits for a third qualifying insider", () => {
-  const rules = loadConfig({}).rules;
   const first = buyer("0007654321", "Jane Doe", 300_000);
   const second = buyer("0007654322", "Marco Rossi", 300_000);
   const third = buyer("0007654323", "Lin Chen", 100_000);
-  assert.equal(evaluatePurchase(second, [first], rules, recentContext), null);
-  const decision = evaluatePurchase(third, [first, second], rules, recentContext);
+  assert.equal(evaluatePurchase(second, [first], BASELINE, recentContext), null);
+  const decision = evaluatePurchase(third, [first, second], BASELINE, recentContext);
 
   assert.ok(decision);
   assert.equal(decision.count, 3);
@@ -121,16 +108,16 @@ test("experimental clusters need a qualifying officer or enough buying across da
   const fourth = buyer("4", "Fourth", 250_000);
   const officer = { ...first, isOfficer: true, officerTitle: "CFO" };
 
-  assert.equal(evaluatePurchase(third, [first, second], rules, recentContext), null);
-  assert.equal(evaluatePurchase(third, [officer, second], rules, recentContext)?.count, 3);
+  assert.equal(evaluatePurchase(third, [first, second], rules.rulesetId, recentContext), null);
+  assert.equal(evaluatePurchase(third, [officer, second], rules.rulesetId, recentContext)?.count, 3);
   const smallOfficer = buyer("5", "Small officer", rules.minBuyCluster - 1, { isOfficer: true });
-  assert.equal(evaluatePurchase(third, [first, second, smallOfficer], rules, recentContext), null);
-  assert.equal(evaluatePurchase(fourth, [first, second, third], rules, recentContext), null);
+  assert.equal(evaluatePurchase(third, [first, second, smallOfficer], rules.rulesetId, recentContext), null);
+  assert.equal(evaluatePurchase(fourth, [first, second, third], rules.rulesetId, recentContext), null);
 
   const earlier = { ...first, tradeDate: "2026-11-18" };
   const smaller = { ...fourth, value: 249_999 };
-  assert.equal(evaluatePurchase(smaller, [earlier, second, third], rules, recentContext), null);
-  const confirmed = evaluatePurchase(fourth, [earlier, second, third], rules, recentContext);
+  assert.equal(evaluatePurchase(smaller, [earlier, second, third], rules.rulesetId, recentContext), null);
+  const confirmed = evaluatePurchase(fourth, [earlier, second, third], rules.rulesetId, recentContext);
   assert.equal(confirmed?.count, 4);
   assert.equal(confirmed.event.ruleset?.id, "2026-12-06-officer-or-breadth");
   assert.equal(confirmed.event.ruleset?.settings.minTotal, rules.minTotal);
@@ -141,11 +128,10 @@ test("experimental single-big trades need a material stake increase", () => {
   const trade = buyer("1", "Officer", rules.bigTrade, {
     isOfficer: true, officerTitle: "CFO", stakeChangePct: rules.stakeJumpPct - 1,
   });
-  assert.equal(evaluatePurchase(trade, [], loadConfig({}).rules, recentContext)?.event.kind, "single_usa");
-  assert.equal(evaluatePurchase(trade, [], rules, recentContext), null);
+  assert.equal(evaluatePurchase(trade, [], BASELINE, recentContext)?.event.kind, "single_usa");
+  assert.equal(evaluatePurchase(trade, [], rules.rulesetId, recentContext), null);
   const confirmed = { ...trade, stakeChangePct: rules.stakeJumpPct };
-  assert.equal(evaluatePurchase(confirmed, [], rules, recentContext)?.event.kind, "single_usa");
-  assert.equal(evaluatePurchase(confirmed, [], { ...rules, singleBigEnabled: false }, recentContext), null);
+  assert.equal(evaluatePurchase(confirmed, [], rules.rulesetId, recentContext)?.event.kind, "single_usa");
 });
 
 test("identical trade amounts still count separately without a matching ownership link", () => {
@@ -156,22 +142,25 @@ test("identical trade amounts still count separately without a matching ownershi
     accession: "0001-26-000002",
     ownership: { type: "I", nature: "Held indirectly through Other Inc.", security: "Common stock" },
   });
-  const decision = evaluatePurchase(second, [first], OPTIONS, recentContext);
-  assert.equal(decision?.event.insider_count, 2);
-  assert.equal(decision?.event.total_value, 600_000);
+  const third = buyer("0007654323", "Lin Chen", 100_000);
+  const decision = evaluatePurchase(second, [first, third], BASELINE, recentContext);
+  assert.equal(decision?.event.insider_count, 3);
+  assert.equal(decision?.event.total_value, 700_000);
 });
 
 test("cluster below the total threshold is ignored", () => {
   const first = buyer("0007654321", "Jane Doe", 200_000);
   const second = buyer("0007654322", "Marco Rossi", 200_000);
-  const decision = evaluatePurchase(second, [first, second], OPTIONS, recentContext);
+  const third = buyer("0007654323", "Lin Chen", 50_000);
+  const decision = evaluatePurchase(third, [first, second], BASELINE, recentContext);
   assert.equal(decision, null);
 });
 
 test("an insider below the per-insider floor does not join a cluster", () => {
   const small = buyer("0007654321", "Jane Doe", 5_000);
   const large = buyer("0007654322", "Marco Rossi", 600_000);
-  const decision = evaluatePurchase(large, [small, large], OPTIONS, recentContext);
+  const other = buyer("0007654323", "Lin Chen", 100_000);
+  const decision = evaluatePurchase(large, [small, other], BASELINE, recentContext);
 
   assert.equal(decision, null);
 });
@@ -185,11 +174,12 @@ test("cluster totals sum every purchase of a qualifying insider", () => {
     tradeDate: "2026-11-18",
   });
   const second = buyer("0007654322", "Marco Rossi", 300_000);
-  const decision = evaluatePurchase(second, [first, extra, second], OPTIONS, recentContext);
+  const third = buyer("0007654323", "Lin Chen", 100_000);
+  const decision = evaluatePurchase(second, [first, extra, third], BASELINE, recentContext);
 
   assert.ok(decision);
-  assert.equal(decision.count, 2);
-  assert.equal(decision.total, 620_000);
+  assert.equal(decision.count, 3);
+  assert.equal(decision.total, 720_000);
   const jane = decision.event.members.find((member) => member.ownerCik === "0007654321");
   assert.ok(jane);
   assert.equal(jane.value, 320_000);
@@ -199,9 +189,10 @@ test("event id is stable across history order and restarts", () => {
   const first = buyer("0007654321", "Jane Doe", 300_000);
   const second = buyer("0007654322", "Marco Rossi", 300_000);
 
-  const forward = evaluatePurchase(second, [first, second], OPTIONS, recentContext);
-  const reverse = evaluatePurchase(second, [second, first], OPTIONS, recentContext);
-  const again = evaluatePurchase(second, [first, second], OPTIONS, {
+  const third = buyer("0007654323", "Lin Chen", 100_000);
+  const forward = evaluatePurchase(second, [first, second, third], BASELINE, recentContext);
+  const reverse = evaluatePurchase(second, [third, second, first], BASELINE, recentContext);
+  const again = evaluatePurchase(second, [first, second, third], BASELINE, {
     ...recentContext,
     now: new Date("2026-11-21T08:00:00.000Z"),
   });
@@ -219,25 +210,27 @@ test("event id depends on members but not on the total amount", () => {
   });
   const third = buyer("0007654323", "Lin Chen", 300_000);
 
-  const base = evaluatePurchase(second, [first, second], OPTIONS, recentContext);
-  const moreMoney = evaluatePurchase(second, [first, richer, second], OPTIONS, recentContext);
-  const newMember = evaluatePurchase(third, [first, second, third], OPTIONS, recentContext);
+  const fourth = buyer("0007654324", "Fourth buyer", 100_000);
+  const base = evaluatePurchase(second, [first, second, third], BASELINE, recentContext);
+  const moreMoney = evaluatePurchase(second, [first, richer, second, third], BASELINE, recentContext);
+  const newMember = evaluatePurchase(fourth, [first, second, third], BASELINE, recentContext);
 
   assert.ok(base && moreMoney && newMember);
   assert.equal(base.event.event_id, moreMoney.event.event_id);
   assert.notEqual(base.event.event_id, newMember.event.event_id);
   assert.equal(
     base.event.event_id,
-    clusterEventId("ACMR", 5, ["0007654321", "0007654322"]),
+    clusterEventId("ACMR", 5, ["0007654321", "0007654322", "0007654323"]),
   );
 });
 
 test("unexpired cluster with the same member count is suppressed", () => {
   const first = buyer("0007654321", "Jane Doe", 300_000);
   const second = buyer("0007654322", "Marco Rossi", 300_000);
-  const state = stateFor("cluster:cik:0001234567", 2, "2026-11-25T12:00:00.000Z");
+  const third = buyer("0007654323", "Lin Chen", 100_000);
+  const state = stateFor("cluster:cik:0001234567", 3, "2026-11-25T12:00:00.000Z");
 
-  const decision = evaluatePurchase(second, [first, second], OPTIONS, {
+  const decision = evaluatePurchase(second, [first, second, third], BASELINE, {
     ...recentContext,
     state,
   });
@@ -248,9 +241,10 @@ test("unexpired cluster with the same member count is suppressed", () => {
 test("expired cluster can be republished", () => {
   const first = buyer("0007654321", "Jane Doe", 300_000);
   const second = buyer("0007654322", "Marco Rossi", 300_000);
-  const state = stateFor("cluster:cik:0001234567", 2, "2026-11-19T12:00:00.000Z");
+  const third = buyer("0007654323", "Lin Chen", 100_000);
+  const state = stateFor("cluster:cik:0001234567", 3, "2026-11-19T12:00:00.000Z");
 
-  const decision = evaluatePurchase(second, [first, second], OPTIONS, {
+  const decision = evaluatePurchase(second, [first, second, third], BASELINE, {
     ...recentContext,
     state,
   });
@@ -262,14 +256,15 @@ test("a new insider republishes the cluster with a new event id", () => {
   const first = buyer("0007654321", "Jane Doe", 300_000);
   const second = buyer("0007654322", "Marco Rossi", 300_000);
   const third = buyer("0007654323", "Lin Chen", 300_000);
-  const state = stateFor("cluster:cik:0001234567", 2, "2026-11-25T12:00:00.000Z");
+  const fourth = buyer("0007654324", "Fourth buyer", 100_000);
+  const state = stateFor("cluster:cik:0001234567", 3, "2026-11-25T12:00:00.000Z");
 
-  const decision = evaluatePurchase(third, [first, second, third], OPTIONS, {
+  const decision = evaluatePurchase(fourth, [first, second, third], BASELINE, {
     ...recentContext,
     state,
   });
   assert.ok(decision);
-  assert.equal(decision.count, 3);
+  assert.equal(decision.count, 4);
   assert.notEqual(decision.event.event_id, "previous");
 });
 
@@ -284,7 +279,7 @@ test("single large purchase by a top executive is significant", () => {
     isOfficer: true,
     isDirector: false,
   });
-  const decision = evaluatePurchase(only, [only], OPTIONS, recentContext);
+  const decision = evaluatePurchase(only, [only], BASELINE, recentContext);
 
   assert.ok(decision);
   assert.equal(decision.event.kind, "single_usa");
@@ -301,19 +296,19 @@ test("single purchase is stable across restarts and deduplicated", () => {
     officerTitle: "CFO",
     isOfficer: true,
   });
-  const first = evaluatePurchase(only, [only], OPTIONS, recentContext);
-  const second = evaluatePurchase(only, [only], OPTIONS, recentContext);
+  const first = evaluatePurchase(only, [only], BASELINE, recentContext);
+  const second = evaluatePurchase(only, [only], BASELINE, recentContext);
   assert.ok(first && second);
   assert.equal(first.event.event_id, second.event.event_id);
 
   const state = stateFor(first.stateKey, 1, "2026-11-25T12:00:00.000Z");
-  const suppressed = evaluatePurchase(only, [only], OPTIONS, {
+  const suppressed = evaluatePurchase(only, [only], BASELINE, {
     ...recentContext,
     state,
   });
   assert.equal(suppressed, null);
 
-  const expired = evaluatePurchase(only, [only], OPTIONS, {
+  const expired = evaluatePurchase(only, [only], BASELINE, {
     ...recentContext,
     state: stateFor(first.stateKey, 1, "2026-11-19T12:00:00.000Z"),
   });
@@ -329,7 +324,7 @@ test("big trade without top role, first purchase or stake jump is ignored", () =
     officerTitle: "",
     isOfficer: false,
   });
-  const decision = evaluatePurchase(only, [only], OPTIONS, recentContext);
+  const decision = evaluatePurchase(only, [only], BASELINE, recentContext);
   assert.equal(decision, null);
 });
 
@@ -341,12 +336,12 @@ test("a one-month price drop adds the drop reason and score", () => {
     role: "Director",
     isOfficer: false,
   });
-  const baseline = evaluatePurchase(only, [only], OPTIONS, recentContext);
-  const dropped = evaluatePurchase(only, [only], OPTIONS, {
+  const baseline = evaluatePurchase(only, [only], BASELINE, recentContext);
+  const dropped = evaluatePurchase(only, [only], BASELINE, {
     ...recentContext,
     enrichment: { change1m: -20.5 },
   });
-  const mild = evaluatePurchase(only, [only], OPTIONS, {
+  const mild = evaluatePurchase(only, [only], BASELINE, {
     ...recentContext,
     enrichment: { change1m: -5 },
   });
@@ -366,7 +361,7 @@ test("a stake jump makes a big trade significant", () => {
     role: "Director",
     isOfficer: false,
   });
-  const decision = evaluatePurchase(only, [only], OPTIONS, recentContext);
+  const decision = evaluatePurchase(only, [only], BASELINE, recentContext);
 
   assert.ok(decision);
   assert.equal(decision.event.kind, "single_usa");
@@ -375,7 +370,7 @@ test("a stake jump makes a big trade significant", () => {
 
 test("small single purchase is ignored", () => {
   const only = purchase({ value: 50_000, shares: 500, sharesAfter: 51_000 });
-  const decision = evaluatePurchase(only, [only], OPTIONS, {
+  const decision = evaluatePurchase(only, [only], BASELINE, {
     now: NOW,
     previousBuyDate: null,
   });
@@ -385,7 +380,8 @@ test("small single purchase is ignored", () => {
 test("non-US purchases are ignored", () => {
   const first = buyer("0007654321", "Jane Doe", 300_000);
   const second = buyer("0007654322", "Marco Rossi", 300_000, { market: "IT" });
-  const decision = evaluatePurchase(second, [first, second], OPTIONS, recentContext);
+  const third = buyer("0007654323", "Lin Chen", 200_000);
+  const decision = evaluatePurchase(second, [first, third], BASELINE, recentContext);
   assert.equal(decision, null);
 });
 
@@ -396,25 +392,24 @@ test("cluster kind wins when a single big trade also qualifies", () => {
     isOfficer: true,
   });
   const second = buyer("0007654322", "Marco Rossi", 1_200_000);
-  const decision = evaluatePurchase(second, [first, second], OPTIONS, recentContext);
+  const third = buyer("0007654323", "Lin Chen", 100_000);
+  const decision = evaluatePurchase(second, [first, third], BASELINE, { ...recentContext, previousBuyDate: null });
 
   assert.ok(decision);
   assert.equal(decision.event.kind, "cluster_usa");
   assert.equal(decision.event.priority, "HIGH");
 });
 
-test("single big trade can be disabled by configuration", () => {
+test("environment variables cannot lower a ruleset's single-trade minimum", () => {
+  const rules = loadConfig({ BIG_TRADE: "100" }).rules;
   const only = purchase({
-    value: 1_200_000,
-    shares: 12_000,
+    value: 900_000,
+    shares: 9_000,
     sharesAfter: 100_000,
     role: "Chief Executive Officer",
     officerTitle: "CEO",
     isOfficer: true,
   });
-  const decision = evaluatePurchase(only, [only], {
-    ...OPTIONS,
-    singleBigEnabled: false,
-  }, recentContext);
+  const decision = evaluatePurchase(only, [only], rules.rulesetId, recentContext);
   assert.equal(decision, null);
 });

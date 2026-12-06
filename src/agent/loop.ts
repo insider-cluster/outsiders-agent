@@ -10,7 +10,8 @@
  * page. The loop also owns the real-mode scheduler and skips overlapping runs.
  */
 
-import type { AppConfig, RulesConfig } from "../config.ts";
+import type { AppConfig } from "../config.ts";
+import type { RulesetId } from "../rules/registry.ts";
 import type { AgentDb } from "../db-interface.ts";
 import type { ConnectorSet } from "../connectors/base.ts";
 import type { DeliveryResult } from "../connectors/telegram.ts";
@@ -368,7 +369,7 @@ export class AgentLoop {
     }
     this.running = true;
     try {
-      return await this.processBatch(purchases, options, this.config.rules);
+      return await this.processBatch(purchases, options, this.config.rules.rulesetId);
     } finally {
       this.running = false;
       this.lastRunAt = new Date().toISOString();
@@ -399,7 +400,7 @@ export class AgentLoop {
     }
 
     this.running = true;
-    const rules = this.config.rules;
+    const rulesetId = this.config.rules.rulesetId;
     const startedAt = new Date().toISOString();
     const totals = emptySummary();
     const results: BackfillDay[] = [];
@@ -470,7 +471,7 @@ export class AgentLoop {
               synthetic: false,
               deliver: options.deliver === true,
               storedFilingDay: day,
-            }, rules));
+            }, rulesetId));
           } else if (batch) {
             if (options.force) {
               await this.db.forgetSeenFilings(batch.filings.map((filing) => filing.accession));
@@ -478,7 +479,7 @@ export class AgentLoop {
             mergeSummary(summary, await this.processBatch(batch.purchases, {
               synthetic: false,
               deliver: options.deliver === true,
-            }, rules));
+            }, rulesetId));
           }
           const pipelineMs = Date.now() - fetchedAt;
           mergeSummary(totals, summary);
@@ -573,7 +574,7 @@ export class AgentLoop {
   private async processBatch(
     purchases: readonly Purchase[],
     options: ProcessOptions,
-    rules: RulesConfig,
+    rulesetId: RulesetId,
   ): Promise<RunSummary> {
     const summary = emptySummary();
     const storedDay = options.storedFilingDay;
@@ -605,7 +606,7 @@ export class AgentLoop {
       const ordered = [...group].sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
       for (const purchase of ordered) {
         try {
-          await this.processPurchase(purchase, summary, options, batchOwnershipReports, rules);
+          await this.processPurchase(purchase, summary, options, batchOwnershipReports, rulesetId);
         } catch (error) {
           const message = messageOf(error);
           summary.errors.push(message);
@@ -632,13 +633,13 @@ export class AgentLoop {
     purchase: Purchase,
     history: readonly Purchase[],
     batchOwnershipReports: readonly Purchase[],
-    rules: RulesConfig,
+    rulesetId: RulesetId,
   ): Promise<RuleDecision | null> {
     const issuerKey = issuerKeyOf(purchase);
     const clusterState = await this.db.getState(`cluster:${issuerKey}`);
 
     const evaluate = async (enrichment: Enrichment | null): Promise<RuleDecision | null> => {
-      let decision = evaluatePurchase(purchase, history, rules, {
+      let decision = evaluatePurchase(purchase, history, rulesetId, {
         state: clusterState,
         batchOwnershipReports,
         enrichment,
@@ -646,7 +647,7 @@ export class AgentLoop {
       if (decision?.event.kind === "single_usa") {
         const singleState = await this.db.getState(decision.stateKey);
         if (singleState) {
-          decision = evaluatePurchase(purchase, history, rules, {
+          decision = evaluatePurchase(purchase, history, rulesetId, {
             state: singleState,
             batchOwnershipReports,
             enrichment,
@@ -678,13 +679,13 @@ export class AgentLoop {
     summary: RunSummary,
     options: ProcessOptions,
     batchOwnershipReports: readonly Purchase[],
-    rules: RulesConfig,
+    rulesetId: RulesetId,
   ): Promise<void> {
     const purchases = await this.db.allPurchasesForIssuer(purchase.issuerCik);
     const history = options.storedFilingDay
       ? purchases.filter((row) => row.filed && row.filed <= purchase.filed)
       : purchases;
-    const decision = await this.decide(purchase, history, batchOwnershipReports, rules);
+    const decision = await this.decide(purchase, history, batchOwnershipReports, rulesetId);
     if (!decision) return;
 
     const event = decision.event;

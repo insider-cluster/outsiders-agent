@@ -9,8 +9,7 @@
 
 import { z } from "zod";
 
-import { DEFAULT_RULESET, RULESETS, isRulesetId, type RulesetId } from "./rules/registry.ts";
-import type { RuleOptions } from "./rules/types.ts";
+import { DEFAULT_RULESET, RULESETS, getRulesConfig, isRulesetId, type RulesetId } from "./rules/registry.ts";
 
 export type LlmProvider = "openai" | "ollama" | "disabled";
 
@@ -20,9 +19,7 @@ export type LlmProvider = "openai" | "ollama" | "disabled";
  */
 export type LlmReasoningEffort = "minimal" | "low" | "medium" | "high" | "none";
 
-export interface RulesConfig extends RuleOptions {
-  rulesetId: RulesetId;
-}
+export type RulesConfig = Readonly<ReturnType<typeof getRulesConfig>>;
 
 export interface TelegramConfig {
   botToken: string;
@@ -155,15 +152,6 @@ const schema = z
     EDGAR_DOWNLOAD_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(6),
     POLL_INTERVAL_SECONDS: z.coerce.number().int().min(10).max(86_400).default(120),
 
-    CLUSTER_DAYS: z.coerce.number().int().min(1).max(365).default(5),
-    CLUSTER_MIN_INSIDERS: z.coerce.number().int().min(3).max(50).default(3),
-    MIN_BUY_CLUSTER: z.coerce.number().nonnegative().default(10_000),
-    MIN_TOTAL: z.coerce.number().nonnegative().default(500_000),
-    BIG_TRADE: z.coerce.number().nonnegative().default(1_000_000),
-    STAKE_JUMP_PCT: z.coerce.number().nonnegative().default(25),
-    DROP_PCT: z.coerce.number().nonnegative().default(15),
-    EXPIRE_DAYS: z.coerce.number().int().min(1).max(365).default(10),
-    SINGLE_BIG_ENABLED: envBoolean(true),
     ACTIVE_RULESET: z.custom<RulesetId>(
       (value) => typeof value === "string" && isRulesetId(value),
       { message: `Choose one of: ${Object.keys(RULESETS).join(", ")}` },
@@ -309,18 +297,7 @@ function buildConfig(env: Parsed): AppConfig {
     edgarConcurrency: env.EDGAR_CONCURRENCY,
     edgarDownloadConcurrency: env.EDGAR_DOWNLOAD_CONCURRENCY,
     pollIntervalSeconds: env.POLL_INTERVAL_SECONDS,
-    rules: {
-      clusterDays: env.CLUSTER_DAYS,
-      clusterMinInsiders: env.CLUSTER_MIN_INSIDERS,
-      minBuyCluster: env.MIN_BUY_CLUSTER,
-      minTotal: env.MIN_TOTAL,
-      bigTrade: env.BIG_TRADE,
-      stakeJumpPct: env.STAKE_JUMP_PCT,
-      dropPct: env.DROP_PCT,
-      expireDays: env.EXPIRE_DAYS,
-      singleBigEnabled: env.SINGLE_BIG_ENABLED,
-      rulesetId: env.ACTIVE_RULESET,
-    },
+    rules: getRulesConfig(env.ACTIVE_RULESET),
     agent: {
       enabled: env.AGENT_ENABLED,
       triageTopK: env.AGENT_TRIAGE_TOP_K,

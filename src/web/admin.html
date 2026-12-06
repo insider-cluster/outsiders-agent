@@ -3097,8 +3097,8 @@
             return detail;
           }
 
-          function renderRuleset(ruleset, settings) {
-            const { id, label, confirmation, code } = ruleset;
+          function renderRuleset(ruleset) {
+            const { id, label, description, code } = ruleset;
             const section = el("section", "panel-body");
             const header = el("div", "ruleset-header");
             const heading = el("div", "ruleset-heading");
@@ -3119,23 +3119,12 @@
             selection.append(radio, toggle);
             header.append(heading, selection);
 
-            const cluster = `At least ${settings.clusterMinInsiders} distinct buyers within ` +
-              `${settings.clusterDays} calendar days through the triggering trade, with at least one purchase worth ` +
-              `${money.format(settings.minBuyCluster)} per buyer and ${money.format(settings.minTotal)} total.`;
-            const clusterConfirmation = confirmation
-              ? ` Also requires a qualifying Form 4 officer, or at least ${confirmation.minBuyers} buyers and ` +
-                `${money.format(confirmation.minTotal)} total, with qualifying purchases on at least ` +
-                `${confirmation.minTradeDates} distinct trade dates.`
-              : "";
-            const stake = `a stake increase of at least ${settings.stakeJumpPct}%`;
-            const single = `A purchase of at least ${money.format(settings.bigTrade)}, plus ` +
-              (confirmation ? `${stake}.` : `a top leadership role, a first purchase in at least 12 months, or ${stake}.`);
             const logic = el("dl", "ruleset-logic");
             logic.append(
               el("dt", "", "Clusters"),
-              ruleDetail(cluster + clusterConfirmation, "View cluster code", code.cluster),
-              el("dt", "", settings.singleBigEnabled ? "Single large buys" : "Single large buys · Disabled in settings"),
-              ruleDetail(single, "View single-buy code", code.single),
+              ruleDetail(description.cluster, "View cluster code", code.cluster),
+              el("dt", "", "Single large buys"),
+              ruleDetail(description.single, "View single-buy code", code.single),
             );
             section.append(header, logic);
             return section;
@@ -3145,9 +3134,9 @@
             setBusy(true);
             showStatus("Loading rulesets…");
             try {
-              const { active, settings, mock_mode, rulesets } = await api("/api/admin/rules");
+              const { active, mock_mode, rulesets } = await api("/api/admin/rules");
               renderMode(mock_mode);
-              list.replaceChildren(...rulesets.map((ruleset) => renderRuleset(ruleset, settings)));
+              list.replaceChildren(...rulesets.map(renderRuleset));
               updateSelection(active);
               list.hidden = false;
               showStatus("");

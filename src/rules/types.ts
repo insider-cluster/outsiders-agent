@@ -145,7 +145,7 @@ export interface SignalEvent {
   delivered?: boolean;
   /** Final decision for agent-created signals; legacy signals are `alert`. */
   status?: "alert" | "watchlist";
-  ruleset?: { id: RulesetId; settings: Omit<RuleOptions, "rulesetId"> };
+  ruleset?: { id: RulesetId; settings: RuleSettings };
 }
 
 /**
@@ -161,7 +161,7 @@ export function latestTradeDate(event: SignalEvent): string {
   return latest;
 }
 
-export interface RuleOptions {
+export interface RuleSettings {
   clusterDays: number;
   clusterMinInsiders: number;
   minBuyCluster: number;
@@ -171,7 +171,35 @@ export interface RuleOptions {
   dropPct: number;
   expireDays: number;
   singleBigEnabled: boolean;
-  rulesetId?: RulesetId;
+}
+
+export interface ClusterRuleInput {
+  buyerCount: number;
+  totalValue: number;
+  qualifyingPurchases: readonly Purchase[];
+}
+
+export interface RulesetMetadata {
+  label: string;
+  thresholds: Readonly<RuleSettings>;
+  description: { cluster: string; single: string };
+  clusterCodePreamble?: string;
+  singleCodePreamble?: string;
+  clusterReasons?: Readonly<Record<string, string>>;
+}
+
+export interface Ruleset {
+  readonly metadata: RulesetMetadata;
+  qualityMinimumCluster(cluster: ClusterRuleInput): string | null;
+  qualitySingleTrade(trade: SingleTradeRuleInput): boolean;
+}
+
+export interface SingleTradeRuleInput {
+  value: number;
+  stakeIncreasePct: number | null;
+  role: string;
+  officerTitle: string;
+  daysSincePreviousPurchase: number | null;
 }
 
 export interface Enrichment {

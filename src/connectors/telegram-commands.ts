@@ -459,11 +459,10 @@ export class TelegramCommands {
     const rules = this.config.rules;
     const agent = this.config.agent;
     return [
-      "<b>Current thresholds</b>",
-      `<code>CLUSTER_DAYS=${rules.clusterDays} CLUSTER_MIN_INSIDERS=${rules.clusterMinInsiders}`,
-      `MIN_BUY_CLUSTER=${rules.minBuyCluster} MIN_TOTAL=${rules.minTotal}`,
-      `BIG_TRADE=${rules.bigTrade} STAKE_JUMP_PCT=${rules.stakeJumpPct}`,
-      `EXPIRE_DAYS=${rules.expireDays} SINGLE_BIG_ENABLED=${rules.singleBigEnabled}</code>`,
+      `<b>Current ruleset</b> <code>${escapeHtml(rules.rulesetId)}</code>`,
+      `Cluster: ${rules.clusterMinInsiders} buyers in ${rules.clusterDays} days; $${rules.minBuyCluster} per buyer, $${rules.minTotal} total.`,
+      `Single buy: $${rules.bigTrade} minimum. Stake increase threshold: ${rules.stakeJumpPct}%.`,
+      `Repeat-alert cooldown: ${rules.expireDays} days.`,
       `<code>AGENT_TRIAGE_TOP_K=${agent.triageTopK} AGENT_MIN_SCORE=${agent.minScore}`,
       `AGENT_ALERT_MIN_CONFIDENCE=${agent.alertMinConfidence}`,
       `AGENT_WATCHLIST_MIN_CONFIDENCE=${agent.watchlistMinConfidence}</code>`,

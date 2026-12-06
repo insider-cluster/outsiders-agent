@@ -119,7 +119,8 @@ test("telegram /config exposes the current thresholds", async () => {
   try {
     await bot.handleUpdate(update("/config"));
     assert.equal(sent.length, 1);
-    assert.ok(sent[0]?.includes("CLUSTER_DAYS=5"));
+    assert.ok(sent[0]?.includes("2026-12-04-min-cluster-size"));
+    assert.ok(sent[0]?.includes("3 buyers in 5 days"));
     assert.ok(sent[0]?.includes("AGENT_ALERT_MIN_CONFIDENCE=65"));
   } finally {
     db.close();

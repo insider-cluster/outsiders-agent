@@ -58,22 +58,33 @@ For a sale the sign is negative and the formula uses `before = shares_after +
 shares`. A purchase that increases the stake by at least 25% is a conviction
 signal.
 
+## Rulesets
+
+Add a `YYYY-MM-DD-short-name.ts` file under `src/rules/rulesets/` to create a
+version. The filename is its ID. Default-export a class implementing `Ruleset`
+with a no-argument constructor, fixed thresholds, descriptions for `/admin/rules`,
+and the methods `qualityMinimumCluster` and `qualitySingleTrade`. The service
+discovers these files at startup. Select a version in `/admin/rules` or set
+`ACTIVE_RULESET` as the startup default; environment variables do not override
+a version's thresholds.
+
 ## Cluster rule
 
 A cluster exists when, for the same issuer:
 
-1. there are at least `CLUSTER_MIN_INSIDERS` distinct insiders (minimum and
-   default: 3);
-2. every insider has at least one purchase with a value greater than or equal to
-   `MIN_BUY_CLUSTER`;
+1. there are at least 3 distinct insiders;
+2. every insider has at least one purchase worth $10,000 or more;
 3. the sum of all the purchases of the qualified insiders in the window is
-   greater than or equal to `MIN_TOTAL`.
+   at least $500,000.
+
+The officer-or-breadth version also requires a qualifying officer or at least
+four buyers and $1 million total, with qualifying purchases on two trade dates.
 
 The window is inclusive and is computed backwards from the trade date that
 triggered the evaluation:
 
 ```text
-start = end_date - CLUSTER_DAYS days
+start = end_date - 5 calendar days
 trade_date BETWEEN start AND end_date
 ```
 
@@ -90,8 +101,7 @@ Important details:
 
 ### Example
 
-With the defaults, `CLUSTER_DAYS=5`, `MIN_BUY_CLUSTER=10.000`,
-`MIN_TOTAL=500.000`, `CLUSTER_MIN_INSIDERS=3`:
+Under the minimum-cluster-size ruleset:
 
 | Insider | Purchases in the window | Qualified | Total |
 |---|---|---|---|
@@ -116,18 +126,17 @@ independent information reach the same conclusion in the same window.
 
 ## Single large purchase rule
 
-A single purchase is significant when it is at least `BIG_TRADE` and satisfies at
-least one of the three conditions:
+Under the minimum-cluster-size ruleset, a single purchase is significant when
+it is at least $1 million and satisfies at least one of these conditions:
 
 - **first purchase in 12 months**: there is no previous purchase by the same
   insider on the same issuer, or the last one is older than 365 days;
-- **stake jump**: the personal stake grows by at least `STAKE_JUMP_PCT` percent;
+- **stake jump**: the personal stake grows by at least 25%;
 - **company top executive**: role or title contains CEO, chief executive, CFO,
   chief financial, president or chair.
 
-The rule is turned off with `SINGLE_BIG_ENABLED=false`. It does not require the
-cluster: a single 2 million purchase made by the CEO of a small company is
-already a signal.
+The officer-or-breadth version requires the 25% stake increase for single buys.
+A single buy does not require a qualifying cluster.
 
 A large purchase by a director without a first time and without a stake jump is
 not a signal. It is a conservative choice: without one of the three elements
@@ -146,7 +155,7 @@ Behavior:
 
 - a cluster with the same number of members is not republished;
 - a cluster is republished when the number of members grows;
-- after `EXPIRE_DAYS` days the state expires and the same cluster can go out
+- after 10 days the state expires and the same cluster can go out
   again;
 - a single purchase is not republished as long as the state is valid;
 - the expiry is renewed on every publication.

@@ -415,7 +415,7 @@ function correlationStateFor(
 }
 
 async function applyState(db: AgentDb, event: SignalEvent, expireDays: number): Promise<void> {
-  const state = correlationStateFor(event, expireDays);
+  const state = correlationStateFor(event, event.ruleset?.settings.expireDays ?? expireDays);
   await db.upsertState({
     key: state.key,
     issuerKey: state.issuerKey,

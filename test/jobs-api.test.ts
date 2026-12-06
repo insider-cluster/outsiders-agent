@@ -262,16 +262,22 @@ test("the rules catalog requires admin auth and identifies the active version", 
     assert.equal(response.headers.get("cache-control"), "no-store");
     const catalog = await response.json() as {
       active: string;
-      rulesets: Array<{ id: string; code: { cluster: string; single: string } }>;
+      rulesets: Array<{ id: string; description: { cluster: string; single: string }; code: { cluster: string; single: string } }>;
     };
     assert.equal(catalog.active, "2026-12-04-min-cluster-size");
     const active = catalog.rulesets.find((ruleset) => ruleset.id === catalog.active);
     const alternative = catalog.rulesets.find((ruleset) => ruleset.id === "2026-12-06-officer-or-breadth");
     assert.ok(active && alternative);
-    assert.match(active.code.cluster, /const confirmation = null;[\s\S]*function clusterQualification/);
-    assert.match(active.code.single, /const requireStakeJump = false;[\s\S]*function qualifiesSingleTrade/);
-    assert.match(alternative.code.cluster, /"minTradeDates": 2/);
-    assert.match(alternative.code.single, /const requireStakeJump = true;/);
+    assert.equal(Object.hasOwn(active, "confirmation"), false);
+    assert.equal(Object.hasOwn(alternative, "confirmation"), false);
+    assert.match(active.description.cluster, /3 distinct buyers/);
+    assert.match(alternative.description.cluster, /qualifying Form 4 officer/);
+    assert.match(active.code.cluster, /qualityMinimumCluster\(/);
+    assert.doesNotMatch(active.code.cluster, /isOfficer|tradeDates/);
+    assert.match(active.code.single, /isLeader \|\| isFirstBuy \|\| increasedStake/);
+    assert.match(alternative.code.cluster, /"minTradeDates": 2[\s\S]*qualityMinimumCluster\(/);
+    assert.match(alternative.code.single, /qualitySingleTrade\(/);
+    assert.doesNotMatch(alternative.code.single, /isLeader|isFirstBuy/);
   } finally {
     db.close();
   }
