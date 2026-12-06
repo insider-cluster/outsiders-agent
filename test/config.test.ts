@@ -12,7 +12,7 @@ test("mock mode is the default and needs no credentials", () => {
   assert.equal(config.rules.clusterMinInsiders, 3);
   assert.equal(config.rules.minBuyCluster, 10_000);
   assert.equal(config.rules.minTotal, 500_000);
-  assert.equal(config.rules.rulesetId, "2026-12-04-base");
+  assert.equal(config.rules.rulesetId, "2026-12-04-min-cluster-size");
   assert.equal(config.llm.enabled, false);
 });
 
@@ -77,5 +77,5 @@ test("cluster minimum cannot be lowered below three insiders", () => {
 
 test("an unknown active ruleset reports the available IDs", () => {
   assert.throws(() => loadConfig({ ACTIVE_RULESET: "2026-12-06-typo" }),
-    /ACTIVE_RULESET.*2026-12-04-base.*2026-12-06-confirm/);
+    /ACTIVE_RULESET.*2026-12-04-min-cluster-size.*2026-12-06-officer-or-breadth/);
 });

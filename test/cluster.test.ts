@@ -114,7 +114,7 @@ test("the default cluster rule waits for a third qualifying insider", () => {
 });
 
 test("experimental clusters need a qualifying officer or enough buying across dates", () => {
-  const rules = loadConfig({ ACTIVE_RULESET: "2026-12-06-confirm" }).rules;
+  const rules = loadConfig({ ACTIVE_RULESET: "2026-12-06-officer-or-breadth" }).rules;
   const first = buyer("1", "First", 250_000);
   const second = buyer("2", "Second", 250_000);
   const third = buyer("3", "Third", 250_000);
@@ -132,12 +132,12 @@ test("experimental clusters need a qualifying officer or enough buying across da
   assert.equal(evaluatePurchase(smaller, [earlier, second, third], rules, recentContext), null);
   const confirmed = evaluatePurchase(fourth, [earlier, second, third], rules, recentContext);
   assert.equal(confirmed?.count, 4);
-  assert.equal(confirmed.event.ruleset?.id, "2026-12-06-confirm");
+  assert.equal(confirmed.event.ruleset?.id, "2026-12-06-officer-or-breadth");
   assert.equal(confirmed.event.ruleset?.settings.minTotal, rules.minTotal);
 });
 
 test("experimental single-big trades need a material stake increase", () => {
-  const rules = loadConfig({ ACTIVE_RULESET: "2026-12-06-confirm" }).rules;
+  const rules = loadConfig({ ACTIVE_RULESET: "2026-12-06-officer-or-breadth" }).rules;
   const trade = buyer("1", "Officer", rules.bigTrade, {
     isOfficer: true, officerTitle: "CFO", stakeChangePct: rules.stakeJumpPct - 1,
   });

@@ -260,8 +260,8 @@ test("the rules catalog requires admin auth and identifies the active version", 
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
     const catalog = await response.json() as { active: string; rulesets: Array<{ id: string }> };
-    assert.equal(catalog.active, "2026-12-04-base");
-    assert.ok(catalog.rulesets.some((ruleset) => ruleset.id === "2026-12-06-confirm"));
+    assert.equal(catalog.active, "2026-12-04-min-cluster-size");
+    assert.ok(catalog.rulesets.some((ruleset) => ruleset.id === "2026-12-06-officer-or-breadth"));
   } finally {
     db.close();
   }
