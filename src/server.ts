@@ -454,8 +454,21 @@ export function createApp(deps: AppDeps): Hono {
       return c.json({ error: "invalid_cohort" }, 400);
     }
     if (!llm.enabled) return c.json({ error: "rule_proposals_unavailable" }, 503);
+    const proposalStartedAt = Date.now();
+    const scope = { horizon, cohort: cohort ?? "all" };
+    logger.info("rule proposals requested", { ...scope, mock_mode: config.mockMode });
     const ideas = await proposeRules({ horizon, cohort }, config, db, llm);
-    if (!ideas) return c.json({ error: "rule_proposals_failed" }, 502);
+    if (!ideas) {
+      logger.warn("rule proposals failed", { ...scope, duration_ms: Date.now() - proposalStartedAt });
+      return c.json({ error: "rule_proposals_failed" }, 502);
+    }
+    logger.info("rule proposals generated", {
+      ...scope,
+      ideas: ideas.length,
+      titles: ideas.map((idea) => idea.title),
+      mock_mode: config.mockMode,
+      duration_ms: Date.now() - proposalStartedAt,
+    });
     return c.json({ horizon, ideas, mock_mode: config.mockMode });
   });
 
