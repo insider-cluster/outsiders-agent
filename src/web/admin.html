@@ -237,6 +237,25 @@
         font-size: 13px;
       }
 
+      .panel-head.rules-panel-head {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        row-gap: 0;
+      }
+
+      .rules-panel-head p {
+        grid-column: 1 / -1;
+      }
+
+      #rules-status {
+        display: block;
+        grid-area: 1 / 2;
+        max-inline-size: min(42vw, 36ch);
+        margin-block-start: 2px;
+        line-height: 1.35;
+        text-align: right;
+      }
+
       .panel-body {
         padding: 18px 20px 20px;
       }
@@ -2035,13 +2054,11 @@
 
     <template id="admin-rules">
       <section class="panel" aria-labelledby="rules-title">
-        <div class="panel-head">
-          <div>
-            <h1 id="rules-title">Signal rules</h1>
-            <p>Compare the rules that qualify new purchases before agent review.</p>
-          </div>
+        <div class="panel-head rules-panel-head">
+          <h1 id="rules-title">Signal rules</h1>
+          <p>Compare the rules that qualify new purchases before agent review.</p>
+          <div class="status-line" id="rules-status" role="status"></div>
         </div>
-        <div class="panel-body status-line" id="rules-status" role="status">Loading rulesets…</div>
         <div id="rulesets" role="group" aria-label="Ruleset selection" hidden></div>
       </section>
     </template>
@@ -3044,7 +3061,6 @@
           }
 
           function showStatus(message, error = false) {
-            status.hidden = false;
             status.classList.toggle("error-text", error);
             status.textContent = message;
           }
@@ -3060,7 +3076,7 @@
                 body: JSON.stringify({ ruleset_id: radio.value }),
               });
               updateSelection(active);
-              status.hidden = true;
+              showStatus("");
             } catch {
               showStatus("Could not confirm the change. Refresh to check which ruleset is active.", true);
             } finally {
@@ -3134,7 +3150,7 @@
               list.replaceChildren(...rulesets.map((ruleset) => renderRuleset(ruleset, settings)));
               updateSelection(active);
               list.hidden = false;
-              status.hidden = true;
+              showStatus("");
             } catch {
               showStatus("Could not load rulesets. Use Refresh to try again.", true);
             } finally {
