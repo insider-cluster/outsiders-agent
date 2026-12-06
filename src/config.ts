@@ -27,6 +27,7 @@ export interface RulesConfig {
   dropPct: number;
   expireDays: number;
   singleBigEnabled: boolean;
+  requireSignalConfirmation: boolean;
 }
 
 export interface TelegramConfig {
@@ -169,6 +170,7 @@ const schema = z
     DROP_PCT: z.coerce.number().nonnegative().default(15),
     EXPIRE_DAYS: z.coerce.number().int().min(1).max(365).default(10),
     SINGLE_BIG_ENABLED: envBoolean(true),
+    REQUIRE_SIGNAL_CONFIRMATION: envBoolean(false),
 
     AGENT_ENABLED: envBoolean(true),
     AGENT_TRIAGE_TOP_K: z.coerce.number().int().min(1).max(50).default(5),
@@ -320,6 +322,7 @@ function buildConfig(env: Parsed): AppConfig {
       dropPct: env.DROP_PCT,
       expireDays: env.EXPIRE_DAYS,
       singleBigEnabled: env.SINGLE_BIG_ENABLED,
+      requireSignalConfirmation: env.REQUIRE_SIGNAL_CONFIRMATION,
     },
     agent: {
       enabled: env.AGENT_ENABLED,

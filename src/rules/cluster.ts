@@ -181,6 +181,16 @@ export function selectBuyers(
   days: number,
   minBuy: number,
 ): SignalMember[] {
+  return summarizeBuyers(history, issuerCik, endDate, days, minBuy).buyers;
+}
+
+function summarizeBuyers(
+  history: readonly Purchase[],
+  issuerCik: string,
+  endDate: string,
+  days: number,
+  minBuy: number,
+) {
   const startDate = addDays(endDate, -days);
   const inWindow = history.filter(
     (purchase) =>
@@ -189,9 +199,8 @@ export function selectBuyers(
       purchase.tradeDate >= startDate &&
       purchase.tradeDate <= endDate,
   );
-  const qualified = new Set(
-    inWindow.filter((purchase) => purchase.value >= minBuy).map((purchase) => ownerKeyOf(purchase)),
-  );
+  const qualifyingPurchases = inWindow.filter((purchase) => purchase.value >= minBuy);
+  const qualified = new Set(qualifyingPurchases.map(ownerKeyOf));
 
   const accumulators = new Map<string, BuyerAccumulator>();
   for (const purchase of inWindow) {
@@ -226,12 +235,13 @@ export function selectBuyers(
     }
   }
 
-  return [...accumulators.values()]
+  const buyers = [...accumulators.values()]
     .map((accumulator) => ({
       ...accumulator.member,
       value: Math.round(accumulator.member.value * 100) / 100,
     }))
     .sort((a, b) => b.value - a.value || a.ownerCik.localeCompare(b.ownerCik));
+  return { buyers, qualifyingPurchases };
 }
 
 export function previousBuyDate(
@@ -319,7 +329,7 @@ export function evaluatePurchase(
   const issuerKey = issuerKeyOf(purchase);
   const issuerName = purchase.issuerName || purchase.issuerCik;
   const ticker = purchase.ticker.toUpperCase();
-  const buyers = selectBuyers(
+  const { buyers, qualifyingPurchases } = summarizeBuyers(
     all,
     purchase.issuerCik,
     endDate,
@@ -328,7 +338,17 @@ export function evaluatePurchase(
   );
   const count = buyers.length;
   const total = buyers.reduce((sum, member) => sum + member.value, 0);
-  const cluster = count >= options.clusterMinInsiders && total >= options.minTotal;
+  const baseCluster = count >= options.clusterMinInsiders && total >= options.minTotal;
+  let clusterConfirmation: string | null = null;
+  if (baseCluster && options.requireSignalConfirmation) {
+    if (qualifyingPurchases.some((buyer) => buyer.isOfficer)) {
+      clusterConfirmation = "a qualifying buyer is a reported officer";
+    } else if (count >= 4 && total >= 1_000_000 &&
+      new Set(qualifyingPurchases.map((buyer) => buyer.tradeDate)).size >= 2) {
+      clusterConfirmation = "at least four buyers and $1M total, with qualifying purchases on multiple dates";
+    }
+  }
+  const cluster = baseCluster && (!options.requireSignalConfirmation || clusterConfirmation !== null);
 
   const role = purchase.role || "";
   const officerTitle = purchase.officerTitle || "";
@@ -344,7 +364,8 @@ export function evaluatePurchase(
   const big = value >= options.bigTrade;
   const change1m = context.enrichment?.change1m ?? null;
   const drop = change1m !== null && change1m <= -options.dropPct;
-  const single = options.singleBigEnabled && big && (top || first || jump);
+  const single = options.singleBigEnabled && big &&
+    (options.requireSignalConfirmation ? jump : top || first || jump);
 
   if (!cluster && !single) return null;
 
@@ -365,6 +386,7 @@ export function evaluatePurchase(
     reasons.push(
       `cluster of ${count} insiders buying in the last ${options.clusterDays} days`,
     );
+    if (clusterConfirmation) reasons.push(clusterConfirmation);
     reasonCodes.push("cluster");
   } else {
     reasons.push(`single purchase of ${money(value)} by a relevant insider`);

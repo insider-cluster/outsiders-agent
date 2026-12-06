@@ -168,6 +168,7 @@ export interface RuleOptions {
   dropPct: number;
   expireDays: number;
   singleBigEnabled: boolean;
+  requireSignalConfirmation?: boolean;
 }
 
 export interface Enrichment {
