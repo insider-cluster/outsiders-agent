@@ -11,6 +11,7 @@ import { AgentLoop } from "../src/agent/loop.ts";
 import type { AgentJobs, TriggerResult } from "../src/agent/jobs.ts";
 import type { TelegramCommands, TelegramUpdate } from "../src/connectors/telegram-commands.ts";
 import { createApp } from "../src/server.ts";
+import { ACTIVE_RULESET_STATE_KEY, DEFAULT_RULESET } from "../src/rules/registry.ts";
 import { makeSignal } from "./helpers.ts";
 
 function setup(evalResult: TriggerResult = { accepted: true, run_id: "eval-1", reason: "started" }) {
@@ -271,6 +272,49 @@ test("the rules catalog requires admin auth and identifies the active version", 
     assert.match(active.code.single, /const requireStakeJump = false;[\s\S]*function qualifiesSingleTrade/);
     assert.match(alternative.code.cluster, /"minTradeDates": 2/);
     assert.match(alternative.code.single, /const requireStakeJump = true;/);
+  } finally {
+    db.close();
+  }
+});
+
+test("admins can persist one active ruleset and a failed write leaves the selection intact", async (t) => {
+  const { app, db } = setup();
+  const headers = { Authorization: "Basic " + Buffer.from("admin:admin-test-password").toString("base64") };
+  const action = { "X-Outsiders-Action": "activate-ruleset" };
+  const alternative = "2026-12-06-officer-or-breadth";
+  const activate = (id: string, requestHeaders: Record<string, string>) => app.request("/api/admin/rules/active", {
+    method: "PUT",
+    headers: { ...requestHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify({ ruleset_id: id }),
+  });
+  const readActive = async () => {
+    const response = await app.request("/api/admin/rules", { headers });
+    const catalog = await response.json() as { active: string };
+    return catalog.active;
+  };
+
+  try {
+    assert.equal((await activate(alternative, action)).status, 401);
+    assert.equal((await activate(alternative, headers)).status, 400);
+    assert.equal((await activate("unknown", { ...headers, ...action })).status, 400);
+    assert.equal(db.getAppState(ACTIVE_RULESET_STATE_KEY), null);
+    assert.equal(await readActive(), DEFAULT_RULESET);
+
+    const activated = await activate(alternative, { ...headers, ...action });
+    assert.equal(activated.status, 200);
+    assert.deepEqual(await activated.json(), { active: alternative });
+    assert.equal(await readActive(), alternative);
+    assert.equal(db.getAppState(ACTIVE_RULESET_STATE_KEY), alternative);
+
+    const write = t.mock.method(db, "setAppState", () => { throw new Error("test write failure"); });
+    assert.equal((await activate(DEFAULT_RULESET, { ...headers, ...action })).status, 500);
+    assert.equal(await readActive(), alternative);
+    assert.equal(db.getAppState(ACTIVE_RULESET_STATE_KEY), alternative);
+    write.mock.restore();
+
+    assert.equal((await activate(DEFAULT_RULESET, { ...headers, ...action })).status, 200);
+    assert.equal(await readActive(), DEFAULT_RULESET);
+    assert.equal(db.getAppState(ACTIVE_RULESET_STATE_KEY), DEFAULT_RULESET);
   } finally {
     db.close();
   }

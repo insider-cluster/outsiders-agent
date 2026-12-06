@@ -29,7 +29,7 @@ import { buildDiagnostics } from "./admin/diagnostics.ts";
 import { isHorizon } from "./eval/returns.ts";
 import { proposeRules } from "./eval/proposals.ts";
 import { clusterQualification, qualifiesSingleTrade } from "./rules/cluster.ts";
-import { RULESETS } from "./rules/registry.ts";
+import { ACTIVE_RULESET_STATE_KEY, RULESETS, isRulesetId } from "./rules/registry.ts";
 
 export const SERVICE_NAME = "outsiders-agent";
 export const SERVICE_VERSION = "0.1.0";
@@ -187,6 +187,7 @@ export function createApp(deps: AppDeps): Hono {
     deps.capture ?? new CaptureJobManager({ config, loop, db, logger });
   const adminEnabled = config.admin.password.length > 0;
   const app = new Hono();
+  let rulesetWrites = Promise.resolve();
 
   app.use("*", async (c, next) => {
     await next();
@@ -262,6 +263,30 @@ export function createApp(deps: AppDeps): Hono {
         },
       })),
     });
+  });
+
+  app.put("/api/admin/rules/active", async (c) => {
+    c.header("Cache-Control", "no-store");
+    if (c.req.header("x-outsiders-action") !== "activate-ruleset") {
+      return c.json({ error: "invalid_action" }, 400);
+    }
+    const body = await c.req.json<{ ruleset_id?: unknown }>().catch(() => null);
+    const id = body?.ruleset_id;
+    if (typeof id !== "string" || !isRulesetId(id)) {
+      return c.json({ error: "invalid_ruleset" }, 400);
+    }
+
+    // Keep the database and in-memory selection in the same order when admins
+    // submit overlapping changes. Publish the selection only after it is saved.
+    const write = rulesetWrites.then(async () => {
+      const previous = config.rules.rulesetId;
+      await db.setAppState(ACTIVE_RULESET_STATE_KEY, id);
+      config.rules = { ...config.rules, rulesetId: id };
+      if (previous !== id) logger.info("active ruleset changed", { previous, active: id });
+    });
+    rulesetWrites = write.catch(() => {});
+    await write;
+    return c.json({ active: id });
   });
 
   app.get("/favicon.svg", (c) => {

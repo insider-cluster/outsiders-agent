@@ -10,7 +10,7 @@
  * page. The loop also owns the real-mode scheduler and skips overlapping runs.
  */
 
-import type { AppConfig } from "../config.ts";
+import type { AppConfig, RulesConfig } from "../config.ts";
 import type { AgentDb } from "../db-interface.ts";
 import type { ConnectorSet } from "../connectors/base.ts";
 import type { DeliveryResult } from "../connectors/telegram.ts";
@@ -368,7 +368,7 @@ export class AgentLoop {
     }
     this.running = true;
     try {
-      return await this.processBatch(purchases, options);
+      return await this.processBatch(purchases, options, this.config.rules);
     } finally {
       this.running = false;
       this.lastRunAt = new Date().toISOString();
@@ -399,6 +399,7 @@ export class AgentLoop {
     }
 
     this.running = true;
+    const rules = this.config.rules;
     const startedAt = new Date().toISOString();
     const totals = emptySummary();
     const results: BackfillDay[] = [];
@@ -469,7 +470,7 @@ export class AgentLoop {
               synthetic: false,
               deliver: options.deliver === true,
               storedFilingDay: day,
-            }));
+            }, rules));
           } else if (batch) {
             if (options.force) {
               await this.db.forgetSeenFilings(batch.filings.map((filing) => filing.accession));
@@ -477,7 +478,7 @@ export class AgentLoop {
             mergeSummary(summary, await this.processBatch(batch.purchases, {
               synthetic: false,
               deliver: options.deliver === true,
-            }));
+            }, rules));
           }
           const pipelineMs = Date.now() - fetchedAt;
           mergeSummary(totals, summary);
@@ -571,7 +572,8 @@ export class AgentLoop {
 
   private async processBatch(
     purchases: readonly Purchase[],
-    options: ProcessOptions = {},
+    options: ProcessOptions,
+    rules: RulesConfig,
   ): Promise<RunSummary> {
     const summary = emptySummary();
     const storedDay = options.storedFilingDay;
@@ -603,7 +605,7 @@ export class AgentLoop {
       const ordered = [...group].sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
       for (const purchase of ordered) {
         try {
-          await this.processPurchase(purchase, summary, options, batchOwnershipReports);
+          await this.processPurchase(purchase, summary, options, batchOwnershipReports, rules);
         } catch (error) {
           const message = messageOf(error);
           summary.errors.push(message);
@@ -630,12 +632,13 @@ export class AgentLoop {
     purchase: Purchase,
     history: readonly Purchase[],
     batchOwnershipReports: readonly Purchase[],
+    rules: RulesConfig,
   ): Promise<RuleDecision | null> {
     const issuerKey = issuerKeyOf(purchase);
     const clusterState = await this.db.getState(`cluster:${issuerKey}`);
 
     const evaluate = async (enrichment: Enrichment | null): Promise<RuleDecision | null> => {
-      let decision = evaluatePurchase(purchase, history, this.config.rules, {
+      let decision = evaluatePurchase(purchase, history, rules, {
         state: clusterState,
         batchOwnershipReports,
         enrichment,
@@ -643,7 +646,7 @@ export class AgentLoop {
       if (decision?.event.kind === "single_usa") {
         const singleState = await this.db.getState(decision.stateKey);
         if (singleState) {
-          decision = evaluatePurchase(purchase, history, this.config.rules, {
+          decision = evaluatePurchase(purchase, history, rules, {
             state: singleState,
             batchOwnershipReports,
             enrichment,
@@ -675,12 +678,13 @@ export class AgentLoop {
     summary: RunSummary,
     options: ProcessOptions,
     batchOwnershipReports: readonly Purchase[],
+    rules: RulesConfig,
   ): Promise<void> {
     const purchases = await this.db.allPurchasesForIssuer(purchase.issuerCik);
     const history = options.storedFilingDay
       ? purchases.filter((row) => row.filed && row.filed <= purchase.filed)
       : purchases;
-    const decision = await this.decide(purchase, history, batchOwnershipReports);
+    const decision = await this.decide(purchase, history, batchOwnershipReports, rules);
     if (!decision) return;
 
     const event = decision.event;

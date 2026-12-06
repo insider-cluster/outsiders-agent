@@ -1,4 +1,5 @@
 export const DEFAULT_RULESET = "2026-12-04-min-cluster-size";
+export const ACTIVE_RULESET_STATE_KEY = "rules:active";
 
 // Keep published IDs stable. Add a new dated entry when the logic changes.
 export const RULESETS = {

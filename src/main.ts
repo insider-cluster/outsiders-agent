@@ -20,6 +20,7 @@ import { SecClient } from "./edgar/client.ts";
 import { createApp, serve } from "./server.ts";
 import { CaptureJobManager } from "./admin/capture-job.ts";
 import { seedDemo } from "./mock/seed.ts";
+import { ACTIVE_RULESET_STATE_KEY, isRulesetId } from "./rules/registry.ts";
 
 async function main(): Promise<void> {
   let config;
@@ -42,6 +43,15 @@ async function main(): Promise<void> {
   });
 
   const db = await createDatabase(config, logger);
+  const savedRuleset = await db.getAppState(ACTIVE_RULESET_STATE_KEY);
+  if (savedRuleset !== null) {
+    if (isRulesetId(savedRuleset)) {
+      config.rules = { ...config.rules, rulesetId: savedRuleset };
+    } else {
+      logger.warn("saved ruleset unavailable; using configured default", { ruleset_id: config.rules.rulesetId });
+    }
+  }
+  logger.info("active ruleset loaded", { ruleset_id: config.rules.rulesetId });
   const bus = new SignalBus();
   const connectors = createConnectors({ config, db, logger });
   const llm = createLlm(config, logger);

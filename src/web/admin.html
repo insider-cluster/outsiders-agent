@@ -1314,7 +1314,22 @@
       .ruleset-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
       .ruleset-heading h2 { margin: 0; }
       #rulesets { border-top: 1px solid var(--line); }
-      .panel-body > .ruleset-switch { margin: 0; }
+      .panel-body > .ruleset-help { margin: 0; }
+      .ruleset-select {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 44px;
+        margin-top: 4px;
+        cursor: pointer;
+      }
+      .ruleset-select input {
+        width: 18px;
+        height: 18px;
+        margin: 0;
+        accent-color: var(--accent);
+      }
+      .ruleset-select:has(input:disabled) { cursor: wait; }
       .ruleset-logic { max-width: 72ch; margin: 12px 0 0; }
       .ruleset-logic dt { font-weight: 600; margin-top: 10px; }
       .ruleset-logic dd { margin: 2px 0 0; color: var(--muted); }
@@ -2021,10 +2036,10 @@
           </div>
         </div>
         <div class="panel-body">
-          <p class="hint ruleset-switch">To switch versions, set <code>ACTIVE_RULESET</code> to the ruleset ID and restart the service.</p>
+          <p class="hint ruleset-help">Select one ruleset for new processing. Your selection is saved and takes effect without a restart.</p>
           <p class="status-line" id="rules-status" role="status">Loading rulesets…</p>
         </div>
-        <div id="rulesets" hidden></div>
+        <div id="rulesets" role="group" aria-label="Ruleset selection" hidden></div>
       </section>
     </template>
 
@@ -3014,6 +3029,48 @@
           const refresh = $("refresh");
           const status = $("rules-status");
           const list = $("rulesets");
+          let activeId;
+
+          function updateSelection(id) {
+            activeId = id;
+            for (const radio of list.querySelectorAll('input[name="active-ruleset"]')) {
+              radio.checked = radio.value === id;
+              const state = radio.closest("section").querySelector(".ruleset-state");
+              state.textContent = radio.checked ? "Active" : "Inactive";
+              state.className = "ruleset-state badge " + (radio.checked ? "ok" : "info");
+            }
+          }
+
+          function setBusy(busy) {
+            refresh.disabled = busy;
+            for (const radio of list.querySelectorAll('input[name="active-ruleset"]')) radio.disabled = busy;
+          }
+
+          function showStatus(message, error = false) {
+            status.hidden = false;
+            status.classList.toggle("error-text", error);
+            status.textContent = message;
+          }
+
+          async function activate(radio) {
+            updateSelection(activeId);
+            setBusy(true);
+            showStatus("Saving ruleset…");
+            try {
+              const { active } = await api("/api/admin/rules/active", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json", "X-Outsiders-Action": "activate-ruleset" },
+                body: JSON.stringify({ ruleset_id: radio.value }),
+              });
+              updateSelection(active);
+              showStatus(`Active ruleset: ${active}.`);
+            } catch {
+              showStatus("Could not confirm the change. Refresh to check which ruleset is active.", true);
+            } finally {
+              setBusy(false);
+              if (document.activeElement === document.body) radio.focus({ preventScroll: true });
+            }
+          }
 
           function ruleDetail(description, summary, source) {
             const detail = el("dd", "", description);
@@ -3027,14 +3084,23 @@
             return detail;
           }
 
-          function renderRuleset(ruleset, active, settings) {
+          function renderRuleset(ruleset, settings) {
             const { id, label, confirmation, code } = ruleset;
             const section = el("section", "panel-body");
             const heading = el("div", "ruleset-heading");
             const title = el("h2", "", label);
             title.id = id;
             section.setAttribute("aria-labelledby", id);
-            heading.append(title, el("code", "", id), badge(active ? "Active" : "Inactive", active ? "ok" : "info"));
+            heading.append(title, el("code", "", id), el("span", "ruleset-state"));
+
+            const selection = el("label", "ruleset-select");
+            const radio = el("input");
+            radio.type = "radio";
+            radio.name = "active-ruleset";
+            radio.value = id;
+            radio.setAttribute("aria-label", `Use ${label}`);
+            radio.addEventListener("change", () => { void activate(radio); });
+            selection.append(radio, document.createTextNode("Use this ruleset"));
 
             const cluster = `At least ${settings.clusterMinInsiders} distinct buyers within ` +
               `${settings.clusterDays} calendar days through the triggering trade, with at least one purchase worth ` +
@@ -3054,29 +3120,24 @@
               el("dt", "", settings.singleBigEnabled ? "Single large buys" : "Single large buys · Disabled in settings"),
               ruleDetail(single, "View single-buy code", code.single),
             );
-            section.append(heading, logic);
+            section.append(heading, selection, logic);
             return section;
           }
 
           async function loadRules() {
-            refresh.disabled = true;
-            status.hidden = false;
-            status.classList.remove("error-text");
-            status.textContent = "Loading rulesets…";
+            setBusy(true);
+            showStatus("Loading rulesets…");
             try {
               const { active, settings, mock_mode, rulesets } = await api("/api/admin/rules");
               renderMode(mock_mode);
-              const ordered = rulesets.sort((a, b) =>
-                Number(b.id === active) - Number(a.id === active) || b.id.localeCompare(a.id));
-              list.replaceChildren(...ordered.map((ruleset) => renderRuleset(ruleset, ruleset.id === active, settings)));
+              list.replaceChildren(...rulesets.map((ruleset) => renderRuleset(ruleset, settings)));
+              updateSelection(active);
               list.hidden = false;
               status.hidden = true;
             } catch {
-              list.hidden = true;
-              status.classList.add("error-text");
-              status.textContent = "Could not load rulesets. Use Refresh to try again.";
+              showStatus("Could not load rulesets. Use Refresh to try again.", true);
             } finally {
-              refresh.disabled = false;
+              setBusy(false);
             }
           }
 
