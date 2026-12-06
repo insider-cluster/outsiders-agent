@@ -1229,7 +1229,6 @@
 
         .top-actions .btn,
         .review-layout :is(button, select),
-        #evaluations :is(button, select),
         #evaluation-run button,
         #capture-form :is(button, input[type="number"]) {
           min-height: 44px;
@@ -1414,7 +1413,7 @@
 
       .admin-section-nav a { flex: 0 0 auto; white-space: nowrap; text-decoration: none; }
       .admin-section-nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-      .admin-section-nav ~ .layout :is(h2[id], #evaluations) { scroll-margin-top: 76px; }
+      .admin-section-nav ~ .layout h2[id] { scroll-margin-top: 76px; }
       .admin-section-jump { display: none; }
 
       .review-tabs {
@@ -1527,8 +1526,6 @@
 
         .evaluation-table td[colspan],
         #review-table td:first-child { grid-column: 1 / -1; }
-        .overview-evaluations td:first-child:not([colspan]),
-        .overview-evaluations td:last-child:not([colspan]) { grid-column: span 2; }
 
         .evaluation-table td:first-child:not([colspan]) {
           display: flex;
@@ -1606,7 +1603,6 @@
           <option value="" selected disabled>Jump to section…</option>
         </select>
         <a class="btn ghost" href="#diagnostics-title">Diagnostics</a>
-        <a class="btn ghost" href="#evaluations">Return evaluations</a>
         <a class="btn ghost" href="#purchases-title">Purchases</a>
         <a class="btn ghost" href="#candidates-title">Candidates</a>
         <a class="btn ghost" href="#messages-title">Messages</a>
@@ -1630,39 +1626,6 @@
               <div class="skeleton"></div>
               <div class="skeleton"></div>
             </div>
-          </section>
-
-          <section class="panel" id="evaluations" aria-labelledby="evaluations-title">
-            <div class="panel-head">
-              <div>
-                <h2 id="evaluations-title">Return evaluations</h2>
-                <p>Review recent returns or open the <a href="/admin/evaluations">full evaluation dashboard</a>.</p>
-              </div>
-            </div>
-            <div class="table-wrap evaluation-table overview-evaluations" role="region" aria-label="Evaluation details" tabindex="0">
-              <table role="table" aria-label="Recent evaluation rows">
-                <thead role="rowgroup">
-                  <tr role="row">
-                    <th scope="col">Ticker</th>
-                    <th scope="col">Horizon</th>
-                    <th scope="col" class="eval-number">Return</th>
-                    <th scope="col" class="eval-number">SPY</th>
-                    <th scope="col" class="eval-number">vs SPY (pp)</th>
-                    <th scope="col">Entry date</th>
-                    <th scope="col">Evaluated</th>
-                  </tr>
-                </thead>
-                <tbody id="eval-body" role="rowgroup">
-                  <tr role="row"><td role="cell" colspan="7" class="empty">Loading results…</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <nav class="pager" id="eval-pager" aria-label="Evaluation pages" hidden>
-              <span class="pager-label" id="eval-page-info"></span>
-              <button class="btn ghost pager-step" id="eval-prev" type="button">← Previous</button>
-              <div class="pager-buttons" id="eval-pages"></div>
-              <button class="btn ghost pager-step" id="eval-next" type="button">Next →</button>
-            </nav>
           </section>
 
           <section class="panel" aria-labelledby="purchases-title">
@@ -2167,9 +2130,6 @@
         let candidatePage = 0;
         let messageRows = [];
         let messagePage = 0;
-        let evalRows = [];
-        let evalPage = 0;
-        let evalRowsRequest;
 
         function showError(message) {
           banner.textContent = message;
@@ -3472,62 +3432,6 @@
           return link;
         }
 
-        function showEvaluationRowsMessage(message, tone = "") {
-          const row = el("tr");
-          const cell = el("td", ("empty " + tone).trim(), message);
-          row.setAttribute("role", "row");
-          cell.setAttribute("role", "cell");
-          cell.colSpan = 7;
-          row.append(cell);
-          $("eval-body").replaceChildren(row);
-          $("eval-pager").hidden = true;
-        }
-
-        function renderEvaluationRows() {
-          if (!evalRows.length) {
-            showEvaluationRowsMessage("No results yet. Run an evaluation or wait for the daily run.");
-            return;
-          }
-          const page = pageSlice(evalRows, evalPage);
-          evalPage = page.page;
-          $("eval-body").replaceChildren(...page.rows.map((result) => {
-            const row = el("tr");
-            row.setAttribute("role", "row");
-            const evaluated = evaluationCell("Evaluated", fmtDate(result.evaluatedAt));
-            evaluated.append(evaluationSource(result));
-            const formatReturn = (value, unit) => value == null ? "—" : returns.format(value * 100) + unit;
-            row.append(
-              evaluationTicker(result),
-              evaluationCell("Horizon", result.horizon + "d"),
-              evaluationCell("Return", formatReturn(result.returnPct, "%"), "eval-number"),
-              evaluationCell("SPY", formatReturn(result.spyReturnPct, "%"), "eval-number"),
-              evaluationCell("vs SPY (pp)", formatReturn(result.excessPct, ""), "eval-number"),
-              evaluationCell("Entry date", fmtDay(result.entryDate)),
-              evaluated,
-            );
-            return row;
-          }));
-          renderPager("eval", page, (next) => {
-            evalPage = next;
-            renderEvaluationRows();
-          });
-        }
-
-        async function loadEvaluationRows() {
-          evalRowsRequest?.abort();
-          const request = new AbortController();
-          evalRowsRequest = request;
-          try {
-            const response = await api("/api/evaluations?limit=100", { signal: request.signal });
-            if (request.signal.aborted) return;
-            evalRows = response.evals;
-            renderEvaluationRows();
-          } catch (error) {
-            if (request.signal.aborted) return;
-            showEvaluationRowsMessage("Could not load evaluations: " + error.message, "error-text");
-          }
-        }
-
         function setupEvaluationRun(onComplete) {
           let status;
           let submitting = false;
@@ -3858,7 +3762,7 @@
             button.setAttribute("aria-busy", "true");
             button.textContent = "Refreshing…";
             try {
-              await Promise.all([loadOverview(), loadCandidates(), loadMessages(), loadEvaluationRows()]);
+              await Promise.all([loadOverview(), loadCandidates(), loadMessages()]);
             } finally {
               button.disabled = false;
               button.removeAttribute("aria-busy");
@@ -3916,14 +3820,6 @@
             messagePage += 1;
             renderMessagesPage();
           });
-          $("eval-prev").addEventListener("click", () => {
-            evalPage -= 1;
-            renderEvaluationRows();
-          });
-          $("eval-next").addEventListener("click", () => {
-            evalPage += 1;
-            renderEvaluationRows();
-          });
 
           $("refresh").addEventListener("click", refresh);
           void refresh();
@@ -3931,7 +3827,6 @@
           window.setInterval(() => {
             void loadCandidates();
             void loadMessages();
-            void loadEvaluationRows();
           }, 30000);
         }
 
