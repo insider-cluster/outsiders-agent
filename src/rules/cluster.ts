@@ -297,21 +297,23 @@ export function isStateExpired(state: CorrelationState, now: Date): boolean {
 }
 
 export function clusterQualification(
-  count: number,
-  total: number,
+  buyerCount: number,
+  totalValue: number,
   qualifyingPurchases: readonly Purchase[],
   settings: Pick<RuleOptions, "clusterMinInsiders" | "minTotal">,
   confirmation: (typeof RULESETS)[keyof typeof RULESETS]["confirmation"],
 ): "minimums" | "officer" | "breadth" | null {
-  const meetsMinimums = count >= settings.clusterMinInsiders && total >= settings.minTotal;
+  const meetsMinimums = buyerCount >= settings.clusterMinInsiders && totalValue >= settings.minTotal;
   if (!meetsMinimums) return null;
   if (!confirmation) return "minimums";
+
   if (qualifyingPurchases.some((buyer) => buyer.isOfficer)) return "officer";
-  if (count >= confirmation.minBuyers && total >= confirmation.minTotal &&
-    new Set(qualifyingPurchases.map((buyer) => buyer.tradeDate)).size >= confirmation.minTradeDates) {
-    return "breadth";
-  }
-  return null;
+
+  const tradeDates = new Set(qualifyingPurchases.map((buyer) => buyer.tradeDate));
+  const enoughBuyers = buyerCount >= confirmation.minBuyers;
+  const enoughValue = totalValue >= confirmation.minTotal;
+  const enoughDates = tradeDates.size >= confirmation.minTradeDates;
+  return enoughBuyers && enoughValue && enoughDates ? "breadth" : null;
 }
 
 export function qualifiesSingleTrade(
