@@ -12,12 +12,13 @@
  * The schema is idempotent and created on open. Tests use :memory:.
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import type { EvalCohort, EvalFilters, FilingDownloadOutcome, SignalFilters } from "./db-interface.ts";
+import { purchaseStorageId } from "./db-purchase-id.ts";
 import { likePattern, signalListSearch, signalTextSearch } from "./db-search.ts";
 import {
   FILING_DOWNLOAD_SCHEMA, LIST_FILING_DOWNLOADS, RECORD_FILING_DOWNLOAD, UPDATE_FILING_PURCHASES,
@@ -37,24 +38,6 @@ type Row = Record<string, SqlValue>;
 
 function asRows<T>(value: unknown): T[] {
   return value as T[];
-}
-
-function purchaseId(purchase: Purchase): string {
-  return createHash("sha1")
-    .update(
-      [
-        purchase.accession,
-        purchase.ownerCik,
-        purchase.tradeDate,
-        purchase.code,
-        purchase.shares,
-        purchase.price,
-        purchase.sharesAfter,
-      ].join("|"),
-      "utf8",
-    )
-    .digest("hex")
-    .slice(0, 32);
 }
 
 export interface DeliveryInput {
@@ -497,7 +480,7 @@ export class OutsidersDb {
     const now = new Date().toISOString();
     let inserted = 0;
     for (const purchase of purchases) {
-      const id = purchaseId(purchase);
+      const id = purchaseStorageId(purchase);
       const ownership = purchase.ownership ? JSON.stringify(purchase.ownership) : null;
       const result = statement.run(
         id,

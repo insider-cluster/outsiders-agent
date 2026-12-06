@@ -9,7 +9,7 @@
  * `$1..$n`; `INSERT ... ON CONFLICT DO NOTHING` is valid in both engines.
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
 
 import type {
@@ -29,6 +29,7 @@ import type {
   WeightRow,
 } from "./db.ts";
 import type { AgentDb, EvalCohort, EvalFilters, FilingDownloadOutcome, SignalFilters } from "./db-interface.ts";
+import { purchaseStorageId } from "./db-purchase-id.ts";
 import { likePattern, signalListSearch, signalTextSearch } from "./db-search.ts";
 import {
   FILING_DOWNLOAD_SCHEMA, LIST_FILING_DOWNLOADS, RECORD_FILING_DOWNLOAD, UPDATE_FILING_PURCHASES,
@@ -62,24 +63,6 @@ function num(value: unknown): number {
 
 function nullableNum(value: unknown): number | null {
   return value === null || value === undefined ? null : Number(value);
-}
-
-function purchaseId(purchase: Purchase): string {
-  return createHash("sha1")
-    .update(
-      [
-        purchase.accession,
-        purchase.ownerCik,
-        purchase.tradeDate,
-        purchase.code,
-        purchase.shares,
-        purchase.price,
-        purchase.sharesAfter,
-      ].join("|"),
-      "utf8",
-    )
-    .digest("hex")
-    .slice(0, 32);
 }
 
 const PG_SCHEMA = `
@@ -403,7 +386,7 @@ export class PostgresDb implements AgentDb {
     const now = new Date().toISOString();
     let inserted = 0;
     for (const purchase of purchases) {
-      const id = purchaseId(purchase);
+      const id = purchaseStorageId(purchase);
       const ownership = purchase.ownership ? JSON.stringify(purchase.ownership) : null;
       const changes = await tx.run(
         `
