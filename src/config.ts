@@ -9,6 +9,9 @@
 
 import { z } from "zod";
 
+import { DEFAULT_RULESET, RULESETS, isRulesetId, type RulesetId } from "./rules/registry.ts";
+import type { RuleOptions } from "./rules/types.ts";
+
 export type LlmProvider = "openai" | "ollama" | "disabled";
 
 /**
@@ -17,16 +20,8 @@ export type LlmProvider = "openai" | "ollama" | "disabled";
  */
 export type LlmReasoningEffort = "minimal" | "low" | "medium" | "high" | "none";
 
-export interface RulesConfig {
-  clusterDays: number;
-  clusterMinInsiders: number;
-  minBuyCluster: number;
-  minTotal: number;
-  bigTrade: number;
-  stakeJumpPct: number;
-  dropPct: number;
-  expireDays: number;
-  singleBigEnabled: boolean;
+export interface RulesConfig extends RuleOptions {
+  rulesetId: RulesetId;
 }
 
 export interface TelegramConfig {
@@ -169,6 +164,10 @@ const schema = z
     DROP_PCT: z.coerce.number().nonnegative().default(15),
     EXPIRE_DAYS: z.coerce.number().int().min(1).max(365).default(10),
     SINGLE_BIG_ENABLED: envBoolean(true),
+    ACTIVE_RULESET: z.custom<RulesetId>(
+      (value) => typeof value === "string" && isRulesetId(value),
+      { message: `Choose one of: ${Object.keys(RULESETS).join(", ")}` },
+    ).default(DEFAULT_RULESET),
 
     AGENT_ENABLED: envBoolean(true),
     AGENT_TRIAGE_TOP_K: z.coerce.number().int().min(1).max(50).default(5),
@@ -320,6 +319,7 @@ function buildConfig(env: Parsed): AppConfig {
       dropPct: env.DROP_PCT,
       expireDays: env.EXPIRE_DAYS,
       singleBigEnabled: env.SINGLE_BIG_ENABLED,
+      rulesetId: env.ACTIVE_RULESET,
     },
     agent: {
       enabled: env.AGENT_ENABLED,

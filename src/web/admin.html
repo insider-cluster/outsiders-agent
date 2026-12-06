@@ -223,6 +223,7 @@
         border-bottom: 1px solid var(--line);
       }
 
+      #rules-title,
       .panel-head h2,
       .panel > h2 {
         margin: 0;
@@ -1310,6 +1311,32 @@
       .admin-pages a:hover,
       .admin-pages a[aria-current="page"] { color: var(--accent); }
       .admin-pages a[aria-current="page"] { border-bottom-color: var(--accent); }
+      .ruleset-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+      .ruleset-heading h2 { margin: 0; }
+      #rulesets { border-top: 1px solid var(--line); }
+      .panel-body > .ruleset-switch { margin: 0; }
+      .ruleset-logic { max-width: 72ch; margin: 12px 0 0; }
+      .ruleset-logic dt { font-weight: 600; margin-top: 10px; }
+      .ruleset-logic dd { margin: 2px 0 0; color: var(--muted); }
+      .ruleset-code summary {
+        width: fit-content;
+        padding: 7px 0;
+        color: var(--accent);
+        cursor: pointer;
+        font-size: 13px;
+      }
+      .ruleset-code pre {
+        margin: 0 0 12px;
+        padding: 12px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--bg);
+        color: var(--text);
+        overflow-x: auto;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        line-height: 1.5;
+      }
       #evaluation-run { margin-bottom: 18px; }
       #evaluation-run .toolbar { border-bottom: 0; }
 
@@ -1508,6 +1535,7 @@
       <nav class="admin-pages" aria-label="Admin pages">
         <a class="link" href="/admin/info">Info</a>
         <a class="link" href="/admin/evaluations">Evaluations</a>
+        <a class="link" href="/admin/rules">Rules</a>
         <a class="link" href="/admin/operations">Operations</a>
       </nav>
       <div class="banner" id="error-banner" role="alert"></div>
@@ -1962,7 +1990,7 @@
           <div class="panel-head">
             <div>
               <h2 id="review-rules-title">Current ruleset</h2>
-              <p>Active settings for new signals. Historical signals may have used different settings.</p>
+              <p>Active settings for new signals. <a href="/admin/rules">Compare rulesets</a>.</p>
             </div>
           </div>
           <div class="panel-body review-rules" id="review-rules-content">Loading rules…</div>
@@ -1982,6 +2010,22 @@
           </div>
         </section>
       </div>
+    </template>
+
+    <template id="admin-rules">
+      <section class="panel" aria-labelledby="rules-title">
+        <div class="panel-head">
+          <div>
+            <h1 id="rules-title">Signal rules</h1>
+            <p>Compare the rules that qualify new purchases before agent review.</p>
+          </div>
+        </div>
+        <div class="panel-body">
+          <p class="hint ruleset-switch">To switch versions, set <code>ACTIVE_RULESET</code> to the ruleset ID and restart the service.</p>
+          <p class="status-line" id="rules-status" role="status">Loading rulesets…</p>
+        </div>
+        <div id="rulesets" hidden></div>
+      </section>
     </template>
 
     <script>
@@ -2966,6 +3010,80 @@
           return (days || []).reduce((total, day) => total + Number(day[key] || 0), 0);
         }
 
+        function setupRules() {
+          const refresh = $("refresh");
+          const status = $("rules-status");
+          const list = $("rulesets");
+
+          function ruleDetail(description, summary, source) {
+            const detail = el("dd", "", description);
+            const disclosure = el("details", "ruleset-code");
+            const block = el("pre");
+            block.tabIndex = 0;
+            block.setAttribute("aria-label", summary);
+            block.append(el("code", "", source));
+            disclosure.append(el("summary", "", summary), block);
+            detail.append(disclosure);
+            return detail;
+          }
+
+          function renderRuleset(ruleset, active, settings) {
+            const { id, label, confirmation, code } = ruleset;
+            const section = el("section", "panel-body");
+            const heading = el("div", "ruleset-heading");
+            const title = el("h2", "", label);
+            title.id = id;
+            section.setAttribute("aria-labelledby", id);
+            heading.append(title, el("code", "", id), badge(active ? "Active" : "Inactive", active ? "ok" : "info"));
+
+            const cluster = `At least ${settings.clusterMinInsiders} distinct buyers within ` +
+              `${settings.clusterDays} calendar days through the triggering trade, with at least one purchase worth ` +
+              `${money.format(settings.minBuyCluster)} per buyer and ${money.format(settings.minTotal)} total.`;
+            const clusterConfirmation = confirmation
+              ? ` Also requires a qualifying Form 4 officer, or at least ${confirmation.minBuyers} buyers and ` +
+                `${money.format(confirmation.minTotal)} total, with qualifying purchases on at least ` +
+                `${confirmation.minTradeDates} distinct trade dates.`
+              : "";
+            const stake = `a stake increase of at least ${settings.stakeJumpPct}%`;
+            const single = `A purchase of at least ${money.format(settings.bigTrade)}, plus ` +
+              (confirmation ? `${stake}.` : `a top leadership role, a first purchase in at least 12 months, or ${stake}.`);
+            const logic = el("dl", "ruleset-logic");
+            logic.append(
+              el("dt", "", "Clusters"),
+              ruleDetail(cluster + clusterConfirmation, "View cluster code", code.cluster),
+              el("dt", "", settings.singleBigEnabled ? "Single large buys" : "Single large buys · Disabled in settings"),
+              ruleDetail(single, "View single-buy code", code.single),
+            );
+            section.append(heading, logic);
+            return section;
+          }
+
+          async function loadRules() {
+            refresh.disabled = true;
+            status.hidden = false;
+            status.classList.remove("error-text");
+            status.textContent = "Loading rulesets…";
+            try {
+              const { active, settings, mock_mode, rulesets } = await api("/api/admin/rules");
+              renderMode(mock_mode);
+              const ordered = rulesets.sort((a, b) =>
+                Number(b.id === active) - Number(a.id === active) || b.id.localeCompare(a.id));
+              list.replaceChildren(...ordered.map((ruleset) => renderRuleset(ruleset, ruleset.id === active, settings)));
+              list.hidden = false;
+              status.hidden = true;
+            } catch {
+              list.hidden = true;
+              status.classList.add("error-text");
+              status.textContent = "Could not load rulesets. Use Refresh to try again.";
+            } finally {
+              refresh.disabled = false;
+            }
+          }
+
+          refresh.addEventListener("click", loadRules);
+          void loadRules();
+        }
+
         function setupEvaluationReview() {
           const tabs = [...document.querySelectorAll(".review-tabs [role=tab]")];
           const horizonOf = (tab) => Number(tab.dataset.horizon);
@@ -3717,6 +3835,7 @@
 
         if (page === "operations") setupCapture();
         else if (page === "evaluations") setupEvaluationReview();
+        else if (page === "rules") setupRules();
         else setupInfo();
       })();
     </script>

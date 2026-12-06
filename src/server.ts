@@ -28,6 +28,8 @@ import { CaptureError, CaptureJobManager } from "./admin/capture-job.ts";
 import { buildDiagnostics } from "./admin/diagnostics.ts";
 import { isHorizon } from "./eval/returns.ts";
 import { proposeRules } from "./eval/proposals.ts";
+import { clusterQualification, qualifiesSingleTrade } from "./rules/cluster.ts";
+import { RULESETS } from "./rules/registry.ts";
 
 export const SERVICE_NAME = "outsiders-agent";
 export const SERVICE_VERSION = "0.1.0";
@@ -233,9 +235,33 @@ export function createApp(deps: AppDeps): Hono {
     return c.redirect("/admin/info");
   });
 
-  app.on("GET", ["/admin/info", "/admin/evaluations", "/admin/operations"], (c) => {
+  app.on("GET", ["/admin/info", "/admin/evaluations", "/admin/rules", "/admin/operations"], (c) => {
     c.header("Cache-Control", "no-store");
     return c.html(adminHtml);
+  });
+
+  app.get("/api/admin/rules", (c) => {
+    c.header("Cache-Control", "no-store");
+    const { rulesetId, ...settings } = config.rules;
+    return c.json({
+      active: rulesetId,
+      settings,
+      mock_mode: config.mockMode,
+      rulesets: Object.entries(RULESETS).map(([id, definition]) => ({
+        id,
+        ...definition,
+        code: {
+          cluster: `const settings = { clusterMinInsiders: ${settings.clusterMinInsiders}, minTotal: ${settings.minTotal} };\n` +
+            `const confirmation = ${JSON.stringify(definition.confirmation, null, 2)};\n\n` +
+            clusterQualification.toString(),
+          single: `const enabled = ${settings.singleBigEnabled};\n` +
+            `const isBigTrade = value >= ${settings.bigTrade};\n` +
+            `const hasStakeJump = jumpPct !== null && jumpPct >= ${settings.stakeJumpPct};\n` +
+            `const requireStakeJump = ${Boolean(definition.confirmation)};\n\n` +
+            qualifiesSingleTrade.toString(),
+        },
+      })),
+    });
   });
 
   app.get("/favicon.svg", (c) => {

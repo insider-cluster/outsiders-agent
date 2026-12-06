@@ -16,6 +16,7 @@
 
 import { createHash } from "node:crypto";
 
+import { DEFAULT_RULESET, RULESETS } from "./registry.ts";
 import type {
   CorrelationState,
   Enrichment,
@@ -181,6 +182,16 @@ export function selectBuyers(
   days: number,
   minBuy: number,
 ): SignalMember[] {
+  return summarizeBuyers(history, issuerCik, endDate, days, minBuy).buyers;
+}
+
+function summarizeBuyers(
+  history: readonly Purchase[],
+  issuerCik: string,
+  endDate: string,
+  days: number,
+  minBuy: number,
+) {
   const startDate = addDays(endDate, -days);
   const inWindow = history.filter(
     (purchase) =>
@@ -189,9 +200,8 @@ export function selectBuyers(
       purchase.tradeDate >= startDate &&
       purchase.tradeDate <= endDate,
   );
-  const qualified = new Set(
-    inWindow.filter((purchase) => purchase.value >= minBuy).map((purchase) => ownerKeyOf(purchase)),
-  );
+  const qualifyingPurchases = inWindow.filter((purchase) => purchase.value >= minBuy);
+  const qualified = new Set(qualifyingPurchases.map(ownerKeyOf));
 
   const accumulators = new Map<string, BuyerAccumulator>();
   for (const purchase of inWindow) {
@@ -226,12 +236,13 @@ export function selectBuyers(
     }
   }
 
-  return [...accumulators.values()]
+  const buyers = [...accumulators.values()]
     .map((accumulator) => ({
       ...accumulator.member,
       value: Math.round(accumulator.member.value * 100) / 100,
     }))
     .sort((a, b) => b.value - a.value || a.ownerCik.localeCompare(b.ownerCik));
+  return { buyers, qualifyingPurchases };
 }
 
 export function previousBuyDate(
@@ -285,6 +296,35 @@ export function isStateExpired(state: CorrelationState, now: Date): boolean {
   return !Number.isFinite(expires) || expires < now.getTime();
 }
 
+export function clusterQualification(
+  count: number,
+  total: number,
+  qualifyingPurchases: readonly Purchase[],
+  settings: Pick<RuleOptions, "clusterMinInsiders" | "minTotal">,
+  confirmation: (typeof RULESETS)[keyof typeof RULESETS]["confirmation"],
+): "minimums" | "officer" | "breadth" | null {
+  const meetsMinimums = count >= settings.clusterMinInsiders && total >= settings.minTotal;
+  if (!meetsMinimums) return null;
+  if (!confirmation) return "minimums";
+  if (qualifyingPurchases.some((buyer) => buyer.isOfficer)) return "officer";
+  if (count >= confirmation.minBuyers && total >= confirmation.minTotal &&
+    new Set(qualifyingPurchases.map((buyer) => buyer.tradeDate)).size >= confirmation.minTradeDates) {
+    return "breadth";
+  }
+  return null;
+}
+
+export function qualifiesSingleTrade(
+  enabled: boolean,
+  isBigTrade: boolean,
+  isTopRole: boolean,
+  isFirstBuy: boolean,
+  hasStakeJump: boolean,
+  requireStakeJump: boolean,
+): boolean {
+  return enabled && isBigTrade && (requireStakeJump ? hasStakeJump : isTopRole || isFirstBuy || hasStakeJump);
+}
+
 /**
  * Evaluate one newly ingested purchase against the full purchase history.
  * Returns null when the purchase is not significant or is already covered by
@@ -299,6 +339,8 @@ export function evaluatePurchase(
   if ((purchase.market || "US").toUpperCase() !== "US") return null;
   if (!purchase.issuerCik) return null;
 
+  const { rulesetId = DEFAULT_RULESET, ...settings } = options;
+  const { confirmation } = RULESETS[rulesetId];
   const now = context.now ?? new Date();
   const endDate = /^\d{4}-\d{2}-\d{2}$/.test(purchase.tradeDate)
     ? purchase.tradeDate
@@ -319,7 +361,7 @@ export function evaluatePurchase(
   const issuerKey = issuerKeyOf(purchase);
   const issuerName = purchase.issuerName || purchase.issuerCik;
   const ticker = purchase.ticker.toUpperCase();
-  const buyers = selectBuyers(
+  const { buyers, qualifyingPurchases } = summarizeBuyers(
     all,
     purchase.issuerCik,
     endDate,
@@ -328,7 +370,8 @@ export function evaluatePurchase(
   );
   const count = buyers.length;
   const total = buyers.reduce((sum, member) => sum + member.value, 0);
-  const cluster = count >= options.clusterMinInsiders && total >= options.minTotal;
+  const qualification = clusterQualification(count, total, qualifyingPurchases, options, confirmation);
+  const cluster = qualification !== null;
 
   const role = purchase.role || "";
   const officerTitle = purchase.officerTitle || "";
@@ -344,7 +387,7 @@ export function evaluatePurchase(
   const big = value >= options.bigTrade;
   const change1m = context.enrichment?.change1m ?? null;
   const drop = change1m !== null && change1m <= -options.dropPct;
-  const single = options.singleBigEnabled && big && (top || first || jump);
+  const single = qualifiesSingleTrade(options.singleBigEnabled, big, top, first, jump, Boolean(confirmation));
 
   if (!cluster && !single) return null;
 
@@ -365,6 +408,12 @@ export function evaluatePurchase(
     reasons.push(
       `cluster of ${count} insiders buying in the last ${options.clusterDays} days`,
     );
+    if (qualification === "officer") {
+      reasons.push("a qualifying buyer is a reported officer");
+    } else if (qualification === "breadth" && confirmation) {
+      reasons.push(`at least ${confirmation.minBuyers} buyers and ${money(confirmation.minTotal)} total, ` +
+        `with qualifying purchases on at least ${confirmation.minTradeDates} trade dates`);
+    }
     reasonCodes.push("cluster");
   } else {
     reasons.push(`single purchase of ${money(value)} by a relevant insider`);
@@ -428,6 +477,7 @@ export function evaluatePurchase(
 
   const event: SignalEvent = {
     event_id: eventId,
+    ruleset: { id: rulesetId, settings },
     generated_at: now.toISOString(),
     kind,
     source: "sec_form4",

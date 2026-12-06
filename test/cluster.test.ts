@@ -113,6 +113,41 @@ test("the default cluster rule waits for a third qualifying insider", () => {
   assert.ok(decision.event.reasons.some((reason) => reason.includes("cluster of 3 insiders")));
 });
 
+test("experimental clusters need a qualifying officer or enough buying across dates", () => {
+  const rules = loadConfig({ ACTIVE_RULESET: "2026-12-06-officer-or-breadth" }).rules;
+  const first = buyer("1", "First", 250_000);
+  const second = buyer("2", "Second", 250_000);
+  const third = buyer("3", "Third", 250_000);
+  const fourth = buyer("4", "Fourth", 250_000);
+  const officer = { ...first, isOfficer: true, officerTitle: "CFO" };
+
+  assert.equal(evaluatePurchase(third, [first, second], rules, recentContext), null);
+  assert.equal(evaluatePurchase(third, [officer, second], rules, recentContext)?.count, 3);
+  const smallOfficer = buyer("5", "Small officer", rules.minBuyCluster - 1, { isOfficer: true });
+  assert.equal(evaluatePurchase(third, [first, second, smallOfficer], rules, recentContext), null);
+  assert.equal(evaluatePurchase(fourth, [first, second, third], rules, recentContext), null);
+
+  const earlier = { ...first, tradeDate: "2026-11-18" };
+  const smaller = { ...fourth, value: 249_999 };
+  assert.equal(evaluatePurchase(smaller, [earlier, second, third], rules, recentContext), null);
+  const confirmed = evaluatePurchase(fourth, [earlier, second, third], rules, recentContext);
+  assert.equal(confirmed?.count, 4);
+  assert.equal(confirmed.event.ruleset?.id, "2026-12-06-officer-or-breadth");
+  assert.equal(confirmed.event.ruleset?.settings.minTotal, rules.minTotal);
+});
+
+test("experimental single-big trades need a material stake increase", () => {
+  const rules = loadConfig({ ACTIVE_RULESET: "2026-12-06-officer-or-breadth" }).rules;
+  const trade = buyer("1", "Officer", rules.bigTrade, {
+    isOfficer: true, officerTitle: "CFO", stakeChangePct: rules.stakeJumpPct - 1,
+  });
+  assert.equal(evaluatePurchase(trade, [], loadConfig({}).rules, recentContext)?.event.kind, "single_usa");
+  assert.equal(evaluatePurchase(trade, [], rules, recentContext), null);
+  const confirmed = { ...trade, stakeChangePct: rules.stakeJumpPct };
+  assert.equal(evaluatePurchase(confirmed, [], rules, recentContext)?.event.kind, "single_usa");
+  assert.equal(evaluatePurchase(confirmed, [], { ...rules, singleBigEnabled: false }, recentContext), null);
+});
+
 test("identical trade amounts still count separately without a matching ownership link", () => {
   const first = buyer("0007654321", "Buyer Inc", 300_000, {
     ownership: { type: "D", nature: "", security: "Common stock" },
