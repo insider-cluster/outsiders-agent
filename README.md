@@ -3,7 +3,7 @@
 Autonomous agent that turns **SEC Form 4** insider buying into explained
 Telegram signals.
 
-<https://github.com/user-attachments/assets/ac3c8c8f-55da-4637-8d70-7bf95690cc9e>
+[Watch the 90-second Hacksgiving demo (MP4)](docs/hacksgiving-demo.mp4)
 
 It runs on a [Fly.io Sprite](https://fly.io/sprites) and was built for
 [Fly.io Hacksgiving 2026](https://fly.io/hacksgiving).
