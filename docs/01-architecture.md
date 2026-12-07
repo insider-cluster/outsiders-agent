@@ -9,7 +9,7 @@ not always-on Linux machine, and it must be demonstrable without credentials.
 Two requirements guide the architecture:
 
 - **a single process**: HTTP server, agent loop and scheduler share the same
-  Node 24 runtime and the same database (SQLite in mock, Postgres in production);
+  Node 24 runtime and the same PostgreSQL adapter in mock and production;
 - **controlled degradation**: every external dependency is optional and has an
   explicit state, visible in `/healthz`.
 
@@ -58,9 +58,9 @@ Two requirements guide the architecture:
 | `main.ts` | composition: config, database, connectors, server, scheduler, shutdown |
 | `config.ts` | environment reading and validation with Zod |
 | `server.ts` | Hono app, JSON API, status page, admin console, SSE, `node:http` adapter |
-| `db.ts` | SQLite schema and queries with `node:sqlite` |
 | `db-pg.ts` | Supabase Postgres schema and queries with `pg` |
-| `db-factory.ts` | SQLite/Postgres backend selection |
+| `db-factory.ts` | PostgreSQL initialization and mock/live schema selection |
+| `db-interface.ts`, `db-records.ts` | storage contracts and shared records |
 | `edgar/client.ts` | Atom feed, daily index, rate limit, retry |
 | `edgar/form4.ts` | Form 4 XML parsing and normalization |
 | `rules/cluster.ts` | deterministic rules, score, `event_id` |
@@ -80,9 +80,8 @@ Two requirements guide the architecture:
 
 1. `loadConfig()` validates the environment. If `MOCK_MODE=false` and a valid SEC
    User-Agent is missing, the process exits before opening the database.
-2. The database backend is opened (SQLite in mock, Supabase Postgres when
-   `DATABASE_URL` is set). The schema is idempotent and is created on the first
-   start.
+2. PostgreSQL is opened using `DATABASE_URL`. Numbered migrations run under a
+   transaction-scoped lock before the app serves requests.
 3. The connectors are built. Each one logs a line with the reason why it is
    active or disabled.
 4. In mock mode, if the database is empty, `seedDemo()` inserts the fixtures and
@@ -118,8 +117,8 @@ Two requirements guide the architecture:
 the correlator semantics: a cluster is computed over all the transactions in the
 window, not only over the batch just downloaded.
 
-In production the same schema lives on Supabase Postgres (`src/db-pg.ts`), with
-`DATABASE_URL`; mock and tests stay on SQLite. The detail is in
+Production uses Supabase PostgreSQL (`src/db-pg.ts`); mock server runs use a
+separate schema and tests open temporary schemas. The detail is in
 [`11-supabase.md`](11-supabase.md).
 
 The indexes cover the real queries: issuer and date for the window, owner for the
@@ -131,11 +130,12 @@ The agent can be restarted at any time. The protections are:
 
 - **seen accessions**: a document already processed is not re-analyzed;
 - **deterministic `event_id`**: the same cluster produces the same hash;
-- **`INSERT OR IGNORE`** on `candidates` and `signals`: a retry does not create duplicates;
+- **`ON CONFLICT DO NOTHING`** on `candidates` and `signals`: a retry does not create duplicates;
 - **candidate state**: `rejected`, `alert`, `watchlist` and `silence` are
   terminal and the same `event_id` is not proposed again;
 - **correlation state**: updated only on the terminal decision;
-- **per-chunk delivery**: Telegram resumes from the first unsent fragment;
+- **transactional outbox and per-chunk receipts**: an alert persists intent
+  before sending; future polls claim due work and skip acknowledged chunks;
 - **`feedback_applied`**: the same `(event_id, horizon)` pair does not update the
   weights twice.
 
@@ -160,9 +160,9 @@ run several readers against Postgres, not to add an orchestrator.
 
 ## Scheduler and concurrency
 
-The loop has a `running` flag. If a poll is still in progress, the next one is
-skipped and logged. This avoids two concurrent writes on the same correlation
-state. In mock mode the scheduler is disabled and there are no active timers.
+Production admission shares one process-local job slot across poll, evaluation
+and historical capture. Run one writer per live schema. The loop also guards
+direct calls. In mock mode the scheduler is disabled.
 
 Live return evaluation runs separately from publication. The Fly Machine
 triggers `/api/eval` three hours after the NYSE close. In real mode, trading
@@ -185,7 +185,7 @@ SSE. Dynamic text is inserted with `textContent`, not with `innerHTML`.
 
 | Aspect | Mock | Real |
 |---|---|---|
-| Network | none | EDGAR, prices, active connectors |
+| External providers | none | EDGAR, prices, active connectors |
 | Data | two deterministic scenarios | current Form 4s |
 | LLM | deterministic fixtures, no network | if there is a connector or a base URL |
 | Triage/decision | mock LLM or fallback | LLM with deterministic fallback |
@@ -200,8 +200,8 @@ the sources and destinations change.
 ## Deploy
 
 The Sprite runs `node --env-file-if-exists=.env dist/src/main.js` as a service.
-Mock mode and tests keep SQLite in `data/outsiders.db`; the deployed Sprite uses
-Supabase Postgres through `DATABASE_URL`. Secrets live in the Sprite's `.env`
+All modes use PostgreSQL; the deployed Sprite uses Supabase through
+`DATABASE_URL`. Secrets live in the Sprite's `.env`
 and, for first-party providers, in the Sprites connectors. They never appear in
 the repository or on the status page.
 

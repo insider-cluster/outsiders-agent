@@ -6,10 +6,12 @@ import {
   CaptureJobManager,
   type CaptureTaskHold,
 } from "../src/admin/capture-job.ts";
-import type { AgentLoop, BackfillDay, BackfillOptions, BackfillResult } from "../src/agent/loop.ts";
+import type { BackfillDay, BackfillOptions, BackfillResult } from "../src/agent/loop.ts";
 import { loadConfig } from "../src/config.ts";
-import { OutsidersDb } from "../src/db.ts";
+import { openTestDb } from "./helpers.ts";
 import { createLogger } from "../src/logger.ts";
+import { DEFAULT_RULESET } from "../src/rules/registry.ts";
+import { ActiveRuleset } from "../src/rules/selection.ts";
 import type { AcquireResult, TaskHoldSnapshot } from "../src/sprite/task-hold.ts";
 
 class FakeHold implements CaptureTaskHold {
@@ -63,6 +65,7 @@ function makeDay(day: string): BackfillDay {
 
 function fakeLoop(edgarConfigured = true) {
   const calls: string[] = [];
+  const versions: BackfillOptions["rulesetId"][] = [];
   let finish: (() => void) | null = null;
   const done = new Promise<void>((resolve) => {
     finish = resolve;
@@ -89,6 +92,7 @@ function fakeLoop(edgarConfigured = true) {
       } = {},
     ): Promise<BackfillResult> {
       calls.push(`${options.from}->${options.to}`);
+      versions.push(options.rulesetId);
       const day = makeDay(options.from);
       await hooks.onProgress?.({
         totalDays: 1,
@@ -125,25 +129,24 @@ function fakeLoop(edgarConfigured = true) {
         finished_at: "2026-11-20T00:00:01.000Z",
       };
     },
-  } as unknown as AgentLoop;
-  return { loop, calls, done };
+  };
+  return { loop, calls, versions, done };
 }
 
-function setup() {
+async function setup() {
   const config = loadConfig({
     MOCK_MODE: "false",
     SEC_USER_AGENT: "Outsiders Test test@example.com",
-    DB_PATH: ":memory:",
     LOG_LEVEL: "error",
     ADMIN_PASSWORD: "supersecret",
   });
-  const db = new OutsidersDb(":memory:");
+  const db = await openTestDb();
   const logger = createLogger("error");
   return { config, db, logger };
 }
 
 test("capture acquires the Sprite task, persists after the day and releases at the end", async () => {
-  const { config, db, logger } = setup();
+  const { config, db, logger } = await setup();
   const hold = new FakeHold();
   const { loop, done } = fakeLoop();
   try {
@@ -175,14 +178,14 @@ test("capture acquires the Sprite task, persists after the day and releases at t
     assert.equal(stored.snapshot.completed_days, 1);
     assert.equal(stored.snapshot.days[0]?.day, "2026-11-20");
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
-test("capture restores an interrupted run and resumes from the next day", async () => {
-  const { config, db, logger } = setup();
+test("capture resumes from the next day using the saved ruleset after activation changes", async () => {
+  const { config, db, logger } = await setup();
   const hold = new FakeHold();
-  const { loop, calls, done } = fakeLoop();
+  const { loop, calls, versions, done } = fakeLoop();
   try {
     await db.setAppState(
       "capture:current",
@@ -196,6 +199,7 @@ test("capture restores an interrupted run and resumes from the next day", async 
             maxDocumentsPerDay: 10,
             force: false,
             deliver: false,
+            rulesetId: DEFAULT_RULESET,
           },
           total_days: 3,
           completed_days: 1,
@@ -209,7 +213,9 @@ test("capture restores an interrupted run and resumes from the next day", async 
         },
       }),
     );
-    const manager = new CaptureJobManager({ config, loop, db, logger, hold });
+    const rulesets = new ActiveRuleset(config.rules, db, logger);
+    await rulesets.activate("2026-12-06-officer-or-breadth");
+    const manager = new CaptureJobManager({ config, loop, db, logger, hold, rulesets });
     await manager.whenReady();
     assert.equal(manager.status().state, "interrupted");
 
@@ -219,6 +225,7 @@ test("capture restores an interrupted run and resumes from the next day", async 
     await new Promise((resolve) => setTimeout(resolve, 10));
 
     assert.deepEqual(calls, ["2026-11-21->2026-11-22"]);
+    assert.deepEqual(versions, [DEFAULT_RULESET]);
     const status = manager.status();
     assert.equal(status.state, "completed");
     assert.equal(status.days.length, 2);
@@ -228,12 +235,12 @@ test("capture restores an interrupted run and resumes from the next day", async 
     );
     assert.deepEqual(hold.calls, ["acquire", "release"]);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("resume retries a failed day without duplicating it", async () => {
-  const { config, db, logger } = setup();
+  const { config, db, logger } = await setup();
   const hold = new FakeHold();
   const { loop, calls, done } = fakeLoop();
   try {
@@ -277,12 +284,12 @@ test("resume retries a failed day without duplicating it", async () => {
       ["2026-11-20"],
     );
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("capture refuses to start when the Sprite task cannot be acquired", async () => {
-  const { config, db, logger } = setup();
+  const { config, db, logger } = await setup();
   const hold = new FakeHold();
   hold.acquireResult = { ok: false, available: true, error: "boom" };
   const { loop } = fakeLoop();
@@ -301,12 +308,12 @@ test("capture refuses to start when the Sprite task cannot be acquired", async (
     assert.equal(manager.status().state, "idle");
     assert.equal(await db.getAppState("capture:current"), null);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("analysis can start without EDGAR and reserves the only job slot before acquiring its lease", async () => {
-  const { config, db, logger } = setup();
+  const { config, db, logger } = await setup();
   const hold = new FakeHold();
   const { loop, done } = fakeLoop(false);
   const manager = new CaptureJobManager({ config, loop, db, logger, hold });
@@ -326,6 +333,6 @@ test("analysis can start without EDGAR and reserves the only job slot before acq
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.deepEqual(hold.calls, ["acquire", "release"]);
   } finally {
-    db.close();
+    await db.close();
   }
 });

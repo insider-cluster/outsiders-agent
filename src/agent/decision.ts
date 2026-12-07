@@ -18,7 +18,7 @@ import {
   buildDecisionUserPrompt,
 } from "./prompt.ts";
 import { weightFactor } from "./weights.ts";
-import type { WeightRow } from "../db.ts";
+import type { WeightRow } from "../db-records.ts";
 
 export const ALERT_SCORE = 70;
 export const WATCHLIST_SCORE = 45;
@@ -58,7 +58,7 @@ export interface DecisionInput {
 }
 
 export interface DecisionDeps {
-  config: AppConfig;
+  config: Pick<AppConfig, "agent">;
   llm: LlmClient;
   logger: Logger;
 }

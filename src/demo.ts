@@ -5,11 +5,9 @@
  * CI shell and in a Sprite terminal without opening a port.
  */
 
-import { rmSync } from "node:fs";
-
-import { loadConfig } from "./config.ts";
+import { ConfigError, loadConfig } from "./config.ts";
 import { createLogger } from "./logger.ts";
-import { OutsidersDb } from "./db.ts";
+import { PostgresDb } from "./db-pg.ts";
 import { SignalBus } from "./bus.ts";
 import { createConnectors } from "./connectors/base.ts";
 import { createLlm } from "./agent/llm.ts";
@@ -18,24 +16,15 @@ import { seedDemo } from "./mock/seed.ts";
 import { formatEvent, splitMessage } from "./connectors/telegram.ts";
 import { formatEvalTable } from "./eval/returns.ts";
 
-const DEMO_DB = ".tmp/demo.db";
-
-function removeDemoDatabase(): void {
-  for (const suffix of ["", "-wal", "-shm"]) {
-    rmSync(`${DEMO_DB}${suffix}`, { force: true });
-  }
-}
-
 async function main(): Promise<void> {
-  removeDemoDatabase();
   const config = loadConfig({
     ...process.env,
     MOCK_MODE: "true",
-    DB_PATH: DEMO_DB,
     LOG_LEVEL: process.env["LOG_LEVEL"] ?? "warn",
   });
   const logger = createLogger(config.logLevel);
-  const db = new OutsidersDb(config.dbPath);
+  if (!config.databaseUrl) throw new ConfigError(["DATABASE_URL: provide a PostgreSQL database for the demo"]);
+  const db = await PostgresDb.openTemporary(config.databaseUrl, logger);
   const bus = new SignalBus();
   const connectors = createConnectors({ config, db, logger });
   const llm = createLlm(config, logger);
@@ -71,7 +60,7 @@ async function main(): Promise<void> {
       console.log(payload);
       console.log("");
       console.log("Synthetic returns:");
-      console.log(formatEvalTable(db.evalsForEvent(signal.event_id)));
+      console.log(formatEvalTable(await db.evalsForEvent(signal.event_id)));
       console.log("");
     }
 
@@ -81,7 +70,7 @@ async function main(): Promise<void> {
     console.log("  curl http://localhost:3000/api/signals");
     console.log("=".repeat(74));
   } finally {
-    db.close();
+    await db.close();
   }
 }
 

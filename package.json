@@ -12,7 +12,7 @@
     "dev": "node --env-file-if-exists=.env --watch src/main.ts",
     "build": "rm -rf dist && tsc -p tsconfig.json && mkdir -p dist/src && cp -R src/web dist/src/web && cp -R public dist/public",
     "start": "node --env-file-if-exists=.env dist/src/main.js",
-    "test": "node --test test/*.test.ts",
+    "test": "node --import ./test/no-provider-network.ts --test test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "smoke": "bash scripts/smoke.sh",
     "demo": "bash scripts/demo.sh",

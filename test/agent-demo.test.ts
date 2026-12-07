@@ -3,10 +3,11 @@ import { test } from "node:test";
 
 import { createLogger } from "../src/logger.ts";
 import { runAgentDemo } from "../src/demo-agent.ts";
+import { openTestDb } from "./helpers.ts";
 
 test("agent demo exercises triage, news, decisions and weights end to end", async () => {
   const run = await runAgentDemo({
-    dbPath: ":memory:",
+    db: await openTestDb(),
     logger: createLogger("error"),
     now: new Date("2026-11-24T15:00:00.000Z"),
   });
@@ -39,9 +40,9 @@ test("agent demo exercises triage, news, decisions and weights end to end", asyn
 
     const alertOutcome = outcomes.find((item) => item.signalStatus === "alert");
     assert.ok(alertOutcome);
-    const alertCandidate = run.db.getCandidate(alertOutcome.eventId);
+    const alertCandidate = await run.db.getCandidate(alertOutcome.eventId);
     assert.ok(alertCandidate);
-    const clusterState = run.db.getState(
+    const clusterState = await run.db.getState(
       `cluster:cik:${alertCandidate.event.issuer_cik}`,
     );
     assert.ok(clusterState);
@@ -49,22 +50,22 @@ test("agent demo exercises triage, news, decisions and weights end to end", asyn
 
     const silenceOutcome = outcomes.find((item) => item.signalStatus === "silence");
     assert.ok(silenceOutcome);
-    const silenceCandidate = run.db.getCandidate(silenceOutcome.eventId);
+    const silenceCandidate = await run.db.getCandidate(silenceOutcome.eventId);
     assert.ok(silenceCandidate);
-    const singleState = run.db.getState(
+    const singleState = await run.db.getState(
       `single:cik:${silenceCandidate.event.issuer_cik}:` +
         `${silenceCandidate.event.members[0]?.ownerCik ?? ""}`,
     );
     assert.ok(singleState);
     assert.equal(singleState.lastEventId, silenceOutcome.eventId);
   } finally {
-    run.db.close();
+    await run.db.close();
   }
 });
 
 test("agent demo second round produces no duplicates", async () => {
   const run = await runAgentDemo({
-    dbPath: ":memory:",
+    db: await openTestDb(),
     logger: createLogger("error"),
     now: new Date("2026-11-24T15:00:00.000Z"),
   });
@@ -76,6 +77,6 @@ test("agent demo second round produces no duplicates", async () => {
     assert.equal(second.before, second.after);
     assert.equal(second.decisionsBefore, second.decisionsAfter);
   } finally {
-    run.db.close();
+    await run.db.close();
   }
 });

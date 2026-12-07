@@ -17,15 +17,15 @@
  */
 
 import type { AppConfig } from "../config.ts";
-import type { FeedbackApplication, WeightRow } from "../db.ts";
+import type { CandidateRow, FeedbackApplication, WeightRow } from "../db-records.ts";
 import type { AgentDb } from "../db-interface.ts";
 import type { Logger } from "../logger.ts";
-import type { CandidateRow } from "../db.ts";
 import type { ReasonCode } from "../rules/types.ts";
 
 export interface WeightDeps {
-  config: AppConfig;
-  db: AgentDb;
+  config: Pick<AppConfig, "agent">;
+  db: Pick<AgentDb, "weightRows" | "weightMap" | "pendingCandidates" | "updateCandidateWeightedScore" |
+    "unappliedEvals" | "reasonCodesForEvent" | "applyFeedbackForEvent">;
   logger: Logger;
 }
 

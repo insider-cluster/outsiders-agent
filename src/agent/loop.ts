@@ -6,23 +6,25 @@
  *   Telegram delivery -> return evaluation.
  *
  * Every optional stage degrades to a no-op. Telegram is retried with backoff,
- * but a delivery failure never removes the signal from SQLite or the status
+ * but a delivery failure never removes the signal from storage or the status
  * page. The loop also owns the real-mode scheduler and skips overlapping runs.
  */
 
 import type { AppConfig } from "../config.ts";
 import type { RulesetId } from "../rules/registry.ts";
+import type { ActiveRuleset } from "../rules/selection.ts";
 import type { AgentDb } from "../db-interface.ts";
 import type { ConnectorSet } from "../connectors/base.ts";
-import type { DeliveryResult } from "../connectors/telegram.ts";
 import type { LlmClient } from "./llm.ts";
 import type { SecClient } from "../edgar/client.ts";
 import { downloadDateRange, type DownloadProgress } from "../edgar/download.ts";
+import { discoverFilings, downloadQueuedFilings, type LiveFilingSource } from "../edgar/live-ingestion.ts";
 import type { FetchLike } from "../http.ts";
 import type { Logger } from "../logger.ts";
 import type { SignalBus } from "../bus.ts";
-import { buildSystemPrompt, buildUserPrompt } from "./prompt.ts";
-import { evaluateSignal, HORIZONS, lastCompletedMarketDay, loadEvaluationBenchmark, type PriceBar } from "../eval/returns.ts";
+import { buildSystemPrompt, buildUserPrompt, templateExplanation } from "./prompt.ts";
+import { deliverQueuedAlert, deliveryIntent, type DeliveryDeps } from "./delivery.ts";
+import { evaluateSignalOutcome, HORIZONS, lastCompletedMarketDay, loadEvaluationBenchmark, type PriceBar } from "../eval/returns.ts";
 import { emptyTriageSummary, triagePending } from "./triage.ts";
 import type { TriageSummary } from "./triage.ts";
 import { applyFeedback, weightFactor, weightedScore } from "./weights.ts";
@@ -35,9 +37,10 @@ import {
   singleEventId,
 } from "../rules/cluster.ts";
 import { isPurchaseRecord } from "../edgar/form4.ts";
-import type { Enrichment, Purchase, RuleDecision, SignalEvent } from "../rules/types.ts";
+import type { CorrelationUpdate, Enrichment, Purchase, RuleDecision, SignalEvent } from "../rules/types.ts";
 import { PriceEnricher } from "../market/prices.ts";
 import type { PriceSnapshot } from "../market/prices.ts";
+import { YahooMarketData, type MarketData } from "../market/yahoo.ts";
 
 export interface AgentDeps {
   config: AppConfig;
@@ -46,8 +49,11 @@ export interface AgentDeps {
   llm: LlmClient;
   bus: SignalBus;
   logger: Logger;
-  edgar?: SecClient | null;
+  edgar?: (LiveFilingSource & Pick<SecClient, "captureDay">) | null;
   fetchImpl?: FetchLike;
+  rulesets?: Pick<ActiveRuleset, "current">;
+  marketData?: MarketData;
+  prices?: Pick<PriceEnricher, "enabled" | "forTicker" | "snapshot">;
 }
 
 export interface RunSummary {
@@ -64,8 +70,17 @@ export interface RunSummary {
   errors: string[];
 }
 
+export interface EvaluationBatch {
+  written: number;
+  failed: number;
+  missing: number;
+  notDue: number;
+  notEligible: number;
+}
+
 export interface ProcessOptions {
   synthetic?: boolean;
+  signal?: AbortSignal;
   /** false records a skipped delivery instead of calling Telegram. */
   deliver?: boolean;
   /** Reanalyze stored purchases and limit triage to this SEC filing date. */
@@ -90,6 +105,7 @@ export type BackfillMode = "replay" | "download" | "analysis";
 
 export interface BackfillOptions {
   mode?: BackfillMode;
+  rulesetId?: RulesetId;
   from: string;
   to: string;
   maxDocumentsPerDay: number;
@@ -198,20 +214,15 @@ function mergeSummary(target: RunSummary, source: RunSummary): void {
   target.errors.push(...source.errors);
 }
 
-function templateExplanation(event: SignalEvent): string {
-  const roles = [...new Set(event.members.map((member) => member.role).filter(Boolean))]
-    .slice(0, 3)
-    .join(", ");
-  const who = roles ? ` by ${roles}` : "";
-  return (
-    `The signal comes from ${event.insider_count} purchases reported to the SEC${who}. ` +
-    "This is public data and does not include intent or non-filed information. " +
-    "Check the SEC filing for the details of each transaction."
-  );
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function correlationUpdate(decision: RuleDecision): CorrelationUpdate {
+  return {
+    key: decision.stateKey,
+    issuerKey: decision.issuerKey,
+    lastCount: decision.count,
+    lastTotal: decision.total,
+    lastEventId: decision.event.event_id,
+    expiresAt: decision.expiresAt,
+  };
 }
 
 export class AgentLoop {
@@ -221,9 +232,11 @@ export class AgentLoop {
   private readonly llm: LlmClient;
   private readonly bus: SignalBus;
   private readonly logger: Logger;
-  private readonly edgar: SecClient | null;
+  private readonly edgar: NonNullable<AgentDeps["edgar"]> | null;
   private readonly fetchImpl: FetchLike;
-  private readonly prices: PriceEnricher;
+  private readonly prices: NonNullable<AgentDeps["prices"]>;
+  private readonly marketData: MarketData;
+  private readonly rulesets?: Pick<ActiveRuleset, "current">;
 
   private running = false;
   private timer: NodeJS.Timeout | null = null;
@@ -235,6 +248,7 @@ export class AgentLoop {
 
   constructor(deps: AgentDeps) {
     this.config = deps.config;
+    this.rulesets = deps.rulesets;
     this.db = deps.db;
     this.connectors = deps.connectors;
     this.llm = deps.llm;
@@ -242,10 +256,11 @@ export class AgentLoop {
     this.logger = deps.logger.child("agent");
     this.edgar = deps.edgar ?? null;
     this.fetchImpl = deps.fetchImpl ?? fetch;
-    this.prices = new PriceEnricher({
+    this.marketData = deps.marketData ?? new YahooMarketData(this.config.priceApiUrl, this.fetchImpl);
+    this.prices = deps.prices ?? new PriceEnricher({
       priceApiUrl: this.config.mockMode || !this.config.prices.enabled ? "" : this.config.priceApiUrl,
       logger: this.logger,
-      fetchImpl: this.fetchImpl,
+      marketData: this.marketData,
       timeoutMs: this.config.prices.timeoutMs,
       cacheTtlMs: this.config.prices.cacheTtlSeconds * 1000,
       lookbackDays: this.config.prices.lookbackDays,
@@ -254,6 +269,10 @@ export class AgentLoop {
 
   priceStatus(): PriceSnapshot {
     return this.prices.snapshot();
+  }
+
+  private currentRules() {
+    return this.rulesets?.current() ?? this.config.rules;
   }
 
   schedulerStatus(): SchedulerStatus {
@@ -271,7 +290,7 @@ export class AgentLoop {
     };
   }
 
-  start(intervalMs = this.config.pollIntervalSeconds * 1000): void {
+  start(trigger: () => Promise<unknown>, intervalMs = this.config.pollIntervalSeconds * 1000): void {
     if (this.config.mockMode) {
       this.logger.info("scheduler disabled in mock mode");
       return;
@@ -282,11 +301,12 @@ export class AgentLoop {
     }
     if (this.timer) return;
     this.logger.info("scheduler started", { interval_seconds: Math.round(intervalMs / 1000) });
-    this.timer = setInterval(() => {
-      void this.tick();
-    }, intervalMs);
+    const tick = () => void trigger().catch((error: unknown) => {
+      this.logger.error("scheduled poll admission failed", { error: messageOf(error) });
+    });
+    this.timer = setInterval(tick, intervalMs);
     this.timer.unref();
-    void this.tick();
+    tick();
   }
 
   stop(): void {
@@ -296,27 +316,7 @@ export class AgentLoop {
     }
   }
 
-  private async tick(): Promise<void> {
-    if (this.running) {
-      this.logger.warn("poll skipped, previous run still active");
-      return;
-    }
-    this.polls += 1;
-    try {
-      const summary = await this.runPoll();
-      this.lastSummary = summary;
-      if (summary.errors.length > 0) {
-        this.logger.warn("poll finished with errors", { errors: summary.errors });
-      }
-    } catch (error) {
-      this.lastError = messageOf(error);
-      this.logger.error("poll failed", { error: this.lastError });
-    } finally {
-      this.lastPollAt = new Date().toISOString();
-    }
-  }
-
-  async runPoll(): Promise<RunSummary> {
+  async runPoll(signal?: AbortSignal): Promise<RunSummary> {
     if (this.running) return emptySummary(true);
     if (this.config.mockMode) {
       this.logger.debug("poll skipped in mock mode");
@@ -332,32 +332,49 @@ export class AgentLoop {
       this.lastSummary = summary;
       return summary;
     }
+    this.running = true;
+    this.polls += 1;
+    const summary = emptySummary();
+    const rulesetId = this.currentRules().rulesetId;
     try {
+      signal?.throwIfAborted();
       // Drain candidates left pending by a previous cycle before fetching new
       // filings, so old work never starves behind a busy EDGAR batch.
-      if (this.config.agent.enabled) {
-        try {
-          await this.triagePending();
-        } catch (error) {
-          this.logger.error("initial triage drain failed", { error: messageOf(error) });
+      if (this.config.agent.enabled) await this.drainTriageInto(summary, { signal });
+      await this.recoverDeliveries(summary, signal);
+      summary.errors.push(...await discoverFilings(this.db, this.edgar, this.config.jobs.edgarMaxPages, new Date(), signal));
+      const batch = await downloadQueuedFilings(
+        this.db,
+        this.edgar,
+        this.config.jobs.edgarMaxDocumentsPerPoll,
+        this.config.edgarConcurrency,
+        signal,
+      );
+      summary.errors.push(...batch.errors);
+      mergeSummary(summary, await this.processBatch(batch.purchases, { signal }, rulesetId, false, batch.filings));
+      for (const filing of batch.filings) {
+        if (!await this.db.hasSeenFiling(filing.accession)) {
+          await this.db.deferLiveFiling(filing.accession, "filing_analysis_incomplete");
         }
       }
-      const purchases = await this.edgar.pollLatest(
-        this.config.jobs.edgarMaxDocumentsPerPoll,
-        this.config.jobs.edgarMaxPages,
-      );
-      return await this.processPurchases(purchases);
+      this.lastError = null;
     } catch (error) {
-      const message = messageOf(error);
+      const message = signal?.aborted ? "poll_interrupted" : messageOf(error);
       this.lastError = message;
       this.logger.error("EDGAR poll failed", { error: message });
-      return { ...emptySummary(), errors: [message] };
+      summary.errors.push(message);
+    } finally {
+      this.running = false;
+      this.lastRunAt = new Date().toISOString();
+      this.lastPollAt = this.lastRunAt;
+      this.lastSummary = summary;
     }
+    return summary;
   }
 
   /**
    * Process a batch of normalized transactions. The method is serialized: a
-   * concurrent call returns a skipped summary instead of racing SQLite state.
+   * concurrent call returns a skipped summary instead of racing correlation state.
    */
   async processPurchases(
     purchases: readonly Purchase[],
@@ -369,7 +386,7 @@ export class AgentLoop {
     }
     this.running = true;
     try {
-      return await this.processBatch(purchases, options, this.config.rules.rulesetId);
+      return await this.processBatch(purchases, options, this.currentRules().rulesetId);
     } finally {
       this.running = false;
       this.lastRunAt = new Date().toISOString();
@@ -400,7 +417,7 @@ export class AgentLoop {
     }
 
     this.running = true;
-    const rulesetId = this.config.rules.rulesetId;
+    const rulesetId = options.rulesetId ?? this.currentRules().rulesetId;
     const startedAt = new Date().toISOString();
     const totals = emptySummary();
     const results: BackfillDay[] = [];
@@ -459,6 +476,7 @@ export class AgentLoop {
           const batch = mode === "analysis" ? null : await this.edgar?.captureDay(
             new Date(`${day}T00:00:00.000Z`),
             options.maxDocumentsPerDay,
+            { signal: hooks.signal },
           );
           const fetchedAt = Date.now();
           const summary = emptySummary();
@@ -471,6 +489,7 @@ export class AgentLoop {
               synthetic: false,
               deliver: options.deliver === true,
               storedFilingDay: day,
+              signal: hooks.signal,
             }, rulesetId));
           } else if (batch) {
             if (options.force) {
@@ -479,6 +498,7 @@ export class AgentLoop {
             mergeSummary(summary, await this.processBatch(batch.purchases, {
               synthetic: false,
               deliver: options.deliver === true,
+              signal: hooks.signal,
             }, rulesetId));
           }
           const pipelineMs = Date.now() - fetchedAt;
@@ -507,6 +527,10 @@ export class AgentLoop {
             total_ms: Date.now() - dayStartedAt,
           };
         } catch (error) {
+          if (hooks.signal?.aborted) {
+            cancelled = true;
+            break;
+          }
           const message = messageOf(error);
           totals.errors.push(`${day}: ${message}`);
           dayResult = {
@@ -575,11 +599,14 @@ export class AgentLoop {
     purchases: readonly Purchase[],
     options: ProcessOptions,
     rulesetId: RulesetId,
+    drainFirst = true,
+    filings?: readonly { accession: string; form: string }[],
   ): Promise<RunSummary> {
     const summary = emptySummary();
     const storedDay = options.storedFilingDay;
+    const formByAccession = new Map(filings?.map((filing) => [filing.accession, filing.form]));
     // Existing pending work on the filing date is considered with the new candidates.
-    if (this.config.agent.enabled && !storedDay) await this.drainTriageInto(summary, options);
+    if (drainFirst && this.config.agent.enabled && !storedDay) await this.drainTriageInto(summary, options);
 
     const relevant = purchases.filter(
       (purchase) => isPurchaseRecord(purchase) && purchase.issuerCik,
@@ -595,6 +622,7 @@ export class AgentLoop {
     }
 
     for (const [groupKey, group] of groups) {
+      options.signal?.throwIfAborted();
       const first = group[0];
       if (!first) continue;
       const accession = first.accession;
@@ -604,10 +632,14 @@ export class AgentLoop {
       }
       if (!storedDay) await this.db.insertPurchases(group);
       const ordered = [...group].sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
+      let groupFailed = false;
       for (const purchase of ordered) {
+        options.signal?.throwIfAborted();
         try {
           await this.processPurchase(purchase, summary, options, batchOwnershipReports, rulesetId);
         } catch (error) {
+          options.signal?.throwIfAborted();
+          groupFailed = true;
           const message = messageOf(error);
           summary.errors.push(message);
           this.logger.error("purchase processing failed", {
@@ -616,13 +648,16 @@ export class AgentLoop {
           });
         }
       }
-      if (!storedDay) {
-        await this.db.markSeenFilings([{ accession: accession || groupKey, formType: "4", filed: first.filed }]);
+      if (!storedDay && !groupFailed) {
+        await this.db.markSeenFilings([{
+          accession: accession || groupKey, formType: formByAccession.get(accession) ?? "4", filed: first.filed,
+        }]);
       }
     }
 
+    options.signal?.throwIfAborted();
     if (!storedDay && !options.synthetic && this.config.jobs.evalOnPoll) {
-      summary.evaluated += await this.evaluatePending(10);
+      summary.evaluated += (await this.evaluatePending(10, options.signal)).written;
     }
     if (this.config.agent.enabled) await this.drainTriageInto(summary, options);
     await this.applyFeedbackInto(summary);
@@ -689,7 +724,8 @@ export class AgentLoop {
     if (!decision) return;
 
     const event = decision.event;
-    if ((await this.db.getSignal(event.event_id)) || (await this.db.getCandidate(event.event_id))) {
+    event.synthetic = options.synthetic === true;
+    if ((await this.db.hasSignal(event.event_id)) || (await this.db.hasCandidate(event.event_id))) {
       summary.duplicates += 1;
       return;
     }
@@ -724,6 +760,8 @@ export class AgentLoop {
       tradeDate: purchase.tradeDate,
       filed: purchase.filed,
       status: "pending",
+      correlation: correlationUpdate(decision),
+      deliveryPolicy: options.deliver === false ? "skip" : "send",
     });
     if (!inserted) {
       summary.duplicates += 1;
@@ -752,18 +790,6 @@ export class AgentLoop {
     summary: RunSummary,
     options: ProcessOptions,
   ): Promise<void> {
-    const codes = event.reason_codes ?? [];
-    await this.db.insertCandidate({
-      event,
-      baseScore: event.score,
-      weightedScore: event.score,
-      reasonCodes: codes,
-      accession: event.accession,
-      tradeDate: purchase.tradeDate,
-      filed: purchase.filed,
-      status: "alert",
-    });
-
     const [similar, news] = await Promise.all([
       this.connectors.pinecone.findSimilar(event),
       this.connectors.exa.search(event),
@@ -780,19 +806,30 @@ export class AgentLoop {
     event.synthetic = options.synthetic === true;
     event.status = "alert";
 
-    if (!(await this.db.insertSignal(event, options.synthetic === true, "alert"))) {
+    const correlation = correlationUpdate(decision);
+    const result = await this.db.finalizeCandidate({
+      eventId: event.event_id,
+      event,
+      status: "alert",
+      correlation,
+      delivery: deliveryIntent(event, options.deliver !== false),
+      candidate: {
+        event,
+        baseScore: event.score,
+        weightedScore: event.score,
+        reasonCodes: event.reason_codes ?? [],
+        accession: event.accession,
+        tradeDate: purchase.tradeDate,
+        filed: purchase.filed,
+        correlation,
+        deliveryPolicy: options.deliver === false ? "skip" : "send",
+      },
+    });
+    if (!result.signalInserted) {
       summary.duplicates += 1;
       return;
     }
 
-    await this.db.upsertState({
-      key: decision.stateKey,
-      issuerKey: decision.issuerKey,
-      lastCount: decision.count,
-      lastTotal: decision.total,
-      lastEventId: event.event_id,
-      expiresAt: decision.expiresAt,
-    });
     summary.newSignals += 1;
     this.bus.publish(event);
     this.logger.info("signal published", {
@@ -805,17 +842,16 @@ export class AgentLoop {
 
     await this.connectors.pinecone.remember(event);
 
-    const delivery =
-      options.deliver === false ? await this.skipDelivery(event) : await this.deliverWithRetry(event);
-    if (delivery.ok) {
+    const delivery = await deliverQueuedAlert(this.deliveryDeps(), event.event_id);
+    if (delivery?.ok) {
       summary.delivered += 1;
-    } else if (delivery.status === "failed") {
+    } else if (delivery?.status === "failed") {
       summary.deliveryFailures += 1;
       if (delivery.error) summary.errors.push(`telegram: ${delivery.error}`);
     }
 
     if (this.config.jobs.evalOnPoll) {
-      summary.evaluated += await this.evaluateSignalRows(event);
+      summary.evaluated += (await this.evaluateSignalRows(event, undefined, undefined, options.signal)).written;
     }
   }
 
@@ -827,19 +863,21 @@ export class AgentLoop {
     summary.duplicates += triage.duplicates;
     summary.evaluated += triage.evaluated;
     summary.feedbackApplied += triage.feedbackApplied;
+    summary.errors.push(...triage.errors);
   }
 
   private async drainTriage(options: ProcessOptions = {}): Promise<TriageSummary> {
     return triagePending({
-      config: this.config,
+      config: { ...this.config, rules: this.currentRules() },
       db: this.db,
       connectors: this.connectors,
       llm: this.llm,
       bus: this.bus,
       logger: this.logger,
       fetchImpl: this.fetchImpl,
-      deliver: (event) =>
-        options.deliver === false ? this.skipDelivery(event) : this.deliverWithRetry(event),
+      marketData: this.marketData,
+      sendAlerts: options.deliver,
+      signal: options.signal,
     }, options.storedFilingDay);
   }
 
@@ -850,6 +888,7 @@ export class AgentLoop {
     try {
       this.mergeTriage(summary, await this.drainTriage(options));
     } catch (error) {
+      options.signal?.throwIfAborted();
       const message = messageOf(error);
       summary.errors.push(`triage: ${message}`);
       this.logger.error("triage drain failed", { error: message });
@@ -890,54 +929,32 @@ export class AgentLoop {
     }
   }
 
-  /**
-   * Backfill replays historical filings without pretending they are new. The
-   * message is still recorded so the admin console shows why nothing was sent.
-   */
-  private async skipDelivery(event: SignalEvent): Promise<DeliveryResult> {
-    const detail = "backfill: invio Telegram disattivato";
-    await this.db.recordDelivery({
-      eventId: event.event_id,
-      channel: "telegram",
-      chunkIndex: 0,
-      status: "skipped",
-      error: detail,
-    });
+  private deliveryDeps(): DeliveryDeps {
     return {
-      ok: false,
-      status: "skipped",
-      chunks: 1,
-      sent: 0,
-      messageIds: [],
-      error: detail,
+      db: this.db,
+      logger: this.logger,
+      send: (event, chunks) => this.connectors.telegram.deliver(event, chunks),
     };
   }
 
-  private async deliverWithRetry(event: SignalEvent): Promise<DeliveryResult> {
-    let last: DeliveryResult = {
-      ok: false,
-      status: "failed",
-      chunks: 0,
-      sent: 0,
-      messageIds: [],
-      error: "delivery was not attempted",
-    };
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      last = await this.connectors.telegram.deliver(event);
-      if (last.ok || last.status !== "failed") return last;
-      if (attempt < 2) {
-        const backoff = 1000 * 2 ** attempt;
-        this.logger.warn("telegram retry scheduled", {
-          event_id: event.event_id,
-          backoff_ms: backoff,
-        });
-        await sleep(backoff);
-      }
+  private async recoverDeliveries(summary: RunSummary, signal?: AbortSignal): Promise<void> {
+    const deps = this.deliveryDeps();
+    for (let i = 0; i < 10; i += 1) {
+      signal?.throwIfAborted();
+      const delivery = await deliverQueuedAlert(deps);
+      if (!delivery) break;
+      if (delivery.ok) summary.delivered += 1;
+      else if (delivery.status === "failed") summary.deliveryFailures += 1;
     }
-    return last;
   }
 
-  private async evaluateSignalRows(event: SignalEvent, now = new Date(), benchmark?: readonly PriceBar[]): Promise<number> {
+  private async evaluateSignalRows(
+    event: SignalEvent,
+    now = new Date(),
+    benchmark?: readonly PriceBar[],
+    signal?: AbortSignal,
+  ): Promise<EvaluationBatch> {
+    const result: EvaluationBatch = { written: 0, failed: 0, missing: 0, notDue: 0, notEligible: 0 };
     try {
       const source = this.config.mockMode ? "synthetic" : "yahoo";
       const filingDate = event.filing_date?.slice(0, 10);
@@ -945,36 +962,49 @@ export class AgentLoop {
       const missingHorizons = HORIZONS.filter((horizon) => !existing.some((saved) =>
         saved.horizon === horizon && saved.source === source && saved.filingDate === filingDate,
       ));
-      const rows = await evaluateSignal(event, {
+      const outcome = await evaluateSignalOutcome(event, {
         mockMode: this.config.mockMode,
         priceApiUrl: this.config.priceApiUrl,
         logger: this.logger,
-        fetchImpl: this.fetchImpl,
+        marketData: this.marketData,
+        signal,
         now,
         benchmark,
         missingHorizons,
       });
-      return this.db.upsertEvals(rows);
+      if (outcome.status === "evaluated") {
+        result.written = await this.db.upsertEvals(outcome.rows);
+        if (outcome.missingHorizons > 0) result.missing += 1;
+      } else if (outcome.status === "provider_error") result.failed += 1;
+      else if (outcome.status === "missing_data") result.missing += 1;
+      else if (outcome.status === "not_eligible") result.notEligible += 1;
+      else result.notDue += 1;
     } catch (error) {
+      signal?.throwIfAborted();
       this.logger.warn("return evaluation failed", {
         event_id: event.event_id,
         error: messageOf(error),
       });
-      return 0;
+      result.failed += 1;
     }
+    return result;
   }
 
   async evaluateRecent(limit = 10): Promise<number> {
+    return (await this.evaluateBatchRecent(limit)).written;
+  }
+
+  async evaluateBatchRecent(limit = 10, signal?: AbortSignal): Promise<EvaluationBatch> {
     if (this.running) throw new Error("agent loop is already running");
     this.running = true;
     try {
-      return await this.evaluatePending(limit);
+      return await this.evaluatePending(limit, signal);
     } finally {
       this.running = false;
     }
   }
 
-  private async evaluatePending(limit: number): Promise<number> {
+  private async evaluatePending(limit: number, signal?: AbortSignal): Promise<EvaluationBatch> {
     const now = new Date();
     const filedBefore = this.config.mockMode ? undefined : lastCompletedMarketDay(now);
     const events = await this.db.signalsNeedingEval(limit, filedBefore);
@@ -984,14 +1014,24 @@ export class AgentLoop {
     const benchmark = oldestFiling
       ? await loadEvaluationBenchmark(oldestFiling, now, {
           priceApiUrl: this.config.priceApiUrl,
-          fetchImpl: this.fetchImpl,
+          marketData: this.marketData,
+          signal,
         })
       : undefined;
-    let written = 0;
+    const batch: EvaluationBatch = { written: 0, failed: 0, missing: 0, notDue: 0, notEligible: 0 };
     for (const event of events) {
-      written += await this.evaluateSignalRows(event, now, benchmark);
-      if (filedBefore) await this.db.markSignalEvalChecked(event.event_id, now.toISOString());
+      signal?.throwIfAborted();
+      const outcome = await this.evaluateSignalRows(event, now, benchmark, signal);
+      batch.written += outcome.written;
+      batch.failed += outcome.failed;
+      batch.missing += outcome.missing;
+      batch.notDue += outcome.notDue;
+      batch.notEligible += outcome.notEligible;
+      if (filedBefore) {
+        // This records an attempt and rotates the work. Missing rows stay eligible for retry.
+        await this.db.markSignalEvalChecked(event.event_id, now.toISOString());
+      }
     }
-    return written;
+    return batch;
   }
 }

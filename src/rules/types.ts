@@ -5,8 +5,6 @@
  * Telegram formatter and the reference services stay conceptually aligned.
  */
 
-import type { RulesetId } from "./registry.ts";
-
 export type SignalKind = "cluster_usa" | "single_usa";
 export type Priority = "HIGH" | "MEDIUM" | "LOW";
 
@@ -145,7 +143,7 @@ export interface SignalEvent {
   delivered?: boolean;
   /** Final decision for agent-created signals; legacy signals are `alert`. */
   status?: "alert" | "watchlist";
-  ruleset?: { id: RulesetId; settings: RuleSettings };
+  ruleset?: { id: string; settings: RuleSettings };
 }
 
 /**
@@ -213,6 +211,10 @@ export interface CorrelationState {
   lastTotal: number;
   lastEventId: string;
   expiresAt: string;
+}
+
+export interface CorrelationUpdate extends CorrelationState {
+  issuerKey: string;
 }
 
 export interface RuleContext {

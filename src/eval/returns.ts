@@ -9,19 +9,15 @@
  * network access. Synthetic rows are labelled as such.
  */
 
-import type { EvalRow } from "../db.ts";
+import type { EvalRow } from "../db-records.ts";
 import type { FetchLike } from "../http.ts";
-import { readJson, truncate } from "../http.ts";
 import type { Logger } from "../logger.ts";
 import type { SignalEvent } from "../rules/types.ts";
+import { YahooMarketData, yahooSymbol, type MarketData, type PriceBar } from "../market/yahoo.ts";
+import { HORIZONS, type Horizon } from "./horizons.ts";
 
-export const HORIZONS = [20, 40, 60] as const;
-export type Horizon = (typeof HORIZONS)[number];
-export const EVAL_HORIZONS_SQL = HORIZONS.join(", ");
-
-export function isHorizon(value: number): value is Horizon {
-  return HORIZONS.some((horizon) => horizon === value);
-}
+export { HORIZONS, isHorizon, type Horizon } from "./horizons.ts";
+export type { PriceBar } from "../market/yahoo.ts";
 export const BENCHMARK = "SPY";
 const marketClock = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/New_York",
@@ -32,33 +28,21 @@ const marketClock = new Intl.DateTimeFormat("en-US", {
   hourCycle: "h23",
 });
 
-export interface PriceBar {
-  date: string;
-  close: number;
-}
-
 export interface EvalOptions {
   mockMode: boolean;
   priceApiUrl: string;
   logger: Logger;
   fetchImpl?: FetchLike;
+  marketData?: MarketData;
+  signal?: AbortSignal;
   now?: Date;
   benchmark?: readonly PriceBar[];
   missingHorizons?: readonly Horizon[];
 }
 
-interface YahooChartResponse {
-  chart?: {
-    error?: { code?: string; description?: string } | null;
-    result?: Array<{
-      timestamp?: number[];
-      indicators?: {
-        adjclose?: Array<{ adjclose?: Array<number | null> }>;
-        quote?: Array<{ close?: Array<number | null> }>;
-      };
-    }>;
-  };
-}
+export type EvaluationOutcome =
+  | { status: "evaluated"; rows: EvalRow[]; missingHorizons: number }
+  | { status: "not_due" | "missing_data" | "not_eligible" | "provider_error" };
 
 function round(value: number, digits = 6): number {
   const factor = 10 ** digits;
@@ -115,50 +99,18 @@ async function fetchYahooSeries(
   symbol: string,
   start: Date,
   end: Date,
-  options: Pick<EvalOptions, "priceApiUrl" | "fetchImpl">,
+  options: Pick<EvalOptions, "priceApiUrl" | "fetchImpl" | "marketData" | "signal">,
 ): Promise<PriceBar[]> {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const period1 = Math.floor(start.getTime() / 1000);
-  const period2 = Math.floor(end.getTime() / 1000);
-  const url =
-    `${options.priceApiUrl}/${encodeURIComponent(symbol)}` +
-    `?period1=${period1}&period2=${period2}&interval=1d&events=history&includeAdjustedClose=true`;
-  const response = await fetchImpl(url, {
-    headers: { "User-Agent": "Mozilla/5.0 (compatible; OutsidersAgent/0.1)" },
-    signal: AbortSignal.timeout(15_000),
+  const market = options.marketData ?? new YahooMarketData(options.priceApiUrl, options.fetchImpl);
+  return market.dailyBars(symbol, {
+    start, end, close: "adjusted-series", timeoutMs: 15_000, signal: options.signal,
   });
-  if (!response.ok) {
-    throw new Error(`Price API HTTP ${response.status}: ${truncate(await response.text())}`);
-  }
-  const body = await readJson<YahooChartResponse>(response);
-  if (body.chart?.error) {
-    throw new Error(`Price API error: ${body.chart.error.description ?? body.chart.error.code ?? "unknown"}`);
-  }
-  const result = body.chart?.result?.[0];
-  const timestamps = result?.timestamp ?? [];
-  const adjusted = result?.indicators?.adjclose?.[0]?.adjclose ?? [];
-  const close = result?.indicators?.quote?.[0]?.close ?? [];
-  const bars: PriceBar[] = [];
-  for (let index = 0; index < timestamps.length; index += 1) {
-    const timestamp = timestamps[index];
-    const value = adjusted.length ? adjusted[index] : close[index];
-    if (timestamp === undefined || typeof value !== "number" || !Number.isFinite(value) || value <= 0) continue;
-    bars.push({
-      date: isoDay(new Date(timestamp * 1000)),
-      close: Number(value),
-    });
-  }
-  return bars.sort((a, b) => a.date.localeCompare(b.date));
-}
-
-function yahooSymbol(ticker: string): string {
-  return ticker.trim().toUpperCase().replaceAll(".", "-");
 }
 
 export async function loadEvaluationBenchmark(
   filed: string,
   now: Date,
-  options: Pick<EvalOptions, "priceApiUrl" | "fetchImpl">,
+  options: Pick<EvalOptions, "priceApiUrl" | "fetchImpl" | "marketData" | "signal">,
 ): Promise<PriceBar[]> {
   const completedThrough = lastCompletedMarketDay(now);
   const bars = await fetchYahooSeries(BENCHMARK, new Date(`${filed}T00:00:00.000Z`), now, options);
@@ -173,36 +125,46 @@ export async function evaluateSignal(
   event: SignalEvent,
   options: EvalOptions,
 ): Promise<EvalRow[]> {
+  const result = await evaluateSignalOutcome(event, options);
+  return result.status === "evaluated" ? result.rows : [];
+}
+
+export async function evaluateSignalOutcome(
+  event: SignalEvent,
+  options: EvalOptions,
+): Promise<EvaluationOutcome> {
   const symbol = yahooSymbol(event.ticker);
-  if (!symbol || symbol === "N/A") return [];
+  if (!symbol || symbol === "N/A") return { status: "not_eligible" };
   const filed = event.filing_date?.slice(0, 10) || (options.mockMode ? event.generated_at.slice(0, 10) : "");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(filed)) return [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(filed)) return { status: "not_eligible" };
   const start = new Date(`${filed}T00:00:00.000Z`);
-  if (!Number.isFinite(start.getTime()) || isoDay(start) !== filed) return [];
+  if (!Number.isFinite(start.getTime()) || isoDay(start) !== filed) return { status: "not_eligible" };
   const now = options.now ?? new Date();
   const completedThrough = lastCompletedMarketDay(now);
-  if (!options.mockMode && filed >= completedThrough) return [];
+  if (!options.mockMode && filed >= completedThrough) return { status: "not_due" };
 
   const source = options.mockMode ? "synthetic" : "yahoo";
   const wanted = options.missingHorizons ?? HORIZONS;
-  if (wanted.length === 0) return [];
+  if (wanted.length === 0) return { status: "not_due" };
   try {
     const benchmark = options.mockMode
       ? syntheticSeries(BENCHMARK, filed)
       : options.benchmark ?? await loadEvaluationBenchmark(filed, now, options);
     const entry = benchmark.findIndex((bar) => bar.date >= filed);
     const benchmarkEntry = benchmark[entry];
-    if (!benchmarkEntry || !wanted.some((horizon) => benchmark[entry + horizon])) return [];
+    if (!benchmarkEntry) return { status: "missing_data" };
+    const due = wanted.filter((horizon) => benchmark[entry + horizon]);
+    if (!due.length) return { status: "not_due" };
 
     const series = options.mockMode
       ? syntheticSeries(event.ticker, filed)
       : await fetchYahooSeries(symbol, start, now, options);
     const closes = new Map(series.map((bar) => [bar.date, bar.close]));
     const entryPrice = closes.get(benchmarkEntry.date);
-    if (!entryPrice) return [];
+    if (!entryPrice) return { status: "missing_data" };
 
     const rows: EvalRow[] = [];
-    for (const horizon of wanted) {
+    for (const horizon of due) {
       const exit = benchmark[entry + horizon];
       if (!exit) continue;
       const exitPrice = closes.get(exit.date);
@@ -223,13 +185,16 @@ export async function evaluateSignal(
         evaluatedAt: now.toISOString(),
       });
     }
-    return rows;
+    return rows.length
+      ? { status: "evaluated", rows, missingHorizons: due.length - rows.length }
+      : { status: "missing_data" };
   } catch (error) {
+    options.signal?.throwIfAborted();
     options.logger.warn("return evaluation skipped", {
       ticker: event.ticker,
-      error: error instanceof Error ? error.message : String(error),
+      error: error instanceof Error ? error.name : "unknown_error",
     });
-    return [];
+    return { status: "provider_error" };
   }
 }
 

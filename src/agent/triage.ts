@@ -14,24 +14,25 @@ import { z } from "zod";
 
 import type { AppConfig } from "../config.ts";
 import type { AgentDb } from "../db-interface.ts";
-import type { CandidateRow, AgentDecisionInput } from "../db.ts";
+import type { CandidateRow, AgentDecisionInput } from "../db-records.ts";
 import type { ConnectorSet } from "../connectors/base.ts";
-import type { DeliveryResult } from "../connectors/telegram.ts";
 import type { LlmClient } from "./llm.ts";
 import type { Logger } from "../logger.ts";
 import type { SignalBus } from "../bus.ts";
 import type { FetchLike } from "../http.ts";
-import type { ReasonCode, SignalEvent } from "../rules/types.ts";
+import type { CorrelationUpdate, ReasonCode, SignalEvent } from "../rules/types.ts";
+import { deliverQueuedAlert, deliveryIntent, type SendAlert } from "./delivery.ts";
 import {
   buildTriageSystemPrompt,
   buildTriageUserPrompt,
   buildSystemPrompt,
   buildUserPrompt,
+  templateExplanation,
 } from "./prompt.ts";
 import type { TriagePromptCandidate } from "./prompt.ts";
 import { planQueries, selectRelevant } from "./news.ts";
 import type { DroppedNews, QueryPlan, SelectedNews } from "./news.ts";
-import { decide, PROMPT_VERSION } from "./decision.ts";
+import { ALERT_SCORE, decide, PROMPT_VERSION, WATCHLIST_SCORE } from "./decision.ts";
 import type { DecisionAction, FinalDecision } from "./decision.ts";
 import {
   applyFeedback,
@@ -41,6 +42,7 @@ import {
 } from "./weights.ts";
 import type { FeedbackResult } from "./weights.ts";
 import { evaluateSignal } from "../eval/returns.ts";
+import type { MarketData } from "../market/yahoo.ts";
 
 export const triageSchema = z.object({
   selected: z
@@ -65,14 +67,17 @@ export const triageSchema = z.object({
 export type TriageOutput = z.infer<typeof triageSchema>;
 
 export interface TriageDeps {
-  config: AppConfig;
+  config: Pick<AppConfig, "agent" | "rules" | "jobs" | "priceApiUrl" | "mockMode">;
   db: AgentDb;
   connectors: ConnectorSet;
   llm: LlmClient;
   bus: SignalBus;
   logger: Logger;
   fetchImpl?: FetchLike;
-  deliver?: (event: SignalEvent) => Promise<DeliveryResult>;
+  marketData?: MarketData;
+  sendAlert?: SendAlert;
+  sendAlerts?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface CandidateTriageDecision {
@@ -116,6 +121,7 @@ export interface TriageSummary {
   evaluated: number;
   feedbackApplied: number;
   fallback: boolean;
+  errors: string[];
   outcomes: CandidateOutcome[];
 }
 
@@ -133,6 +139,7 @@ export function emptyTriageSummary(): TriageSummary {
     evaluated: 0,
     feedbackApplied: 0,
     fallback: false,
+    errors: [],
     outcomes: [],
   };
 }
@@ -143,18 +150,6 @@ function messageOf(error: unknown): string {
 
 function modelName(llm: LlmClient): string {
   return llm.enabled ? llm.statusText : "deterministic";
-}
-
-function templateExplanation(event: SignalEvent): string {
-  const roles = [...new Set(event.members.map((member) => member.role).filter(Boolean))]
-    .slice(0, 3)
-    .join(", ");
-  const who = roles ? ` by ${roles}` : "";
-  return (
-    `The signal comes from ${event.insider_count} purchases reported to the SEC${who}. ` +
-    "This is public data and does not include intent or non-filed information. " +
-    "Check the SEC filing for the details of each transaction."
-  );
 }
 
 function compactCandidate(candidate: CandidateRow): TriagePromptCandidate {
@@ -172,15 +167,14 @@ function compactCandidate(candidate: CandidateRow): TriagePromptCandidate {
   };
 }
 
-async function recordDecision(
-  db: AgentDb,
+function decisionRecord(
   input: Omit<AgentDecisionInput, "inputSummary" | "output"> & {
     event: SignalEvent;
     inputSummary: Record<string, unknown>;
     output: Record<string, unknown>;
   },
-): Promise<void> {
-  await db.insertDecision({
+): AgentDecisionInput {
+  return {
     eventId: input.eventId,
     stage: input.stage,
     action: input.action,
@@ -197,17 +191,17 @@ async function recordDecision(
       ...input.inputSummary,
     },
     output: input.output,
-  });
+  };
 }
 
 /**
- * Pure triage step: choose which pending candidates deserve research. Invalid
+ * Choose which pending candidates deserve research, then persist that choice. Invalid
  * or duplicate ids are ignored; if no valid model selection survives, the
  * weighted-score fallback is used.
  */
 export async function runTriage(
   candidates: readonly CandidateRow[],
-  deps: TriageDeps,
+  deps: Pick<TriageDeps, "config" | "db" | "llm" | "logger">,
 ): Promise<TriageStepResult> {
   const { config, db, llm, logger } = deps;
   const agent = config.agent;
@@ -318,7 +312,7 @@ export async function runTriage(
     const candidate = byId.get(entry.candidateId);
     if (!candidate) continue;
     await db.updateCandidateStatus(candidate.eventId, "selected");
-    await recordDecision(db, {
+    await db.insertDecision(decisionRecord({
       eventId: candidate.eventId,
       event: candidate.event,
       stage: "triage",
@@ -342,14 +336,12 @@ export async function runTriage(
         expected_value: entry.expectedValue,
         reason: entry.reason,
       },
-    });
+    }));
   }
   for (const entry of rejected) {
     const candidate = byId.get(entry.candidateId);
     if (!candidate) continue;
-    await db.updateCandidateStatus(candidate.eventId, "rejected");
-    await applyState(db, candidate.event, config.rules.expireDays);
-    await recordDecision(db, {
+    const decision = decisionRecord({
       eventId: candidate.eventId,
       event: candidate.event,
       stage: "triage",
@@ -373,6 +365,12 @@ export async function runTriage(
         reason: entry.reason,
       },
     });
+    await db.finalizeCandidate({
+      eventId: candidate.eventId,
+      status: "rejected",
+      correlation: correlationFor(candidate, config.rules.expireDays),
+      decision,
+    });
   }
 
   logger.info("triage completed", {
@@ -387,14 +385,7 @@ export async function runTriage(
 function correlationStateFor(
   event: SignalEvent,
   expireDays: number,
-): {
-  key: string;
-  issuerKey: string;
-  lastCount: number;
-  lastTotal: number;
-  lastEventId: string;
-  expiresAt: string;
-} {
+): CorrelationUpdate {
   const issuerKey = event.issuer_cik.trim()
     ? `cik:${event.issuer_cik.trim()}`
     : `name:${event.issuer_name.trim().toLowerCase()}`;
@@ -414,16 +405,11 @@ function correlationStateFor(
   };
 }
 
-async function applyState(db: AgentDb, event: SignalEvent, expireDays: number): Promise<void> {
-  const state = correlationStateFor(event, event.ruleset?.settings.expireDays ?? expireDays);
-  await db.upsertState({
-    key: state.key,
-    issuerKey: state.issuerKey,
-    lastCount: state.lastCount,
-    lastTotal: state.lastTotal,
-    lastEventId: state.lastEventId,
-    expiresAt: state.expiresAt,
-  });
+function correlationFor(candidate: CandidateRow, expireDays: number): CorrelationUpdate {
+  return candidate.correlation ?? correlationStateFor(
+    candidate.event,
+    candidate.event.ruleset?.settings.expireDays ?? expireDays,
+  );
 }
 
 async function enrichEvent(
@@ -464,22 +450,20 @@ async function evaluateEvent(event: SignalEvent, deps: TriageDeps): Promise<numb
       priceApiUrl: deps.config.priceApiUrl,
       logger: deps.logger,
       fetchImpl: deps.fetchImpl,
+      marketData: deps.marketData,
+      signal: deps.signal,
     });
     if (rows.length === 0) return 0;
     await deps.db.upsertEvals(rows);
     return rows.length;
   } catch (error) {
+    deps.signal?.throwIfAborted();
     deps.logger.warn("return evaluation failed", {
       event_id: event.event_id,
       error: messageOf(error),
     });
     return 0;
   }
-}
-
-async function deliverEvent(event: SignalEvent, deps: TriageDeps): Promise<DeliveryResult> {
-  if (deps.deliver) return deps.deliver(event);
-  return deps.connectors.telegram.deliver(event);
 }
 
 async function processSelected(
@@ -523,7 +507,7 @@ async function processSelected(
     })),
   );
 
-  await recordDecision(db, {
+  await db.insertDecision(decisionRecord({
     eventId: candidate.eventId,
     event,
     stage: "news",
@@ -559,7 +543,7 @@ async function processSelected(
       news_fallback: newsSelection.fallback,
       inserted: insertedNews,
     },
-  });
+  }));
 
   const weights = await db.weightMap();
   const decision = await decide(
@@ -582,7 +566,7 @@ async function processSelected(
     await enrichEvent(event, newsSelection.selected, deps);
   }
 
-  await recordDecision(db, {
+  const audit = decisionRecord({
     eventId: candidate.eventId,
     event,
     stage: "final",
@@ -607,8 +591,8 @@ async function processSelected(
       thresholds: {
         alert_min_confidence: config.agent.alertMinConfidence,
         watchlist_min_confidence: config.agent.watchlistMinConfidence,
-        alert_score: 70,
-        watchlist_score: 45,
+        alert_score: ALERT_SCORE,
+        watchlist_score: WATCHLIST_SCORE,
       },
     },
     output: {
@@ -622,13 +606,25 @@ async function processSelected(
     },
   });
 
+  const result = await db.finalizeCandidate({
+    eventId: candidate.eventId,
+    status: decision.action,
+    event,
+    correlation: correlationFor(candidate, config.rules.expireDays),
+    decision: audit,
+    delivery: decision.action === "alert"
+      ? deliveryIntent(event, deps.sendAlerts !== false && candidate.deliveryPolicy !== "skip")
+      : undefined,
+  });
+  if (!result.finalized) {
+    summary.duplicates += 1;
+    return;
+  }
   if (decision.action === "alert" || decision.action === "watchlist") {
-    const inserted = await db.insertSignal(event, false, decision.action);
-    if (!inserted) {
+    if (!result.signalInserted) {
       summary.duplicates += 1;
+      return;
     }
-    await db.updateCandidateStatus(candidate.eventId, decision.action);
-    await applyState(db, event, config.rules.expireDays);
     if (decision.action === "alert") {
       summary.alerts += 1;
       deps.bus.publish(event);
@@ -637,14 +633,16 @@ async function processSelected(
       } catch (error) {
         logger.debug("memory write skipped", { error: messageOf(error) });
       }
-      const delivery = await deliverEvent(event, deps);
-      if (!delivery.ok && delivery.status === "failed") {
+      const delivery = await deliverQueuedAlert({
+        db, logger, send: deps.sendAlert ?? ((alert, chunks) => deps.connectors.telegram.deliver(alert, chunks)),
+      }, event.event_id);
+      if (delivery?.status === "failed") {
         summary.deliveryFailures += 1;
         logger.warn("alert delivery failed", {
           event_id: event.event_id,
           error: delivery.error ?? delivery.status,
         });
-      } else if (delivery.ok) {
+      } else if (delivery?.ok) {
         summary.delivered += 1;
       }
     } else {
@@ -663,8 +661,6 @@ async function processSelected(
     return;
   }
 
-  await db.updateCandidateStatus(candidate.eventId, "silence");
-  await applyState(db, event, config.rules.expireDays);
   summary.silences += 1;
   logger.info("candidate silenced", {
     event_id: candidate.eventId,
@@ -720,35 +716,23 @@ export async function triagePending(deps: TriageDeps, filed?: string): Promise<T
   }
 
   for (const entry of triage.selected) {
+    deps.signal?.throwIfAborted();
     const candidate = candidates.find((item) => item.eventId === entry.candidateId);
     if (!candidate) continue;
     try {
       await processSelected(candidate, entry, deps, summary);
     } catch (error) {
+      deps.signal?.throwIfAborted();
       const message = messageOf(error);
+      summary.errors.push("candidate_pipeline_failed");
       deps.logger.error("candidate pipeline failed", {
         event_id: candidate.eventId,
         error: message,
       });
-      await deps.db.updateCandidateStatus(candidate.eventId, "rejected");
-      await applyState(deps.db, candidate.event, deps.config.rules.expireDays);
-      await recordDecision(deps.db, {
-        eventId: candidate.eventId,
-        event: candidate.event,
-        stage: "final",
-        action: "rejected",
-        priority: candidate.event.priority,
-        confidence: 0,
-        rationale: `internal pipeline error: ${message}`.slice(0, MAX_RATIONALE),
-        model: "deterministic",
-        promptVersion: PROMPT_VERSION,
-        fallback: true,
-        inputSummary: { base_score: candidate.baseScore, weighted_score: candidate.weightedScore },
-        output: { error: message },
-      });
     }
   }
 
+  deps.signal?.throwIfAborted();
   const feedback: FeedbackResult = await applyFeedback(deps.config.agent.feedbackHorizon, deps);
   summary.feedbackApplied = feedback.applied;
   return summary;

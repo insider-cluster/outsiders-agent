@@ -244,9 +244,9 @@ export class SecClient {
     throw lastError instanceof Error ? lastError : new SecError(`EDGAR request failed for ${url}`);
   }
 
-  async latestFilings(start = 0): Promise<SecFiling[]> {
+  async latestFilings(start = 0, options?: SecRequestOptions): Promise<SecFiling[]> {
     const url = start > 0 ? `${ATOM_URL}&start=${start}` : ATOM_URL;
-    const text = await this.get(url);
+    const text = await this.get(url, options);
     return text ? parseAtom(text) : [];
   }
 
@@ -255,12 +255,14 @@ export class SecClient {
     const stamp = day.toISOString().slice(0, 10).replace(/-/g, "");
     const url = `${BASE}edgar/daily-index/${day.getUTCFullYear()}/QTR${quarter}/form.${stamp}.idx`;
     const text = await this.get(url, options);
-    return text ? parseIndex(text) : [];
+    if (text === null) return [];
+    if (!/^---/m.test(text)) throw new SecError("Unrecognized EDGAR daily index");
+    return parseIndex(text);
   }
 
-  async filing(pathOrUrl: string): Promise<string | null> {
+  async filing(pathOrUrl: string, options?: SecRequestOptions): Promise<string | null> {
     const url = pathOrUrl.startsWith("http") ? pathOrUrl : `${BASE}${pathOrUrl}`;
-    return this.get(url);
+    return this.get(url, options);
   }
 
   filingUrl(cik: string, accession: string): string {
@@ -278,6 +280,7 @@ export class SecClient {
   private async documentsToPurchases(
     filings: readonly SecFiling[],
     limit: number,
+    options?: SecRequestOptions,
   ): Promise<{
     purchases: Purchase[];
     documents: number;
@@ -293,13 +296,14 @@ export class SecClient {
 
     const worker = async (): Promise<void> => {
       while (true) {
+        options?.signal?.throwIfAborted();
         const index = cursor;
         cursor += 1;
         if (index >= queue.length) return;
         const filing = queue[index];
         if (!filing) return;
         try {
-          const text = await this.filing(this.filingUrl(filing.cik, filing.accession));
+          const text = await this.filing(this.filingUrl(filing.cik, filing.accession), options);
           if (!text) continue;
           results.push({
             index,
@@ -310,6 +314,7 @@ export class SecClient {
             }),
           });
         } catch (error) {
+          options?.signal?.throwIfAborted();
           // One bad document must not fail the whole day: keep the rest of
           // the batch and report the failure in the day result.
           documentErrors += 1;
@@ -322,7 +327,8 @@ export class SecClient {
     };
 
     const workerCount = Math.min(this.concurrency, queue.length);
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    const workers = await Promise.allSettled(Array.from({ length: workerCount }, () => worker()));
+    for (const result of workers) if (result.status === "rejected") throw result.reason;
 
     results.sort((a, b) => a.index - b.index);
     const purchases: Purchase[] = [];
@@ -346,11 +352,11 @@ export class SecClient {
     };
   }
 
-  async pollLatest(limit = 20, maxPages = 10): Promise<Purchase[]> {
+  async discoverLatest(maxPages = 10, options?: SecRequestOptions): Promise<SecFiling[]> {
     const raw: SecFiling[] = [];
     const pages = Math.max(1, Math.min(maxPages, 100));
     for (let page = 0; page < pages; page += 1) {
-      const batch = await this.latestFilings(page * 100);
+      const batch = await this.latestFilings(page * 100, options);
       if (batch.length === 0) break;
       raw.push(...batch);
       if (batch.length < 100) break;
@@ -361,24 +367,29 @@ export class SecClient {
     const filings: SecFiling[] = [];
     const seen = new Set<string>();
     for (const filing of raw) {
-      if (!filing.accession || seen.has(filing.accession)) continue;
+      if (!FORM_TYPES.has(filing.form) || !filing.cik || !filing.accession ||
+        !filing.filed || seen.has(filing.accession)) continue;
       seen.add(filing.accession);
       filings.push(filing);
     }
-    return (await this.documentsToPurchases(filings, limit)).purchases;
+    return filings;
+  }
+
+  async pollLatest(limit = 20, maxPages = 10): Promise<Purchase[]> {
+    return (await this.documentsToPurchases(await this.discoverLatest(maxPages), limit)).purchases;
   }
 
   /**
    * Capture a single historical day from the EDGAR daily index. Weekends and
    * holidays return an empty batch because EDGAR has no index file for them.
    */
-  async captureDay(day: Date, limit = 200): Promise<DayCapture> {
+  async captureDay(day: Date, limit = 200, options?: SecRequestOptions): Promise<DayCapture> {
     const stamp = day.toISOString().slice(0, 10);
     const indexStartedAt = Date.now();
-    const { indexRows, filings } = await this.indexFilings(day);
+    const { indexRows, filings } = await this.indexFilings(day, options);
     const indexMs = Date.now() - indexStartedAt;
     const documentsStartedAt = Date.now();
-    const result = await this.documentsToPurchases(filings, limit);
+    const result = await this.documentsToPurchases(filings, limit, options);
     const documentsMs = Date.now() - documentsStartedAt;
     return {
       day: stamp,

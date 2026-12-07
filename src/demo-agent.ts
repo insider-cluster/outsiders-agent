@@ -10,16 +10,16 @@
  */
 
 import { createHash } from "node:crypto";
-import { rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
-import { loadConfig } from "./config.ts";
+import { ConfigError, loadConfig } from "./config.ts";
 import type { AppConfig } from "./config.ts";
 import { createLogger } from "./logger.ts";
 import type { Logger } from "./logger.ts";
-import { OutsidersDb } from "./db.ts";
-import type { AgentDecisionRow, CandidateRow, EvalRow, WeightRow } from "./db.ts";
+import type { AgentDb } from "./db-interface.ts";
+import { PostgresDb } from "./db-pg.ts";
+import type { AgentDecisionRow, CandidateRow, EvalRow, WeightRow } from "./db-records.ts";
 import { SignalBus } from "./bus.ts";
 import { createConnectors } from "./connectors/base.ts";
 import { createLlm } from "./agent/llm.ts";
@@ -28,8 +28,6 @@ import type { TriageSummary } from "./agent/triage.ts";
 import { applyFeedback, formatWeightTable } from "./agent/weights.ts";
 import type { FeedbackResult } from "./agent/weights.ts";
 import type { ReasonCode, SignalEvent, SignalKind } from "./rules/types.ts";
-
-export const AGENT_DEMO_DB = ".tmp/demo-agent.db";
 
 interface DemoCandidateInput {
   ticker: string;
@@ -184,13 +182,13 @@ export function demoSignalEvent(input: DemoCandidateInput, now: Date): SignalEve
   };
 }
 
-export function insertAgentDemoCandidates(
-  db: OutsidersDb,
+export async function insertAgentDemoCandidates(
+  db: Pick<AgentDb, "insertCandidate" | "pendingCandidates">,
   now: Date,
-): { candidates: CandidateRow[]; signals: SignalEvent[] } {
+): Promise<{ candidates: CandidateRow[]; signals: SignalEvent[] }> {
   const signals = DEMO_INPUTS.map((input) => demoSignalEvent(input, now));
   for (const signal of signals) {
-    db.insertCandidate({
+    await db.insertCandidate({
       event: signal,
       baseScore: signal.score,
       weightedScore: signal.score,
@@ -202,12 +200,12 @@ export function insertAgentDemoCandidates(
     });
   }
   const ids = new Set(signals.map((signal) => signal.event_id));
-  const candidates = db.pendingCandidates(20).filter((candidate) => ids.has(candidate.eventId));
+  const candidates = (await db.pendingCandidates(20)).filter((candidate) => ids.has(candidate.eventId));
   return { candidates, signals };
 }
 
 export interface AgentDemoOptions {
-  dbPath?: string;
+  db: AgentDb;
   logger?: Logger;
   now?: Date;
 }
@@ -234,7 +232,7 @@ export interface AgentDemoResult {
 
 export interface AgentDemoRun {
   config: AppConfig;
-  db: OutsidersDb;
+  db: AgentDb;
   loop: AgentLoop;
   result: AgentDemoResult;
 }
@@ -244,13 +242,12 @@ export interface AgentDemoRun {
  * pipeline, then applied manually on two controlled evaluations (one positive,
  * one negative) so the weight table has an explainable before/after.
  */
-export async function runAgentDemo(options: AgentDemoOptions = {}): Promise<AgentDemoRun> {
-  const dbPath = options.dbPath ?? AGENT_DEMO_DB;
+export async function runAgentDemo(options: AgentDemoOptions): Promise<AgentDemoRun> {
+  const { db } = options;
   const now = options.now ?? new Date();
   const config = loadConfig({
     ...process.env,
     MOCK_MODE: "true",
-    DB_PATH: dbPath,
     LOG_LEVEL: options.logger ? "error" : "warn",
     AGENT_ENABLED: "true",
     AGENT_TRIAGE_TOP_K: "5",
@@ -266,16 +263,15 @@ export async function runAgentDemo(options: AgentDemoOptions = {}): Promise<Agen
     AGENT_WEIGHT_MAX: "2.0",
   });
   const logger = options.logger ?? createLogger("error");
-  const db = new OutsidersDb(config.dbPath);
   const bus = new SignalBus();
   const connectors = createConnectors({ config, db, logger });
   const llm = createLlm(config, logger);
   const loop = new AgentLoop({ config, db, connectors, llm, bus, logger, edgar: null });
 
-  const { candidates } = insertAgentDemoCandidates(db, now);
-  const weightsBefore = db.weightRows();
+  const { candidates } = await insertAgentDemoCandidates(db, now);
+  const weightsBefore = await db.weightRows();
   const triage = await loop.triagePending();
-  const decisionsBeforeFeedback = db.listDecisions(500).length;
+  const decisionsBeforeFeedback = (await db.listDecisions(500)).length;
 
   const alertOutcome = triage.outcomes.find((outcome) => outcome.signalStatus === "alert");
   const watchOutcome = triage.outcomes.find((outcome) => outcome.signalStatus === "watchlist");
@@ -309,7 +305,7 @@ export async function runAgentDemo(options: AgentDemoOptions = {}): Promise<Agen
     source: "synthetic",
     evaluatedAt,
   };
-  db.upsertEvals([positiveEval, negativeEval]);
+  await db.upsertEvals([positiveEval, negativeEval]);
   // The pipeline already evaluated every alert/watchlist with synthetic data.
   // Mark all other pairs as applied so the demo weight table depends only on
   // the two controlled evaluations above.
@@ -318,7 +314,7 @@ export async function runAgentDemo(options: AgentDemoOptions = {}): Promise<Agen
       continue;
     }
     if (outcome.signalStatus === "alert" || outcome.signalStatus === "watchlist") {
-      db.markFeedbackApplied(outcome.eventId, horizon);
+      await db.markFeedbackApplied(outcome.eventId, horizon);
     }
   }
   const feedbackConfig: AppConfig = {
@@ -330,13 +326,13 @@ export async function runAgentDemo(options: AgentDemoOptions = {}): Promise<Agen
     db,
     logger,
   });
-  const weightsAfter = db.weightRows();
+  const weightsAfter = await db.weightRows();
 
   const sampleSignal = triage.outcomes.find((outcome) => outcome.signalStatus === "alert");
   if (!sampleSignal) throw new Error("demo expected an alert candidate for dedupe check");
-  const sampleCandidate = db.getCandidate(sampleSignal.eventId);
+  const sampleCandidate = await db.getCandidate(sampleSignal.eventId);
   if (!sampleCandidate) throw new Error("demo candidate missing");
-  const duplicateInsert = db.insertCandidate({
+  const duplicateInsert = await db.insertCandidate({
     event: sampleCandidate.event,
     baseScore: sampleCandidate.baseScore,
     weightedScore: sampleCandidate.weightedScore,
@@ -344,16 +340,16 @@ export async function runAgentDemo(options: AgentDemoOptions = {}): Promise<Agen
     accession: sampleCandidate.accession,
   });
 
-  const signalsBefore = db.signalCount();
+  const signalsBefore = await db.signalCount();
   const secondTriage = await loop.triagePending();
-  const signalsAfter = db.signalCount();
-  const decisionsAfter = db.listDecisions(500).length;
+  const signalsAfter = await db.signalCount();
+  const decisions = await db.listDecisions(500);
 
   const result: AgentDemoResult = {
     candidates,
     triage,
-    decisions: db.listDecisions(500),
-    signals: db.listSignals(50),
+    decisions,
+    signals: await db.listSignals(50),
     weightsBefore,
     weightsAfter,
     feedback,
@@ -361,11 +357,11 @@ export async function runAgentDemo(options: AgentDemoOptions = {}): Promise<Agen
     secondRound: {
       before: signalsBefore,
       after: signalsAfter,
-      pending: db.pendingCandidates(20).length,
+      pending: (await db.pendingCandidates(20)).length,
       triageSelected: secondTriage.selected,
       duplicateInsert,
       decisionsBefore: decisionsBeforeFeedback,
-      decisionsAfter,
+      decisionsAfter: decisions.length,
     },
   };
   return { config, db, loop, result };
@@ -391,20 +387,13 @@ function formatDecisionTable(decisions: readonly AgentDecisionRow[]): string {
     .join("\n");
 }
 
-function removeDemoDatabase(path: string): void {
-  for (const suffix of ["", "-wal", "-shm"]) {
-    rmSync(`${path}${suffix}`, { force: true });
-  }
-}
-
 async function main(): Promise<void> {
-  removeDemoDatabase(AGENT_DEMO_DB);
-  const run = await runAgentDemo({
-    dbPath: AGENT_DEMO_DB,
-    logger: createLogger("error"),
-  });
-  const { result } = run;
+  const { databaseUrl } = loadConfig({ ...process.env, MOCK_MODE: "true" });
+  if (!databaseUrl) throw new ConfigError(["DATABASE_URL: provide a PostgreSQL database for the demo"]);
+  const logger = createLogger("error");
+  const db = await PostgresDb.openTemporary(databaseUrl, logger);
   try {
+    const { result } = await runAgentDemo({ db, logger });
     console.log("Outsiders agent · decision pipeline demo · MOCK_MODE=true");
     console.log("Synthetic data, no network calls.");
     console.log("");
@@ -481,7 +470,7 @@ async function main(): Promise<void> {
     console.log("");
     console.log("API: GET /api/decisions?stage=final · GET /api/weights · POST /api/feedback/apply");
   } finally {
-    run.db.close();
+    await db.close();
   }
 }
 

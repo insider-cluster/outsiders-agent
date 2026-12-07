@@ -26,6 +26,7 @@ import type {
   ReasonCode,
   RuleContext,
   RuleDecision,
+  Ruleset,
   SignalEvent,
   SignalKind,
   SignalMember,
@@ -294,12 +295,23 @@ export function evaluatePurchase(
   rulesetId: RulesetId = DEFAULT_RULESET,
   context: RuleContext = {},
 ): RuleDecision | null {
+  return evaluateWithRuleset(purchase, history, { id: rulesetId, ruleset: getRuleset(rulesetId) }, {
+    ...context,
+    now: context.now ?? new Date(),
+  });
+}
+
+export function evaluateWithRuleset(
+  purchase: Purchase,
+  history: readonly Purchase[],
+  { id: rulesetId, ruleset }: { id: string; ruleset: Ruleset },
+  context: RuleContext & { now: Date },
+): RuleDecision | null {
   if ((purchase.market || "US").toUpperCase() !== "US") return null;
   if (!purchase.issuerCik) return null;
 
-  const ruleset = getRuleset(rulesetId);
   const { thresholds, clusterReasons } = ruleset.metadata;
-  const now = context.now ?? new Date();
+  const now = context.now;
   const endDate = /^\d{4}-\d{2}-\d{2}$/.test(purchase.tradeDate)
     ? purchase.tradeDate
     : now.toISOString().slice(0, 10);
@@ -350,7 +362,7 @@ export function evaluatePurchase(
   const big = value >= thresholds.bigTrade;
   const change1m = context.enrichment?.change1m ?? null;
   const drop = change1m !== null && change1m <= -thresholds.dropPct;
-  const single = ruleset.qualitySingleTrade({
+  const single = thresholds.singleBigEnabled && ruleset.qualitySingleTrade({
     value,
     role,
     officerTitle,

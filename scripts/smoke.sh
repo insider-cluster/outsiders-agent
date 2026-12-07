@@ -3,6 +3,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+: "${TEST_DATABASE_URL:?Set TEST_DATABASE_URL to a disposable PostgreSQL database}"
 mkdir -p .tmp
 SERVER_PID=""
 
@@ -11,7 +12,6 @@ cleanup() {
     kill "${SERVER_PID}" 2>/dev/null || true
     wait "${SERVER_PID}" 2>/dev/null || true
   fi
-  rm -f .tmp/smoke.db .tmp/smoke.db-wal .tmp/smoke.db-shm
 }
 
 trap cleanup EXIT
@@ -26,7 +26,7 @@ echo "==> build"
 npm run build
 
 echo "==> demo:agent"
-npm run demo:agent > .tmp/smoke-demo-agent.log 2>&1
+DATABASE_URL="${TEST_DATABASE_URL}" npm run demo:agent > .tmp/smoke-demo-agent.log 2>&1
 grep -q "Second round" .tmp/smoke-demo-agent.log
 
 PORT="$(node -e '
@@ -39,7 +39,7 @@ server.listen(0, "127.0.0.1", () => {
 ')"
 
 echo "==> boot on port ${PORT}"
-PORT="${PORT}" DB_PATH=".tmp/smoke.db" MOCK_MODE=true LOG_LEVEL=info \
+PORT="${PORT}" DATABASE_URL="${TEST_DATABASE_URL}" MOCK_MODE=true LOG_LEVEL=info POLL_SECRET=smoke-local-test \
   node dist/src/main.js > .tmp/smoke.log 2>&1 &
 SERVER_PID=$!
 
@@ -67,7 +67,7 @@ curl -fsS "http://127.0.0.1:${PORT}/favicon.ico" > .tmp/smoke-favicon.ico
 curl -fsS "http://127.0.0.1:${PORT}/api/signals?limit=10" > .tmp/smoke-signals.json
 curl -fsS "http://127.0.0.1:${PORT}/api/decisions?stage=final&limit=10" > .tmp/smoke-decisions.json
 curl -fsS "http://127.0.0.1:${PORT}/api/weights" > .tmp/smoke-weights.json
-curl -fsS -X POST -H "Content-Type: application/json" -d '{}' \
+curl -fsS -X POST -H "Content-Type: application/json" -H "Authorization: Bearer smoke-local-test" -d '{}' \
   "http://127.0.0.1:${PORT}/api/feedback/apply" > .tmp/smoke-feedback.json
 
 node -e '
