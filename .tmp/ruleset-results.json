@@ -1,0 +1,1854 @@
+{
+  "parameters": {
+    "FIRST_FILING": "2026-01-02",
+    "FIRST_ENTRY_COHORT": "2026-02-01",
+    "SPLIT": "2026-07-01",
+    "AS_OF": "2026-12-04",
+    "PRICE_START": "2026-01-02",
+    "PRIMARY": 40,
+    "MIN_TRAIN_TRADES": 30
+  },
+  "filings": {
+    "extractedAt": "2026-12-07T09:41:47.701Z",
+    "sha256": "b985b3f0c1cc6347e13824264104b50de91649fb6e5e6db7dd90e8933512a56c",
+    "rows": 20042,
+    "used": 19919,
+    "exclusions": {
+      "invalid-filing-or-trade-date": 122,
+      "trade-after-filing": 1
+    },
+    "accessions": 12307,
+    "issuers": 2652,
+    "filingDays": 232,
+    "nullStake": 1513,
+    "noSymbol": 889,
+    "noOwnership": 0,
+    "dispositionCodeP": 57,
+    "coverage": [
+      {
+        "month": "2026-01",
+        "days": 20,
+        "records": 14024,
+        "errors": 0
+      },
+      {
+        "month": "2026-02",
+        "days": 19,
+        "records": 21328,
+        "errors": 0
+      },
+      {
+        "month": "2026-03",
+        "days": 22,
+        "records": 22406,
+        "errors": 2
+      },
+      {
+        "month": "2026-04",
+        "days": 22,
+        "records": 13127,
+        "errors": 1
+      },
+      {
+        "month": "2026-05",
+        "days": 20,
+        "records": 19478,
+        "errors": 2
+      },
+      {
+        "month": "2026-06",
+        "days": 21,
+        "records": 17945,
+        "errors": 0
+      },
+      {
+        "month": "2026-07",
+        "days": 22,
+        "records": 11242,
+        "errors": 0
+      },
+      {
+        "month": "2026-08",
+        "days": 21,
+        "records": 12457,
+        "errors": 1
+      },
+      {
+        "month": "2026-09",
+        "days": 21,
+        "records": 10450,
+        "errors": 2
+      },
+      {
+        "month": "2026-10",
+        "days": 21,
+        "records": 9314,
+        "errors": 1
+      },
+      {
+        "month": "2026-11",
+        "days": 19,
+        "records": 11656,
+        "errors": 0
+      },
+      {
+        "month": "2026-12",
+        "days": 4,
+        "records": 3074,
+        "errors": 0
+      }
+    ]
+  },
+  "prices": {
+    "fetchedAt": "2026-12-07T09:42:37.192Z",
+    "sha256": "2de5338bae0c6a3509c2759852df21bace4c4577f7038009e95b2120f3a697ec",
+    "symbols": 609,
+    "statusCounts": {
+      "ok": 591,
+      "http-404": 9,
+      "no-bars": 8,
+      "non-usd": 1
+    },
+    "spySessions": 233,
+    "lastMatureEntry": {
+      "20": "2026-11-05",
+      "40": "2026-10-08",
+      "60": "2026-09-10"
+    }
+  },
+  "configurations": {
+    "2026-12-04-min-cluster-size": {
+      "signals": {
+        "clusters": 320,
+        "singles": 647,
+        "firstBuyOnlySingles": 264
+      },
+      "horizons": {
+        "20": {
+          "counts": {
+            "train": {
+              "signals": 518,
+              "trades": 282,
+              "invalid-symbol": 36,
+              "price-non-usd": 1,
+              "missing-entry-close": 15,
+              "same-issuer-overlap": 91,
+              "price-no-bars": 6,
+              "price-http-404": 4,
+              "purged-at-split": 83
+            },
+            "test": {
+              "signals": 449,
+              "trades": 220,
+              "invalid-symbol": 28,
+              "same-issuer-overlap": 64,
+              "missing-entry-close": 7,
+              "price-http-404": 4,
+              "price-no-bars": 3,
+              "immature": 123
+            }
+          },
+          "train": {
+            "n": 282,
+            "issuers": 265,
+            "clusters": 92,
+            "hits": 120,
+            "hitRate": 0.425531914893617,
+            "stock": -0.0004870652186789072,
+            "spy": 0.007850019402358435,
+            "excess": -0.008337084621037362,
+            "median": -0.024852649234897828,
+            "winsorized5": -0.016513336666836898,
+            "leaveIssuerOut": [
+              -0.01417891889994248,
+              -0.006410451971053275
+            ]
+          },
+          "test": {
+            "n": 220,
+            "issuers": 209,
+            "clusters": 55,
+            "hits": 80,
+            "hitRate": 0.36363636363636365,
+            "stock": -0.03367224893229012,
+            "spy": -0.001893993780205275,
+            "excess": -0.03177825515208483,
+            "median": -0.02808302844638244,
+            "winsorized5": -0.031664024409695596,
+            "leaveIssuerOut": [
+              -0.03501184565106009,
+              -0.027865899105935347
+            ]
+          }
+        },
+        "40": {
+          "counts": {
+            "train": {
+              "signals": 518,
+              "trades": 190,
+              "invalid-symbol": 27,
+              "price-non-usd": 1,
+              "missing-entry-close": 11,
+              "same-issuer-overlap": 63,
+              "price-no-bars": 5,
+              "price-http-404": 2,
+              "purged-at-split": 219
+            },
+            "test": {
+              "signals": 449,
+              "trades": 173,
+              "invalid-symbol": 25,
+              "same-issuer-overlap": 55,
+              "missing-entry-close": 7,
+              "price-http-404": 3,
+              "price-no-bars": 3,
+              "immature": 183
+            }
+          },
+          "train": {
+            "n": 190,
+            "issuers": 187,
+            "clusters": 56,
+            "hits": 61,
+            "hitRate": 0.32105263157894737,
+            "stock": -0.002059084524446696,
+            "spy": 0.05998584980844607,
+            "excess": -0.062044934332892765,
+            "median": -0.07248950635314821,
+            "winsorized5": -0.07310222918794963,
+            "leaveIssuerOut": [
+              -0.07000103813129072,
+              -0.059012499011806156
+            ]
+          },
+          "test": {
+            "n": 173,
+            "issuers": 172,
+            "clusters": 48,
+            "hits": 53,
+            "hitRate": 0.3063583815028902,
+            "stock": -0.0733624254776643,
+            "spy": -0.0029789811199141376,
+            "excess": -0.07038344435775017,
+            "median": -0.08245394181040333,
+            "winsorized5": -0.07655696660590518,
+            "leaveIssuerOut": [
+              -0.07955684016321012,
+              -0.06524669517619044
+            ]
+          }
+        },
+        "60": {
+          "counts": {
+            "train": {
+              "signals": 518,
+              "trades": 160,
+              "invalid-symbol": 22,
+              "price-non-usd": 1,
+              "missing-entry-close": 10,
+              "same-issuer-overlap": 48,
+              "price-no-bars": 4,
+              "price-http-404": 1,
+              "purged-at-split": 272
+            },
+            "test": {
+              "signals": 449,
+              "trades": 124,
+              "invalid-symbol": 16,
+              "same-issuer-overlap": 33,
+              "missing-entry-close": 7,
+              "price-http-404": 2,
+              "price-no-bars": 2,
+              "immature": 265
+            }
+          },
+          "train": {
+            "n": 160,
+            "issuers": 160,
+            "clusters": 44,
+            "hits": 41,
+            "hitRate": 0.25625,
+            "stock": -0.00009728705596054112,
+            "spy": 0.0990179772900938,
+            "excess": -0.09911526434605435,
+            "median": -0.1175191593309331,
+            "winsorized5": -0.11448675734372966,
+            "leaveIssuerOut": [
+              -0.11189275396515573,
+              -0.09313648774492188
+            ]
+          },
+          "test": {
+            "n": 124,
+            "issuers": 124,
+            "clusters": 35,
+            "hits": 31,
+            "hitRate": 0.25,
+            "stock": -0.13045964359878146,
+            "spy": -0.014652760277824892,
+            "excess": -0.11580688332095655,
+            "median": -0.10288694225777151,
+            "winsorized5": -0.12424800859577505,
+            "leaveIssuerOut": [
+              -0.1283215712644266,
+              -0.10902511442742763
+            ]
+          }
+        }
+      }
+    },
+    "2026-12-06-officer-or-breadth": {
+      "signals": {
+        "clusters": 271,
+        "singles": 281,
+        "firstBuyOnlySingles": 0
+      },
+      "horizons": {
+        "20": {
+          "counts": {
+            "train": {
+              "signals": 305,
+              "invalid-symbol": 15,
+              "trades": 163,
+              "same-issuer-overlap": 57,
+              "missing-entry-close": 7,
+              "price-no-bars": 5,
+              "price-http-404": 3,
+              "purged-at-split": 55
+            },
+            "test": {
+              "signals": 247,
+              "trades": 111,
+              "invalid-symbol": 16,
+              "same-issuer-overlap": 32,
+              "missing-entry-close": 2,
+              "price-no-bars": 3,
+              "price-http-404": 1,
+              "immature": 82
+            }
+          },
+          "train": {
+            "n": 163,
+            "issuers": 158,
+            "clusters": 83,
+            "hits": 66,
+            "hitRate": 0.4049079754601227,
+            "stock": 0.009968463995672038,
+            "spy": 0.008073316530213821,
+            "excess": 0.0018951474654582267,
+            "median": -0.02525441776934223,
+            "winsorized5": -0.015270076927885727,
+            "leaveIssuerOut": [
+              -0.008174748832602548,
+              0.0038236336192069282
+            ]
+          },
+          "test": {
+            "n": 111,
+            "issuers": 108,
+            "clusters": 46,
+            "hits": 43,
+            "hitRate": 0.38738738738738737,
+            "stock": -0.03401275351298624,
+            "spy": -0.0028110982397809496,
+            "excess": -0.031201655273205276,
+            "median": -0.025931948825458795,
+            "winsorized5": -0.027451472197413736,
+            "leaveIssuerOut": [
+              -0.03763419817681169,
+              -0.023407268236972374
+            ]
+          }
+        },
+        "40": {
+          "counts": {
+            "train": {
+              "signals": 305,
+              "invalid-symbol": 11,
+              "trades": 108,
+              "same-issuer-overlap": 36,
+              "missing-entry-close": 5,
+              "price-no-bars": 4,
+              "price-http-404": 1,
+              "purged-at-split": 140
+            },
+            "test": {
+              "signals": 247,
+              "trades": 88,
+              "invalid-symbol": 14,
+              "same-issuer-overlap": 28,
+              "missing-entry-close": 2,
+              "price-no-bars": 3,
+              "immature": 112
+            }
+          },
+          "train": {
+            "n": 108,
+            "issuers": 106,
+            "clusters": 51,
+            "hits": 28,
+            "hitRate": 0.25925925925925924,
+            "stock": -0.02790022355301673,
+            "spy": 0.059778796492391886,
+            "excess": -0.0876790200454086,
+            "median": -0.0836469180716305,
+            "winsorized5": -0.10141545836326904,
+            "leaveIssuerOut": [
+              -0.10180360916888617,
+              -0.08380992787584773
+            ]
+          },
+          "test": {
+            "n": 88,
+            "issuers": 87,
+            "clusters": 41,
+            "hits": 22,
+            "hitRate": 0.25,
+            "stock": -0.11959763286286197,
+            "spy": -0.002111402314578295,
+            "excess": -0.11748623054828365,
+            "median": -0.10511093066326155,
+            "winsorized5": -0.11325584148191278,
+            "leaveIssuerOut": [
+              -0.12700806392055877,
+              -0.10787222970876946
+            ]
+          }
+        },
+        "60": {
+          "counts": {
+            "train": {
+              "signals": 305,
+              "invalid-symbol": 6,
+              "trades": 90,
+              "same-issuer-overlap": 27,
+              "missing-entry-close": 4,
+              "price-no-bars": 3,
+              "purged-at-split": 175
+            },
+            "test": {
+              "signals": 247,
+              "trades": 64,
+              "invalid-symbol": 7,
+              "same-issuer-overlap": 16,
+              "missing-entry-close": 2,
+              "price-no-bars": 1,
+              "immature": 157
+            }
+          },
+          "train": {
+            "n": 90,
+            "issuers": 90,
+            "clusters": 41,
+            "hits": 20,
+            "hitRate": 0.2222222222222222,
+            "stock": -0.028390021194559894,
+            "spy": 0.09910039210923441,
+            "excess": -0.12749041330379432,
+            "median": -0.14209825393521885,
+            "winsorized5": -0.1507114169374789,
+            "leaveIssuerOut": [
+              -0.15063643575766913,
+              -0.12204299654967111
+            ]
+          },
+          "test": {
+            "n": 64,
+            "issuers": 64,
+            "clusters": 33,
+            "hits": 16,
+            "hitRate": 0.25,
+            "stock": -0.1595942688846306,
+            "spy": -0.010459251341962754,
+            "excess": -0.14913501754266784,
+            "median": -0.12852089054540627,
+            "winsorized5": -0.15268465093026812,
+            "leaveIssuerOut": [
+              -0.1641254361968569,
+              -0.1364234391350116
+            ]
+          }
+        }
+      }
+    },
+    "2026-12-06-officer-or-breadth-4d": {
+      "signals": {
+        "clusters": 255,
+        "singles": 284,
+        "firstBuyOnlySingles": 0
+      },
+      "horizons": {
+        "20": {
+          "counts": {
+            "train": {
+              "signals": 299,
+              "invalid-symbol": 15,
+              "trades": 160,
+              "same-issuer-overlap": 54,
+              "missing-entry-close": 7,
+              "price-no-bars": 5,
+              "price-http-404": 3,
+              "purged-at-split": 55
+            },
+            "test": {
+              "signals": 240,
+              "trades": 109,
+              "invalid-symbol": 16,
+              "same-issuer-overlap": 31,
+              "missing-entry-close": 2,
+              "price-no-bars": 3,
+              "price-http-404": 1,
+              "immature": 78
+            }
+          },
+          "train": {
+            "n": 160,
+            "issuers": 156,
+            "clusters": 80,
+            "hits": 65,
+            "hitRate": 0.40625,
+            "stock": 0.010829741766146683,
+            "spy": 0.008094852883982744,
+            "excess": 0.002734888882163946,
+            "median": -0.024459617439263337,
+            "winsorized5": -0.014520011018389586,
+            "leaveIssuerOut": [
+              -0.007519724066698567,
+              0.004705042959673348
+            ]
+          },
+          "test": {
+            "n": 109,
+            "issuers": 106,
+            "clusters": 44,
+            "hits": 42,
+            "hitRate": 0.3853211009174312,
+            "stock": -0.034599841923122085,
+            "spy": -0.002957786538462774,
+            "excess": -0.0316420553846593,
+            "median": -0.027014052013097256,
+            "winsorized5": -0.0276701013867876,
+            "leaveIssuerOut": [
+              -0.03819779723195706,
+              -0.02370740562656519
+            ]
+          }
+        },
+        "40": {
+          "counts": {
+            "train": {
+              "signals": 299,
+              "invalid-symbol": 11,
+              "trades": 106,
+              "same-issuer-overlap": 34,
+              "missing-entry-close": 5,
+              "price-no-bars": 4,
+              "price-http-404": 1,
+              "purged-at-split": 138
+            },
+            "test": {
+              "signals": 240,
+              "trades": 86,
+              "invalid-symbol": 14,
+              "same-issuer-overlap": 28,
+              "missing-entry-close": 2,
+              "price-no-bars": 3,
+              "immature": 107
+            }
+          },
+          "train": {
+            "n": 106,
+            "issuers": 105,
+            "clusters": 49,
+            "hits": 27,
+            "hitRate": 0.25471698113207547,
+            "stock": -0.02955592426658738,
+            "spy": 0.05968814311942012,
+            "excess": -0.08924406738600751,
+            "median": -0.0876946550807608,
+            "winsorized5": -0.10328146055215236,
+            "leaveIssuerOut": [
+              -0.10365260151508081,
+              -0.08531618343550833
+            ]
+          },
+          "test": {
+            "n": 86,
+            "issuers": 85,
+            "clusters": 39,
+            "hits": 20,
+            "hitRate": 0.23255813953488372,
+            "stock": -0.12445375390327848,
+            "spy": -0.0013279245627231908,
+            "excess": -0.12312582934055526,
+            "median": -0.10790761382894593,
+            "winsorized5": -0.11894194599738485,
+            "leaveIssuerOut": [
+              -0.1329380540720871,
+              -0.11335196493766746
+            ]
+          }
+        },
+        "60": {
+          "counts": {
+            "train": {
+              "signals": 299,
+              "invalid-symbol": 6,
+              "trades": 88,
+              "same-issuer-overlap": 25,
+              "missing-entry-close": 4,
+              "price-no-bars": 3,
+              "purged-at-split": 173
+            },
+            "test": {
+              "signals": 240,
+              "trades": 64,
+              "invalid-symbol": 7,
+              "same-issuer-overlap": 16,
+              "missing-entry-close": 2,
+              "price-no-bars": 1,
+              "immature": 150
+            }
+          },
+          "train": {
+            "n": 88,
+            "issuers": 88,
+            "clusters": 39,
+            "hits": 19,
+            "hitRate": 0.2159090909090909,
+            "stock": -0.02817193992094634,
+            "spy": 0.09903377662351795,
+            "excess": -0.12720571654446433,
+            "median": -0.14209825393521885,
+            "winsorized5": -0.1504835597012599,
+            "leaveIssuerOut": [
+              -0.15088055909199918,
+              -0.12162979944243797
+            ]
+          },
+          "test": {
+            "n": 64,
+            "issuers": 64,
+            "clusters": 33,
+            "hits": 16,
+            "hitRate": 0.25,
+            "stock": -0.1595942688846306,
+            "spy": -0.010459251341962754,
+            "excess": -0.14913501754266784,
+            "median": -0.12852089054540627,
+            "winsorized5": -0.15268465093026812,
+            "leaveIssuerOut": [
+              -0.1641254361968569,
+              -0.1364234391350116
+            ]
+          }
+        }
+      }
+    },
+    "2026-12-06-officer-or-breadth-6d": {
+      "signals": {
+        "clusters": 292,
+        "singles": 280,
+        "firstBuyOnlySingles": 0
+      },
+      "horizons": {
+        "20": {
+          "counts": {
+            "train": {
+              "signals": 315,
+              "invalid-symbol": 15,
+              "trades": 167,
+              "same-issuer-overlap": 62,
+              "missing-entry-close": 7,
+              "price-no-bars": 5,
+              "price-http-404": 3,
+              "purged-at-split": 56
+            },
+            "test": {
+              "signals": 257,
+              "trades": 113,
+              "invalid-symbol": 16,
+              "same-issuer-overlap": 33,
+              "missing-entry-close": 2,
+              "price-no-bars": 3,
+              "price-http-404": 1,
+              "immature": 89
+            }
+          },
+          "train": {
+            "n": 167,
+            "issuers": 162,
+            "clusters": 87,
+            "hits": 69,
+            "hitRate": 0.41317365269461076,
+            "stock": 0.01045955216777501,
+            "spy": 0.00738934685796853,
+            "excess": 0.0030702053098064824,
+            "median": -0.023664817109184444,
+            "winsorized5": -0.01398456259959252,
+            "leaveIssuerOut": [
+              -0.006749964222973616,
+              0.0049593005793946605
+            ]
+          },
+          "test": {
+            "n": 113,
+            "issuers": 110,
+            "clusters": 48,
+            "hits": 45,
+            "hitRate": 0.39823008849557523,
+            "stock": -0.03268548551957552,
+            "spy": -0.002966330022880632,
+            "excess": -0.02971915549669488,
+            "median": -0.023633306933110942,
+            "winsorized5": -0.02618289304485678,
+            "leaveIssuerOut": [
+              -0.036023594957589465,
+              -0.022050717338104438
+            ]
+          }
+        },
+        "40": {
+          "counts": {
+            "train": {
+              "signals": 315,
+              "invalid-symbol": 11,
+              "trades": 109,
+              "same-issuer-overlap": 37,
+              "missing-entry-close": 5,
+              "price-no-bars": 4,
+              "price-http-404": 1,
+              "purged-at-split": 148
+            },
+            "test": {
+              "signals": 257,
+              "trades": 90,
+              "invalid-symbol": 14,
+              "same-issuer-overlap": 30,
+              "missing-entry-close": 2,
+              "price-no-bars": 3,
+              "immature": 118
+            }
+          },
+          "train": {
+            "n": 109,
+            "issuers": 107,
+            "clusters": 52,
+            "hits": 28,
+            "hitRate": 0.25688073394495414,
+            "stock": -0.02733273191255392,
+            "spy": 0.05939779007203704,
+            "excess": -0.08673052198459097,
+            "median": -0.08010691030880168,
+            "winsorized5": -0.10032062445879017,
+            "leaveIssuerOut": [
+              -0.1007155454859917,
+              -0.082888472353074
+            ]
+          },
+          "test": {
+            "n": 90,
+            "issuers": 89,
+            "clusters": 43,
+            "hits": 24,
+            "hitRate": 0.26666666666666666,
+            "stock": -0.11719405842594798,
+            "spy": -0.0031932390382236856,
+            "excess": -0.11400081938772424,
+            "median": -0.1044222822060773,
+            "winsorized5": -0.10972599151918412,
+            "leaveIssuerOut": [
+              -0.12326951705320041,
+              -0.10456370158774342
+            ]
+          }
+        },
+        "60": {
+          "counts": {
+            "train": {
+              "signals": 315,
+              "invalid-symbol": 6,
+              "trades": 91,
+              "same-issuer-overlap": 28,
+              "missing-entry-close": 4,
+              "price-no-bars": 3,
+              "purged-at-split": 183
+            },
+            "test": {
+              "signals": 257,
+              "trades": 65,
+              "invalid-symbol": 7,
+              "same-issuer-overlap": 17,
+              "missing-entry-close": 2,
+              "price-no-bars": 1,
+              "immature": 165
+            }
+          },
+          "train": {
+            "n": 91,
+            "issuers": 91,
+            "clusters": 42,
+            "hits": 20,
+            "hitRate": 0.21978021978021978,
+            "stock": -0.029019904651858996,
+            "spy": 0.09895345798764699,
+            "excess": -0.127973362639506,
+            "median": -0.14679399286191674,
+            "winsorized5": -0.1511668834268511,
+            "leaveIssuerOut": [
+              -0.15086757316984567,
+              -0.12259183884193653
+            ]
+          },
+          "test": {
+            "n": 65,
+            "issuers": 65,
+            "clusters": 34,
+            "hits": 16,
+            "hitRate": 0.24615384615384617,
+            "stock": -0.15777379130976715,
+            "spy": -0.011190468522629435,
+            "excess": -0.14658332278713776,
+            "median": -0.1228279891006745,
+            "winsorized5": -0.15010061990723242,
+            "leaveIssuerOut": [
+              -0.16129964591929996,
+              -0.13403049256154598
+            ]
+          }
+        }
+      }
+    },
+    "2026-12-06-officer-or-breadth-jump20": {
+      "signals": {
+        "clusters": 271,
+        "singles": 314,
+        "firstBuyOnlySingles": 0
+      },
+      "horizons": {
+        "20": {
+          "counts": {
+            "train": {
+              "signals": 325,
+              "invalid-symbol": 18,
+              "trades": 171,
+              "same-issuer-overlap": 60,
+              "missing-entry-close": 8,
+              "price-no-bars": 5,
+              "price-http-404": 3,
+              "purged-at-split": 60
+            },
+            "test": {
+              "signals": 260,
+              "invalid-symbol": 18,
+              "trades": 118,
+              "same-issuer-overlap": 33,
+              "missing-entry-close": 2,
+              "price-no-bars": 3,
+              "price-http-404": 2,
+              "immature": 84
+            }
+          },
+          "train": {
+            "n": 171,
+            "issuers": 165,
+            "clusters": 81,
+            "hits": 71,
+            "hitRate": 0.4152046783625731,
+            "stock": 0.01083265107076142,
+            "spy": 0.008203809484548016,
+            "excess": 0.0026288415862134153,
+            "median": -0.022904277664369754,
+            "winsorized5": -0.014320637394045044,
+            "leaveIssuerOut": [
+              -0.006962861391228293,
+              0.00447089129814309
+            ]
+          },
+          "test": {
+            "n": 118,
+            "issuers": 115,
+            "clusters": 46,
+            "hits": 46,
+            "hitRate": 0.3898305084745763,
+            "stock": -0.03215564601956692,
+            "spy": -0.0023415252473550675,
+            "excess": -0.029814120772211846,
+            "median": -0.02478262787928487,
+            "winsorized5": -0.026780934363993057,
+            "leaveIssuerOut": [
+              -0.03584995141234613,
+              -0.022474205315061314
+            ]
+          }
+        },
+        "40": {
+          "counts": {
+            "train": {
+              "signals": 325,
+              "invalid-symbol": 13,
+              "trades": 113,
+              "same-issuer-overlap": 40,
+              "missing-entry-close": 5,
+              "price-no-bars": 4,
+              "price-http-404": 1,
+              "purged-at-split": 149
+            },
+            "test": {
+              "signals": 260,
+              "invalid-symbol": 16,
+              "trades": 95,
+              "same-issuer-overlap": 29,
+              "missing-entry-close": 2,
+              "price-no-bars": 3,
+              "price-http-404": 1,
+              "immature": 114
+            }
+          },
+          "train": {
+            "n": 113,
+            "issuers": 111,
+            "clusters": 49,
+            "hits": 31,
+            "hitRate": 0.2743362831858407,
+            "stock": -0.021530190530562158,
+            "spy": 0.060021947760076216,
+            "excess": -0.08155213829063838,
+            "median": -0.08010691030880168,
+            "winsorized5": -0.09548644122098877,
+            "leaveIssuerOut": [
+              -0.09499146109829312,
+              -0.07780106914869389
+            ]
+          },
+          "test": {
+            "n": 95,
+            "issuers": 94,
+            "clusters": 41,
+            "hits": 27,
+            "hitRate": 0.28421052631578947,
+            "stock": -0.10978261456700263,
+            "spy": -0.0028701674057055302,
+            "excess": -0.10691244716129711,
+            "median": -0.10206236592004736,
+            "winsorized5": -0.10253470838247013,
+            "leaveIssuerOut": [
+              -0.11561272077832846,
+              -0.09790189549720428
+            ]
+          }
+        },
+        "60": {
+          "counts": {
+            "train": {
+              "signals": 325,
+              "invalid-symbol": 7,
+              "trades": 95,
+              "same-issuer-overlap": 29,
+              "missing-entry-close": 4,
+              "price-no-bars": 3,
+              "purged-at-split": 187
+            },
+            "test": {
+              "signals": 260,
+              "invalid-symbol": 9,
+              "trades": 68,
+              "same-issuer-overlap": 16,
+              "missing-entry-close": 2,
+              "price-no-bars": 1,
+              "price-http-404": 1,
+              "immature": 163
+            }
+          },
+          "train": {
+            "n": 95,
+            "issuers": 95,
+            "clusters": 40,
+            "hits": 23,
+            "hitRate": 0.24210526315789474,
+            "stock": -0.01166760040928984,
+            "spy": 0.09958846483330852,
+            "excess": -0.11125606524259837,
+            "median": -0.13740251500852096,
+            "winsorized5": -0.13433042119149943,
+            "leaveIssuerOut": [
+              -0.13299821045891397,
+              -0.10592569886836266
+            ]
+          },
+          "test": {
+            "n": 68,
+            "issuers": 68,
+            "clusters": 33,
+            "hits": 17,
+            "hitRate": 0.25,
+            "stock": -0.15768129918251897,
+            "spy": -0.011978918342693708,
+            "excess": -0.1457023808398252,
+            "median": -0.12852089054540627,
+            "winsorized5": -0.14909760443948597,
+            "leaveIssuerOut": [
+              -0.15974661574297547,
+              -0.13369846925198658
+            ]
+          }
+        }
+      }
+    },
+    "2026-12-06-officer-or-breadth-jump30": {
+      "signals": {
+        "clusters": 271,
+        "singles": 254,
+        "firstBuyOnlySingles": 0
+      },
+      "horizons": {
+        "20": {
+          "counts": {
+            "train": {
+              "signals": 288,
+              "invalid-symbol": 15,
+              "trades": 155,
+              "same-issuer-overlap": 54,
+              "missing-entry-close": 7,
+              "price-no-bars": 5,
+              "price-http-404": 3,
+              "purged-at-split": 49
+            },
+            "test": {
+              "signals": 237,
+              "trades": 107,
+              "invalid-symbol": 16,
+              "same-issuer-overlap": 31,
+              "missing-entry-close": 2,
+              "price-no-bars": 3,
+              "price-http-404": 1,
+              "immature": 77
+            }
+          },
+          "train": {
+            "n": 155,
+            "issuers": 150,
+            "clusters": 84,
+            "hits": 65,
+            "hitRate": 0.41935483870967744,
+            "stock": 0.011219702136061082,
+            "spy": 0.0060979792381977115,
+            "excess": 0.005121722897863377,
+            "median": -0.022904277664369754,
+            "winsorized5": -0.013456539970689423,
+            "leaveIssuerOut": [
+              -0.00545033310767844,
+              0.0071713419390302255
+            ]
+          },
+          "test": {
+            "n": 107,
+            "issuers": 104,
+            "clusters": 46,
+            "hits": 41,
+            "hitRate": 0.38317757009345793,
+            "stock": -0.034071837283877075,
+            "spy": -0.0024048541791012357,
+            "excess": -0.03166698310477582,
+            "median": -0.025931948825458795,
+            "winsorized5": -0.02746496768306397,
+            "leaveIssuerOut": [
+              -0.03834665336164634,
+              -0.023582858141058392
+            ]
+          }
+        },
+        "40": {
+          "counts": {
+            "train": {
+              "signals": 288,
+              "invalid-symbol": 11,
+              "trades": 101,
+              "same-issuer-overlap": 33,
+              "missing-entry-close": 5,
+              "price-no-bars": 4,
+              "price-http-404": 1,
+              "purged-at-split": 133
+            },
+            "test": {
+              "signals": 237,
+              "trades": 86,
+              "invalid-symbol": 14,
+              "same-issuer-overlap": 27,
+              "missing-entry-close": 2,
+              "price-no-bars": 3,
+              "immature": 105
+            }
+          },
+          "train": {
+            "n": 101,
+            "issuers": 99,
+            "clusters": 52,
+            "hits": 27,
+            "hitRate": 0.26732673267326734,
+            "stock": -0.025226843186347905,
+            "spy": 0.056613873551448396,
+            "excess": -0.08184071673779632,
+            "median": -0.07623123823598332,
+            "winsorized5": -0.09668264266668168,
+            "leaveIssuerOut": [
+              -0.0968956440668412,
+              -0.07764240508329007
+            ]
+          },
+          "test": {
+            "n": 86,
+            "issuers": 85,
+            "clusters": 41,
+            "hits": 22,
+            "hitRate": 0.2558139534883721,
+            "stock": -0.11853278577418139,
+            "spy": -0.0015565057172295122,
+            "excess": -0.11697628005695188,
+            "median": -0.10511093066326155,
+            "winsorized5": -0.11279239671378148,
+            "leaveIssuerOut": [
+              -0.1267161571498531,
+              -0.10713006801543341
+            ]
+          }
+        },
+        "60": {
+          "counts": {
+            "train": {
+              "signals": 288,
+              "invalid-symbol": 6,
+              "trades": 85,
+              "same-issuer-overlap": 24,
+              "missing-entry-close": 4,
+              "price-no-bars": 3,
+              "purged-at-split": 166
+            },
+            "test": {
+              "signals": 237,
+              "trades": 63,
+              "invalid-symbol": 7,
+              "same-issuer-overlap": 16,
+              "missing-entry-close": 2,
+              "price-no-bars": 1,
+              "immature": 148
+            }
+          },
+          "train": {
+            "n": 85,
+            "issuers": 85,
+            "clusters": 42,
+            "hits": 19,
+            "hitRate": 0.2235294117647059,
+            "stock": -0.02400337790608539,
+            "spy": 0.0985849506599791,
+            "excess": -0.12258832856606448,
+            "median": -0.12692374202034284,
+            "winsorized5": -0.1459564462595658,
+            "leaveIssuerOut": [
+              -0.147053732300078,
+              -0.11675830266303246
+            ]
+          },
+          "test": {
+            "n": 63,
+            "issuers": 63,
+            "clusters": 33,
+            "hits": 16,
+            "hitRate": 0.25396825396825395,
+            "stock": -0.15868940364546347,
+            "spy": -0.010180049923502094,
+            "excess": -0.14850935372196136,
+            "median": -0.1228279891006745,
+            "winsorized5": -0.15209234992524204,
+            "leaveIssuerOut": [
+              -0.16373146197023888,
+              -0.13558265850417026
+            ]
+          }
+        }
+      }
+    },
+    "2026-12-06-officer-or-breadth-prior-drop": {
+      "signals": {
+        "clusters": 84,
+        "singles": 61,
+        "firstBuyOnlySingles": 0
+      },
+      "horizons": {
+        "20": {
+          "counts": {
+            "train": {
+              "signals": 82,
+              "trades": 58,
+              "same-issuer-overlap": 18,
+              "purged-at-split": 6
+            },
+            "test": {
+              "signals": 63,
+              "trades": 26,
+              "same-issuer-overlap": 7,
+              "immature": 30
+            }
+          },
+          "train": {
+            "n": 58,
+            "issuers": 57,
+            "clusters": 33,
+            "hits": 22,
+            "hitRate": 0.3793103448275862,
+            "stock": 0.005294158704632861,
+            "spy": 0.013033099178230175,
+            "excess": -0.007738940473597317,
+            "median": -0.04134697705136564,
+            "winsorized5": -0.03209696247168712,
+            "leaveIssuerOut": [
+              -0.03652766482842014,
+              -0.0033108712303524116
+            ]
+          },
+          "test": {
+            "n": 26,
+            "issuers": 26,
+            "clusters": 13,
+            "hits": 6,
+            "hitRate": 0.23076923076923078,
+            "stock": -0.13813550618496448,
+            "spy": -0.0009747488465188631,
+            "excess": -0.13716075733844563,
+            "median": -0.08674961282190535,
+            "winsorized5": -0.12071467748826703,
+            "leaveIssuerOut": [
+              -0.14542387612035582,
+              -0.10710381846163056
+            ]
+          }
+        },
+        "40": {
+          "counts": {
+            "train": {
+              "signals": 82,
+              "trades": 42,
+              "same-issuer-overlap": 12,
+              "purged-at-split": 28
+            },
+            "test": {
+              "signals": 63,
+              "trades": 23,
+              "same-issuer-overlap": 5,
+              "immature": 35
+            }
+          },
+          "train": {
+            "n": 42,
+            "issuers": 42,
+            "clusters": 23,
+            "hits": 9,
+            "hitRate": 0.21428571428571427,
+            "stock": -0.0169231611638149,
+            "spy": 0.07343765964921857,
+            "excess": -0.09036082081303347,
+            "median": -0.09198084306030219,
+            "winsorized5": -0.11643367493711139,
+            "leaveIssuerOut": [
+              -0.12728796317839264,
+              -0.08111029405628122
+            ]
+          },
+          "test": {
+            "n": 23,
+            "issuers": 23,
+            "clusters": 11,
+            "hits": 5,
+            "hitRate": 0.21739130434782608,
+            "stock": -0.20227002581738668,
+            "spy": 0.003824181875810539,
+            "excess": -0.20609420769319736,
+            "median": -0.2082819053806122,
+            "winsorized5": -0.22415249438427606,
+            "leaveIssuerOut": [
+              -0.247776365899236,
+              -0.17210283969806894
+            ]
+          }
+        },
+        "60": {
+          "counts": {
+            "train": {
+              "signals": 82,
+              "trades": 35,
+              "same-issuer-overlap": 9,
+              "purged-at-split": 38
+            },
+            "test": {
+              "signals": 63,
+              "trades": 18,
+              "same-issuer-overlap": 3,
+              "immature": 42
+            }
+          },
+          "train": {
+            "n": 35,
+            "issuers": 35,
+            "clusters": 17,
+            "hits": 9,
+            "hitRate": 0.2571428571428571,
+            "stock": -0.005687668608967541,
+            "spy": 0.10938174054195356,
+            "excess": -0.11506940915092116,
+            "median": -0.11478784224079175,
+            "winsorized5": -0.11279151776811427,
+            "leaveIssuerOut": [
+              -0.12863058890796308,
+              -0.10044467105474952
+            ]
+          },
+          "test": {
+            "n": 18,
+            "issuers": 18,
+            "clusters": 10,
+            "hits": 6,
+            "hitRate": 0.3333333333333333,
+            "stock": -0.21109959423443803,
+            "spy": -0.0076885510388130275,
+            "excess": -0.203411043195625,
+            "median": -0.20177453496011066,
+            "winsorized5": -0.22650683638022479,
+            "leaveIssuerOut": [
+              -0.2621564785407349,
+              -0.159496136488014
+            ]
+          }
+        }
+      }
+    }
+  },
+  "unknownDrop": 138,
+  "selected": "2026-12-04-min-cluster-size",
+  "primaryTestByTrigger": {
+    "2026-12-04-min-cluster-size": {
+      "clusters": {
+        "n": 48,
+        "issuers": 48,
+        "clusters": 48,
+        "hits": 15,
+        "hitRate": 0.3125,
+        "stock": -0.09827911225690257,
+        "spy": 0.003582928808782214,
+        "excess": -0.10186204106568476,
+        "median": -0.09795816173164529,
+        "winsorized5": -0.10318409611681346,
+        "leaveIssuerOut": [
+          -0.11915513285090476,
+          -0.08704780129049663
+        ]
+      },
+      "otherSingles": {
+        "n": 80,
+        "issuers": 80,
+        "clusters": 0,
+        "hits": 26,
+        "hitRate": 0.325,
+        "stock": -0.0731570952786885,
+        "spy": -0.008675690149600904,
+        "excess": -0.06448140512908761,
+        "median": -0.06751819490984412,
+        "winsorized5": -0.07069920937440013,
+        "leaveIssuerOut": [
+          -0.08437915246213128,
+          -0.05322288742710108
+        ]
+      },
+      "firstBuyOnlySingles": {
+        "n": 45,
+        "issuers": 45,
+        "clusters": 0,
+        "hits": 12,
+        "hitRate": 0.26666666666666666,
+        "stock": -0.0471496577113228,
+        "spy": 0.0001491310089195662,
+        "excess": -0.047298788720242374,
+        "median": -0.05541336936364716,
+        "winsorized5": -0.05478012847292524,
+        "leaveIssuerOut": [
+          -0.06187851700371911,
+          -0.038439712297507644
+        ]
+      }
+    },
+    "2026-12-06-officer-or-breadth": {
+      "clusters": {
+        "n": 41,
+        "issuers": 41,
+        "clusters": 41,
+        "hits": 10,
+        "hitRate": 0.24390243902439024,
+        "stock": -0.11332371009976572,
+        "spy": 0.004304318655889056,
+        "excess": -0.11762802875565476,
+        "median": -0.10343966283441586,
+        "winsorized5": -0.1197312774658898,
+        "leaveIssuerOut": [
+          -0.13834156129553746,
+          -0.10061544671205791
+        ]
+      },
+      "otherSingles": {
+        "n": 47,
+        "issuers": 47,
+        "clusters": 0,
+        "hits": 12,
+        "hitRate": 0.2553191489361702,
+        "stock": -0.12507062931577573,
+        "spy": -0.007708095076049814,
+        "excess": -0.11736253423972594,
+        "median": -0.10678219849210724,
+        "winsorized5": -0.10745454255825168,
+        "leaveIssuerOut": [
+          -0.1254719342680112,
+          -0.09917684360176299
+        ]
+      },
+      "firstBuyOnlySingles": {
+        "n": 0,
+        "issuers": 0,
+        "clusters": 0,
+        "hits": 0,
+        "hitRate": null,
+        "stock": null,
+        "spy": null,
+        "excess": null,
+        "median": null,
+        "winsorized5": null,
+        "leaveIssuerOut": [
+          null,
+          null
+        ]
+      }
+    }
+  },
+  "primaryComparison": {
+    "overlap": {
+      "n": 86,
+      "issuers": 85,
+      "clusters": 41,
+      "hits": 22,
+      "hitRate": 0.2558139534883721,
+      "stock": -0.11986627970469727,
+      "spy": -0.0023422902201564824,
+      "excess": -0.11752398948454078,
+      "median": -0.1044222822060773,
+      "winsorized5": -0.11334010614137034,
+      "leaveIssuerOut": [
+        -0.12727031021776655,
+        -0.10768422108334688
+      ]
+    },
+    "selectedOnly": {
+      "n": 87,
+      "issuers": 87,
+      "clusters": 7,
+      "hits": 31,
+      "hitRate": 0.3563218390804598,
+      "stock": -0.027393098310712214,
+      "spy": -0.00360835373346768,
+      "excess": -0.023784744577244537,
+      "median": -0.045491232515718294,
+      "winsorized5": -0.0339096547751594,
+      "leaveIssuerOut": [
+        -0.041589690841879495,
+        -0.0165432081805797
+      ]
+    },
+    "comparatorOnly": {
+      "n": 2,
+      "issuers": 2,
+      "clusters": 1,
+      "hits": 0,
+      "hitRate": 0,
+      "stock": -0.10804581866394447,
+      "spy": 0.007816777625283766,
+      "excess": -0.11586259628922824,
+      "median": -0.11586259628922824,
+      "winsorized5": -0.11586259628922824,
+      "leaveIssuerOut": [
+        -0.12828552974404062,
+        -0.10343966283441586
+      ]
+    },
+    "bootstrap": {
+      "sessions": 69,
+      "block": 40,
+      "draws": 4000,
+      "selected": [
+        -0.10921678002847009,
+        -0.06514177746485347
+      ],
+      "difference": [
+        0.03339598319968101,
+        0.05144628114235206
+      ]
+    },
+    "bootstrapShorterBlocks": {
+      "sessions": 69,
+      "block": 20,
+      "draws": 4000,
+      "selected": [
+        -0.1244716716495665,
+        -0.02492279777676299
+      ],
+      "difference": [
+        0.03268270210731941,
+        0.06093290815455194
+      ]
+    },
+    "months": {
+      "2026-07": {
+        "selected": {
+          "n": 36,
+          "issuers": 36,
+          "clusters": 9,
+          "hits": 8,
+          "hitRate": 0.2222222222222222,
+          "stock": 0.017111513340593715,
+          "spy": 0.02871782273215959,
+          "excess": -0.011606309391565884,
+          "median": -0.046257652472369626,
+          "winsorized5": -0.04437347126959576,
+          "leaveIssuerOut": [
+            -0.05500765063650667,
+            0.0019307557444025315
+          ]
+        },
+        "comparator": {
+          "n": 17,
+          "issuers": 17,
+          "clusters": 7,
+          "hits": 5,
+          "hitRate": 0.29411764705882354,
+          "stock": -0.050958348027843485,
+          "spy": 0.03078080020613473,
+          "excess": -0.08173914823397821,
+          "median": -0.06344210342402079,
+          "winsorized5": -0.08083061603229286,
+          "leaveIssuerOut": [
+            -0.0985694621096814,
+            -0.05651012067669806
+          ]
+        }
+      },
+      "2026-08": {
+        "selected": {
+          "n": 71,
+          "issuers": 71,
+          "clusters": 24,
+          "hits": 12,
+          "hitRate": 0.16901408450704225,
+          "stock": -0.11828743469471373,
+          "spy": 0.003892094344189586,
+          "excess": -0.12217952903890335,
+          "median": -0.1268072182315385,
+          "winsorized5": -0.12510960930646278,
+          "leaveIssuerOut": [
+            -0.13408085478002557,
+            -0.11252307501803725
+          ]
+        },
+        "comparator": {
+          "n": 37,
+          "issuers": 37,
+          "clusters": 24,
+          "hits": 5,
+          "hitRate": 0.13513513513513514,
+          "stock": -0.14865168272371534,
+          "spy": 0.0054688933019314545,
+          "excess": -0.1541205760256468,
+          "median": -0.13979457430752495,
+          "winsorized5": -0.1563297574948566,
+          "leaveIssuerOut": [
+            -0.17814929404968294,
+            -0.13623138895692782
+          ]
+        }
+      },
+      "2026-09": {
+        "selected": {
+          "n": 59,
+          "issuers": 59,
+          "clusters": 13,
+          "hits": 31,
+          "hitRate": 0.5254237288135594,
+          "stock": -0.05409154888392247,
+          "spy": -0.025193388077940398,
+          "excess": -0.02889816080598206,
+          "median": 0.007463364826938879,
+          "winsorized5": -0.01464096123776564,
+          "leaveIssuerOut": [
+            -0.03419653101940054,
+            -0.012949779033912416
+          ]
+        },
+        "comparator": {
+          "n": 29,
+          "issuers": 29,
+          "clusters": 9,
+          "hits": 11,
+          "hitRate": 0.3793103448275862,
+          "stock": -0.10793340202849941,
+          "spy": -0.023024593861337653,
+          "excess": -0.08490880816716173,
+          "median": -0.0705745661126016,
+          "winsorized5": -0.06494950418537947,
+          "leaveIssuerOut": [
+            -0.09707233228246737,
+            -0.053873254759345346
+          ]
+        }
+      },
+      "2026-10": {
+        "selected": {
+          "n": 7,
+          "issuers": 7,
+          "clusters": 2,
+          "hits": 2,
+          "hitRate": 0.2857142857142857,
+          "stock": -0.24541497720302877,
+          "spy": -0.048447736277409614,
+          "excess": -0.19696724092561915,
+          "median": -0.22071929179136662,
+          "winsorized5": -0.1835351557496773,
+          "leaveIssuerOut": [
+            -0.2500211289283558,
+            -0.1220356352981523
+          ]
+        },
+        "comparator": {
+          "n": 5,
+          "issuers": 5,
+          "clusters": 1,
+          "hits": 1,
+          "hitRate": 0.2,
+          "stock": -0.2056237711709133,
+          "spy": -0.04874256747597046,
+          "excess": -0.15688120369494282,
+          "median": -0.22071929179136662,
+          "winsorized5": -0.16801894584846544,
+          "leaveIssuerOut": [
+            -0.22644052639137877,
+            -0.13010708624031797
+          ]
+        }
+      }
+    }
+  },
+  "sameFilingDaySensitivity": {
+    "2026-12-04-min-cluster-size": {
+      "20": {
+        "train": {
+          "n": 287,
+          "issuers": 270,
+          "clusters": 93,
+          "hits": 139,
+          "hitRate": 0.4843205574912892,
+          "stock": 0.02467957734991918,
+          "spy": 0.006640455407525145,
+          "excess": 0.018039121942394026,
+          "median": -0.0035828185541002533,
+          "winsorized5": 0.013587808286183025,
+          "leaveIssuerOut": [
+            0.014400638436364348,
+            0.020096808485158192
+          ]
+        },
+        "test": {
+          "n": 222,
+          "issuers": 210,
+          "clusters": 54,
+          "hits": 95,
+          "hitRate": 0.42792792792792794,
+          "stock": -0.020415466195059972,
+          "spy": -0.002272264118013111,
+          "excess": -0.01814320207704687,
+          "median": -0.01750977913456997,
+          "winsorized5": -0.016615182503106212,
+          "leaveIssuerOut": [
+            -0.021367001414419405,
+            -0.014073808252033712
+          ]
+        }
+      },
+      "40": {
+        "train": {
+          "n": 193,
+          "issuers": 190,
+          "clusters": 58,
+          "hits": 74,
+          "hitRate": 0.38341968911917096,
+          "stock": 0.041023367584534474,
+          "spy": 0.055767642775651625,
+          "excess": -0.014744275191117142,
+          "median": -0.05162435406104904,
+          "winsorized5": -0.04928085301791185,
+          "leaveIssuerOut": [
+            -0.03401757675509158,
+            -0.011499863342121506
+          ]
+        },
+        "test": {
+          "n": 172,
+          "issuers": 170,
+          "clusters": 47,
+          "hits": 60,
+          "hitRate": 0.3488372093023256,
+          "stock": -0.04784145601552917,
+          "spy": -0.002757912490692472,
+          "excess": -0.04508354352483669,
+          "median": -0.06191552942567191,
+          "winsorized5": -0.056415642135102244,
+          "leaveIssuerOut": [
+            -0.05610735694901103,
+            -0.039624712040538426
+          ]
+        }
+      },
+      "60": {
+        "train": {
+          "n": 162,
+          "issuers": 162,
+          "clusters": 44,
+          "hits": 45,
+          "hitRate": 0.2777777777777778,
+          "stock": 0.01853827021605245,
+          "spy": 0.09714998264128753,
+          "excess": -0.07861171242523508,
+          "median": -0.11015392917546074,
+          "winsorized5": -0.08720532665338539,
+          "leaveIssuerOut": [
+            -0.09009449540067756,
+            -0.07339890607924392
+          ]
+        },
+        "test": {
+          "n": 126,
+          "issuers": 126,
+          "clusters": 35,
+          "hits": 33,
+          "hitRate": 0.2619047619047619,
+          "stock": -0.11387187511110321,
+          "spy": -0.013230588136306353,
+          "excess": -0.10064128697479685,
+          "median": -0.10487961097630277,
+          "winsorized5": -0.11465614524116471,
+          "leaveIssuerOut": [
+            -0.1142262381501754,
+            -0.09381557483573445
+          ]
+        }
+      }
+    },
+    "2026-12-06-officer-or-breadth": {
+      "20": {
+        "train": {
+          "n": 166,
+          "issuers": 161,
+          "clusters": 84,
+          "hits": 72,
+          "hitRate": 0.43373493975903615,
+          "stock": 0.03308680924838728,
+          "spy": 0.00715334292956664,
+          "excess": 0.025933466318820646,
+          "median": -0.011859851359864004,
+          "winsorized5": 0.013991803320596772,
+          "leaveIssuerOut": [
+            0.019674606086408152,
+            0.02765062842154732
+          ]
+        },
+        "test": {
+          "n": 112,
+          "issuers": 109,
+          "clusters": 45,
+          "hits": 51,
+          "hitRate": 0.45535714285714285,
+          "stock": -0.020005248650318115,
+          "spy": -0.002944450439072595,
+          "excess": -0.01706079821124554,
+          "median": -0.012329018907156208,
+          "winsorized5": -0.01529294845321087,
+          "leaveIssuerOut": [
+            -0.02346960226253858,
+            -0.008948920380671594
+          ]
+        }
+      },
+      "40": {
+        "train": {
+          "n": 111,
+          "issuers": 109,
+          "clusters": 53,
+          "hits": 38,
+          "hitRate": 0.34234234234234234,
+          "stock": 0.01093302756751965,
+          "spy": 0.055519677044698755,
+          "excess": -0.044586649477179094,
+          "median": -0.07316374933824443,
+          "winsorized5": -0.07290612699475459,
+          "leaveIssuerOut": [
+            -0.07225994483946058,
+            -0.0407685449685117
+          ]
+        },
+        "test": {
+          "n": 87,
+          "issuers": 86,
+          "clusters": 40,
+          "hits": 28,
+          "hitRate": 0.3218390804597701,
+          "stock": -0.08448642793820282,
+          "spy": -0.0010498552408985666,
+          "excess": -0.0834365726973043,
+          "median": -0.0925512122604647,
+          "winsorized5": -0.08999277791711809,
+          "leaveIssuerOut": [
+            -0.10122802681096649,
+            -0.07302834996890271
+          ]
+        }
+      },
+      "60": {
+        "train": {
+          "n": 91,
+          "issuers": 91,
+          "clusters": 41,
+          "hits": 22,
+          "hitRate": 0.24175824175824176,
+          "stock": -0.003957701216794186,
+          "spy": 0.09762403470903981,
+          "excess": -0.10158173592583397,
+          "median": -0.13247682625406532,
+          "winsorized5": -0.12324738989875443,
+          "leaveIssuerOut": [
+            -0.12237838128746555,
+            -0.0957981852050425
+          ]
+        },
+        "test": {
+          "n": 65,
+          "issuers": 65,
+          "clusters": 33,
+          "hits": 18,
+          "hitRate": 0.27692307692307694,
+          "stock": -0.13883223036490444,
+          "spy": -0.011972231996247204,
+          "excess": -0.12685999836865725,
+          "median": -0.13825139215920146,
+          "winsorized5": -0.13131565443636417,
+          "leaveIssuerOut": [
+            -0.14921196951662719,
+            -0.1139381967125801
+          ]
+        }
+      }
+    }
+  }
+}

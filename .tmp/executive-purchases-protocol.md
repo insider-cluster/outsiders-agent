@@ -1,0 +1,9 @@
+# Fixed test: discretionary CEO/CFO purchases
+
+Design locked before reading the 2024–2025 filing data or returns. The previous 2026 analysis informed the design and is not independent validation.
+
+Hypothesis: direct, unplanned common-equity acquisitions by the issuer's CEO or CFO convey more information than large trades by the full set of Form 4 filers. This uses the reported relationship and transaction, without inferring motive from a large dollar value or an incomplete absence of past trades.
+
+- **Entry:** single non-derivative Form 4 `P` / acquisition (`A`) line in common shares, direct ownership (`D`), affirmative officer relationship and CEO/CFO title, no reported 10b5-1 plan, trade value at least **$100,000**, and filed within **four calendar days** of the trade. No cluster branch, minimum stake increase, or first-buy requirement. Code `P` can include privately negotiated buying, and the filing fields alone cannot exclude every such purchase.
+- **Execution:** long at the first SPY session close strictly after filing; exit 40 SPY sessions later. Use exact same-date Yahoo adjusted closes for stock and SPY, and project engine event IDs and ten-day state. Skip overlapping issuer positions through the scheduled exit. No tuning of the thresholds, universe or holding horizon after seeing the replication.
+- **Replication:** trades filed in 2024 and 2025, reported separately by filing year and pooled, with both cohorts fully mature; fetch prices through April 1, 2026. Compare against matched SPY and report the code-default ruleset on the same source and entry clock as a baseline. Require the new rule to have positive pooled net mean excess under a stated 50 bp round-trip cost and positive mean excess in each year before describing it as a candidate that replicated. Report sample size, missing prices, hit rate and monthly/time-block uncertainty regardless of the outcome. Two years of historical results cannot establish future outperformance.

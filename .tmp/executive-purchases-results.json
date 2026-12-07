@@ -1,0 +1,187 @@
+{
+  "horizon": 40,
+  "cost": 0.005,
+  "filings": {
+    "purchaseLines": 73172,
+    "excludedInvalidDate": 11,
+    "excludedMultipleOwners": 13090,
+    "excludedMissingOwner": 0,
+    "usable": 59817,
+    "archives": {
+      "2023q1": "0b476188f52a0862e71886eb31a81f6345fc6616403b52188484aef0438cfcfb",
+      "2023q2": "7e636787231ae0f00accf5c3627298402dedd1aefffd7c50fb48292e5d3a8fbb",
+      "2023q3": "26947559fbd710ca4fb007e2ff0481b13ebc3ca47153e77a9b0bc84db250a48e",
+      "2023q4": "be19822ad9116ea6c1a55303b1f2e23864f21101e42d2da0455a6ff2b33e1a9e",
+      "2024q1": "8e9bb34335416829a88e4ca7d09bb8aaceca689da9718fef22c298d6f18c9b04",
+      "2024q2": "782abee663e466b243f953625ae319da93c3e896816007d5a375e558c94dc7c1",
+      "2024q3": "8b55b4ffd91e56770fc0e71f9b73e6886f3c60fac8b7266e4b3e5586d2857910",
+      "2024q4": "44763a00aa8a2077747bc015f12c6a4c09ba7cae4a2d031bf24398f9db9e52f3",
+      "2025q1": "37f6b4287df129b88acf0782498540640d055b1c893320877e329945b534a8c2",
+      "2025q2": "64e7f81328933b1281bd8737961048d76d2ab3d5d1d2d7149a32ec061b0e3ff2",
+      "2025q3": "9c57f272b7230500771f661bc1fe181527ed6b76a6f45d23a910c7fc7e9fcfa4",
+      "2025q4": "6af26a68f5834eab96dff2c568530d9213638d3e6c9d1256e4f6c9f8af1d2d28"
+    },
+    "sha256": "617f3c16cfef868537212fe26bd76eeed3728180678cd7f883eae1016afd0941"
+  },
+  "prices": {
+    "symbols": 1029,
+    "spySessions": 564,
+    "sha256": "3ae48855c4b37cb4100e0a8cdaab201ddcc975d7d98364c7d5111a418e9c33e8"
+  },
+  "newRule": {
+    "counts": {
+      "signals": 876,
+      "price-http-404": 46,
+      "trades": 669,
+      "missing-entry-close": 3,
+      "price-non-usd": 7,
+      "same-issuer-overlap": 103,
+      "price-http-400": 30,
+      "invalid-symbol": 4,
+      "price-no-bars": 14
+    },
+    "years": {
+      "2024": {
+        "n": 272,
+        "issuers": 228,
+        "clusters": 0,
+        "hits": 112,
+        "hitRate": 0.4117647058823529,
+        "stock": 0.020710462476313724,
+        "spy": 0.0354567337761846,
+        "excess": -0.014746271299870873,
+        "median": -0.023337191040627814,
+        "winsorized5": -0.019360972983575524,
+        "leaveIssuerOut": [
+          -0.018762506168672526,
+          -0.012478884864533054
+        ],
+        "netExcess": -0.01974627129987079,
+        "netHits": 110,
+        "signalCount": 382
+      },
+      "2025": {
+        "n": 397,
+        "issuers": 330,
+        "clusters": 0,
+        "hits": 192,
+        "hitRate": 0.4836272040302267,
+        "stock": 0.048028546133146936,
+        "spy": 0.030894484749382615,
+        "excess": 0.01713406138376431,
+        "median": -0.00698706500590629,
+        "winsorized5": 0.0025680878931978834,
+        "leaveIssuerOut": [
+          0.010867946637100001,
+          0.018918442875781236
+        ],
+        "netExcess": 0.012134061383764388,
+        "netHits": 185,
+        "signalCount": 494
+      }
+    },
+    "pooled": {
+      "n": 669,
+      "issuers": 490,
+      "clusters": 0,
+      "hits": 304,
+      "hitRate": 0.45440956651718983,
+      "stock": 0.03692164216504733,
+      "spy": 0.03274939018329909,
+      "excess": 0.004172251981748191,
+      "median": -0.015434883995651405,
+      "winsorized5": -0.005902223615121616,
+      "leaveIssuerOut": [
+        0.000438205201686704,
+        0.005248297981368113
+      ],
+      "netExcess": -0.0008277480182519001,
+      "netHits": 295
+    }
+  },
+  "defaultRule": {
+    "counts": {
+      "signals": 1250,
+      "price-http-404": 116,
+      "invalid-symbol": 35,
+      "trades": 740,
+      "same-issuer-overlap": 277,
+      "missing-entry-close": 18,
+      "price-no-bars": 14,
+      "price-http-400": 44,
+      "price-non-usd": 6
+    },
+    "years": {
+      "2024": {
+        "n": 325,
+        "issuers": 294,
+        "clusters": 117,
+        "hits": 138,
+        "hitRate": 0.4246153846153846,
+        "stock": 0.03974840842774468,
+        "spy": 0.03744263525800259,
+        "excess": 0.0023057731697421003,
+        "median": -0.02514237353375337,
+        "winsorized5": -0.011124362060852697,
+        "leaveIssuerOut": [
+          -0.0023669524356942605,
+          0.004734380927595328
+        ],
+        "netExcess": -0.0026942268302578673,
+        "netHits": 136,
+        "signalCount": 580
+      },
+      "2025": {
+        "n": 415,
+        "issuers": 369,
+        "clusters": 159,
+        "hits": 170,
+        "hitRate": 0.40963855421686746,
+        "stock": 0.01068820034264708,
+        "spy": 0.02767483875715468,
+        "excess": -0.016986638414507593,
+        "median": -0.038775804435892125,
+        "winsorized5": -0.025544452031970487,
+        "leaveIssuerOut": [
+          -0.020221370047993174,
+          -0.014896093346764618
+        ],
+        "netExcess": -0.021986638414507837,
+        "netHits": 162,
+        "signalCount": 670
+      }
+    },
+    "pooled": {
+      "n": 740,
+      "issuers": 591,
+      "clusters": 276,
+      "hits": 308,
+      "hitRate": 0.41621621621621624,
+      "stock": 0.023451129569210236,
+      "spy": 0.03196474938252704,
+      "excess": -0.008513619813316843,
+      "median": -0.03220607889285887,
+      "winsorized5": -0.019435094932554974,
+      "leaveIssuerOut": [
+        -0.010576924940711207,
+        -0.007330996434904417
+      ],
+      "netExcess": -0.013513619813317022,
+      "netHits": 298
+    }
+  },
+  "uncertainty": {
+    "sessions": 503,
+    "block": 40,
+    "draws": 4000,
+    "selected": [
+      -0.025312618708621285,
+      0.030428969596019092
+    ],
+    "difference": [
+      -0.016774517776194455,
+      0.04156267085729032
+    ]
+  },
+  "passed": false
+}
