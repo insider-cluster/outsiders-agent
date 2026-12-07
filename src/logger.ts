@@ -1,5 +1,5 @@
 /**
- * Minimal leveled logger with shallow secret redaction.
+ * Minimal leveled logger with metadata-key redaction.
  *
  * The agent runs unattended on a Sprite, so logs must be plain text, line
  * oriented and safe to tail from /.sprite/logs/services. Metadata keys that
@@ -26,23 +26,17 @@ export interface Logger {
 
 const SECRET_KEY = /(token|secret|password|authorization|api[_-]?key|user[_-]?agent)/i;
 
-function redact(meta: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
-  if (!meta) return undefined;
-  const safe: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(meta)) {
-    if (SECRET_KEY.test(key)) {
-      safe[key] = "[redacted]";
-    } else if (typeof value === "string" && value.length > 300) {
-      safe[key] = `${value.slice(0, 297)}...`;
-    } else {
-      safe[key] = value;
-    }
-  }
-  return safe;
+function redact(key: string, value: unknown): unknown {
+  if (SECRET_KEY.test(key)) return "[redacted]";
+  if (typeof value !== "string") return value;
+  const safe = value
+    .replace(/(?:postgres(?:ql)?:\/\/)[^\s/]+@/giu, "postgresql://[redacted]@")
+    .replace(/api\.telegram\.org\/bot[^/\s]+/giu, "api.telegram.org/bot[redacted]");
+  return safe.length <= 300 ? safe : `${safe.slice(0, 297)}...`;
 }
 
 function emit(level: LogLevel, scope: string, message: string, meta?: Record<string, unknown>): void {
-  const suffix = meta && Object.keys(meta).length > 0 ? ` ${JSON.stringify(redact(meta))}` : "";
+  const suffix = meta && Object.keys(meta).length > 0 ? ` ${JSON.stringify(meta, redact)}` : "";
   const line = `${new Date().toISOString()} ${level.toUpperCase().padEnd(5)} [${scope}] ${message}${suffix}`;
   if (level === "error") {
     console.error(line);

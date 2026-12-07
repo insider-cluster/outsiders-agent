@@ -3,24 +3,23 @@ import { existsSync } from "node:fs";
 import { test } from "node:test";
 
 import { loadConfig } from "../src/config.ts";
-import { OutsidersDb } from "../src/db.ts";
 import { createLogger } from "../src/logger.ts";
 import { SignalBus } from "../src/bus.ts";
 import { createConnectors } from "../src/connectors/base.ts";
 import { createLlm } from "../src/agent/llm.ts";
 import { AgentLoop } from "../src/agent/loop.ts";
 import { createApp } from "../src/server.ts";
-import { makeSignal } from "./helpers.ts";
+import { makeSignal, openTestDb } from "./helpers.ts";
 
-function setup() {
+async function setup() {
   const config = loadConfig({
     MOCK_MODE: "true",
-    DB_PATH: ":memory:",
     LOG_LEVEL: "error",
+    POLL_SECRET: "test-feedback-secret",
     AGENT_FEEDBACK_MIN_SAMPLES: "1",
   });
   const logger = createLogger("error");
-  const db = new OutsidersDb(":memory:");
+  const db = await openTestDb();
   const bus = new SignalBus();
   const connectors = createConnectors({ config, db, logger });
   const llm = createLlm(config, logger);
@@ -48,11 +47,12 @@ function decision(eventId: string, action: string, stage: "triage" | "final") {
   } as const;
 }
 
-test("GET /api/decisions filters by stage and action", async () => {  const { app, db } = setup();
+test("GET /api/decisions filters by stage and action", async () => {
+  const { app, db } = await setup();
   try {
     const event = makeSignal();
-    db.insertDecision(decision(event.event_id, "selected", "triage"));
-    db.insertDecision(decision(event.event_id, "alert", "final"));
+    await db.insertDecision(decision(event.event_id, "selected", "triage"));
+    await db.insertDecision(decision(event.event_id, "alert", "final"));
     const response = await app.request("/api/decisions?stage=final&action=alert&limit=10");
     assert.equal(response.status, 200);
     const body = (await response.json()) as {
@@ -64,22 +64,22 @@ test("GET /api/decisions filters by stage and action", async () => {  const { ap
     assert.equal(body.decisions[0]?.ticker, "ACMR");
     assert.ok(body.decisions[0]?.secUrl.startsWith("https://www.sec.gov/"));
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("GET /api/decisions rejects an unknown stage", async () => {
-  const { app, db } = setup();
+  const { app, db } = await setup();
   try {
     const response = await app.request("/api/decisions?stage=unknown");
     assert.equal(response.status, 400);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("GET /api/weights exposes all default reason codes", async () => {
-  const { app, db } = setup();
+  const { app, db } = await setup();
   try {
     const response = await app.request("/api/weights");
     assert.equal(response.status, 200);
@@ -91,23 +91,23 @@ test("GET /api/weights exposes all default reason codes", async () => {
     assert.equal(body.min_samples, 1);
     assert.ok(body.weights.some((item) => item.code === "cluster" && item.value === 1));
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("POST /api/feedback/apply applies pending evaluations once", async () => {
-  const { app, db, config } = setup();
+  const { app, db, config } = await setup();
   try {
     const event = makeSignal({ reason_codes: ["cluster"] });
-    db.insertSignal(event, false, "alert");
-    db.insertCandidate({
+    await db.insertSignal(event, false, "alert");
+    await db.insertCandidate({
       event,
       baseScore: 75,
       weightedScore: 75,
       reasonCodes: ["cluster"],
       status: "alert",
     });
-    db.upsertEvals([
+    await db.upsertEvals([
       {
         eventId: event.event_id,
         ticker: event.ticker,
@@ -122,9 +122,10 @@ test("POST /api/feedback/apply applies pending evaluations once", async () => {
       },
     ]);
 
+    assert.equal((await app.request("/api/feedback/apply", { method: "POST" })).status, 401);
     const first = await app.request("/api/feedback/apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: "Bearer test-feedback-secret" },
       body: JSON.stringify({ horizon: config.agent.feedbackHorizon }),
     });
     assert.equal(first.status, 200);
@@ -134,21 +135,21 @@ test("POST /api/feedback/apply applies pending evaluations once", async () => {
 
     const second = await app.request("/api/feedback/apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: "Bearer test-feedback-secret" },
       body: "{}",
     });
     const secondBody = (await second.json()) as { applied: number };
     assert.equal(secondBody.applied, 0);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("GET /api/evaluations lists the newest saved horizons without credentials", async () => {
-  const { app, db } = setup();
+  const { app, db } = await setup();
   try {
     const event = makeSignal();
-    db.insertSignal(event);
+    await db.insertSignal(event);
     const row = {
       eventId: event.event_id,
       ticker: event.ticker,
@@ -163,31 +164,31 @@ test("GET /api/evaluations lists the newest saved horizons without credentials",
       evaluatedAt: "2026-11-24T12:00:00.000Z",
     } as const;
     const newest = { ...row, horizon: 40, evaluatedAt: "2026-11-30T12:00:00.000Z" };
-    db.upsertEvals([row, newest]);
+    await db.upsertEvals([row, newest]);
     const response = await app.request("/api/evaluations?limit=1");
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { evals: [{ ...newest, status: "alert" }], count: 1 });
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("POST /api/feedback/apply rejects an out-of-range horizon", async () => {
-  const { app, db } = setup();
+  const { app, db } = await setup();
   try {
     const response = await app.request("/api/feedback/apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: "Bearer test-feedback-secret" },
       body: JSON.stringify({ horizon: 999 }),
     });
     assert.equal(response.status, 400);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("GET /favicon.svg serves the SVG icon", async () => {
-  const { app, db } = setup();
+  const { app, db } = await setup();
   try {
     assert.ok(
       existsSync(new URL("../public/favicon.svg", import.meta.url)),
@@ -205,6 +206,6 @@ test("GET /favicon.svg serves the SVG icon", async () => {
     assert.ok(ico.headers.get("content-type")?.includes("image/svg+xml"));
     assert.ok((await ico.text()).includes("<svg"));
   } finally {
-    db.close();
+    await db.close();
   }
 });

@@ -1,105 +1,41 @@
-# Supabase Database
+# PostgreSQL and Supabase
 
-The app uses **SQLite in mock/test** and **Supabase Postgres in production**. The
-backend is selected by `src/db-factory.ts`:
+`DATABASE_URL` is required in both mock and live mode. Production uses the
+`outsiders_agent` schema on Supabase. Give the application's database login ownership of that
+schema (or the privileges required to run its migrations), without granting
+access to unrelated application schemas. Provision it before starting the live
+service. A Sprite pause or checkpoint does not include the database.
 
-- `MOCK_MODE=true` → SQLite, offline demo and deterministic tests;
-- `MOCK_MODE=false` + `DATABASE_URL` → Supabase Postgres;
-- `MOCK_MODE=false` without `DATABASE_URL` → local SQLite (legacy behavior).
+## Development and CI
 
-## Why Postgres
+Mock server runs create and use `outsiders_mock`. The role must be able to
+create that schema when it does not exist. CLI demos create temporary schemas
+and remove their own schema at exit. The integration tests use
+`TEST_DATABASE_URL` to create one disposable schema per test; pass a local
+or CI test database, never the deployed database. `npm run smoke` also uses
+`TEST_DATABASE_URL` to launch the mock server.
 
-A Sprite keeps its filesystem between pauses, so SQLite survives restarts. It is
-still tied to that single machine, while several processes cannot share the same
-file safely. With Supabase Postgres the database is managed, persistent and
-reachable from multiple processes.
+## Connection and migrations
 
-This solves the storage and sharing problem, but **not** duplicate polling: two
-agent instances would still perform two EDGAR polls. For multiple instances you
-need a distributed lock (for example a Postgres advisory lock) or a single
-poller.
+Keep the connection string in the environment or the deployment's secret store.
+PostgreSQL verifies TLS by default; use `sslmode=disable` only for a trusted
+local PostgreSQL server that does not offer TLS. If your provider uses a private
+CA, supply its CA certificate through your PostgreSQL client settings.
 
-## Project and schema
+The application uses `pg` directly, rather than the Supabase PostgREST
+connector. It sets the schema search path at connection time. Multi-step
+writes use an explicit transaction on a checked-out client.
 
-Current deployment:
+On startup, `src/db-pg.ts` acquires a transaction-scoped migration lock, then
+applies any missing numbered migrations. Version 1 baselines existing schemas
+without rewriting rows; later versions add durable publication and intake
+state. Keep a PostgreSQL backup before a production schema change. Startup never
+deletes legacy tables or re-enqueues existing alerts.
 
-```text
-region:   eu-west-1
-schema:   outsiders_agent
-role:     outsiders_agent (dedicated login role)
-host:     aws-0-eu-west-1.pooler.supabase.com:6543
-database: postgres
-```
+## Work ownership
 
-The deployment does not use the service role key. The login role can create
-objects only in `outsiders_agent` and has no `CREATE` privilege on `public`, so
-it cannot modify tables owned by other schemas.
-
-The tables are created idempotently at startup by `src/db-pg.ts`:
-
-```text
-purchases, signals, seen_filings, deliveries, evals,
-correlation_state, app_state, candidates, news_items,
-agent_decisions, weights, weight_history, feedback_applied
-```
-
-## Connection
-
-The string lives in the Sprite's `.env`, with `600` permissions:
-
-```env
-DATABASE_URL=postgresql://outsiders_agent.<project-ref>:<password>@aws-0-eu-west-1.pooler.supabase.com:6543/postgres
-```
-
-Edit it on the Sprite:
-
-```bash
-sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && chmod 600 .env'
-sprite file edit outsiders-agent:/home/sprite/outsiders-agent/.env
-```
-
-The Supabase pooler uses transaction mode. The client sets
-`search_path=outsiders_agent,public` in the connection options, so queries can
-use unqualified names. Alternatively you can qualify the tables as
-`outsiders_agent.candidates`.
-
-## Code
-
-| File | Role |
-|---|---|
-| `src/db.ts` | synchronous SQLite backend, used by mock and tests |
-| `src/db-pg.ts` | asynchronous Postgres backend with `pg` |
-| `src/db-interface.ts` | shared `AgentDb` contract |
-| `src/db-factory.ts` | SQLite/Postgres selection |
-
-The queries are the same for both backends; `db-pg.ts` translates the `?` placeholders
-into `$1..$n` and uses `ON CONFLICT` for idempotency. Transactions use a
-dedicated client from the pool.
-
-## Data migration
-
-Production already runs on Supabase Postgres. A legacy SQLite database can be
-migrated if needed:
-
-1. export the rows with `sqlite3 data/outsiders.db ".dump"`;
-2. import them into the Postgres tables respecting the primary keys;
-3. verify `seen_filings`, `deliveries`, `evals` and `candidates`;
-4. do not copy `deliveries` if you want to avoid inherited Telegram dedupe.
-
-## Sprites Supabase connector
-
-The Sprites **Supabase Database** connector exposes the PostgREST REST API. This
-app does not use it: it needs direct SQL transactions, a schema-scoped login role
-and the same queries in mock and production. It connects with `pg` instead.
-
-## Limitations
-
-- The pooler in transaction mode does not keep session state between queries; the
-  `search_path` is set on every connection.
-- The tables are TEXT/INTEGER/DOUBLE PRECISION, not advanced Postgres types.
-- There are no numbered migrations: the schema is idempotent but not versioned.
-- TLS to the pooler is encrypted, but certificate validation is disabled
-  (`rejectUnauthorized: false`).
-- The automated tests use SQLite; the Postgres backend must be verified with an
-  integration test before deploy.
-- The `outsiders_agent` role must not have access to other schemas.
+Run one writer process per live schema. PostgreSQL protects atomic candidate
+finalization and delivery claims; the poll, evaluation and historical job
+admission slot is process-local. If Telegram accepts a request before the
+worker saves the receipt, a subsequent attempt can still send a duplicate.
+Known successful chunks are skipped on retry.

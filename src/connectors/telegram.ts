@@ -2,16 +2,16 @@
  * Telegram delivery: formatting, 4096 character split, per-chunk dedup.
  *
  * The message layout follows the existing telegram-channel formatter. Delivery
- * state lives in SQLite per chunk, so a crash or a retry resumes from the first
+ * state is saved per chunk, so another attempt resumes from the first
  * unsent chunk instead of reposting the whole signal. In mock mode nothing is
  * sent and the chunks are recorded as mock deliveries.
  */
 
 import type { Connector, ConnectorStatus } from "./base.ts";
+import type { AlertTransport, DeliveryResult } from "../agent/ports.ts";
 import type { AppConfig } from "../config.ts";
 import type { AgentDb } from "../db-interface.ts";
 import type { FetchLike } from "../http.ts";
-import { truncate } from "../http.ts";
 import type { Logger } from "../logger.ts";
 import type { SignalEvent } from "../rules/types.ts";
 import { latestTradeDate } from "../rules/types.ts";
@@ -114,18 +114,11 @@ export function splitMessage(text: string, limit = MAX_LEN): string[] {
   return chunks;
 }
 
-export interface DeliveryResult {
-  ok: boolean;
-  status: "sent" | "mock" | "skipped" | "failed";
-  chunks: number;
-  sent: number;
-  messageIds: string[];
-  error?: string;
-}
+export type { DeliveryResult } from "../agent/ports.ts";
 
 export interface TelegramOptions {
   config: AppConfig["telegram"];
-  db: AgentDb;
+  db: Pick<AgentDb, "deliveredChunks" | "recordDelivery">;
   mockMode: boolean;
   logger: Logger;
   fetchImpl?: FetchLike;
@@ -138,10 +131,10 @@ class TelegramError extends Error {
   }
 }
 
-export class TelegramChannel implements Connector {
+export class TelegramChannel implements Connector, AlertTransport {
   readonly name = "telegram";
   private readonly config: TelegramOptions["config"];
-  private readonly db: AgentDb;
+  private readonly db: TelegramOptions["db"];
   private readonly mockMode: boolean;
   private readonly logger: Logger;
   private readonly fetchImpl: FetchLike;
@@ -204,16 +197,14 @@ export class TelegramChannel implements Connector {
     }
     if (!response.ok || body.ok !== true) {
       throw new TelegramError(
-        `Telegram rejected the message (HTTP ${response.status}): ${body.description ?? truncate(raw)}`,
+        `Telegram rejected the message (HTTP ${response.status})`,
       );
     }
     return String(body.result?.message_id ?? "");
   }
 
-  async deliver(event: SignalEvent): Promise<DeliveryResult> {
+  async deliver(event: SignalEvent, chunks: readonly string[] = splitMessage(formatEvent(event))): Promise<DeliveryResult> {
     const state = this.status();
-    const text = formatEvent(event);
-    const chunks = splitMessage(text);
     const alreadySent = new Set(await this.db.deliveredChunks(event.event_id, "telegram"));
     const messageIds: string[] = [];
     let sent = 0;

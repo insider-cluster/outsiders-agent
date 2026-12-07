@@ -86,6 +86,11 @@ test("the SEC automated-tool 403 still surfaces the User-Agent diagnostic", asyn
   assert.equal(requests, 1);
 });
 
+test("a successful HTTP response with no daily-index header cannot represent an empty filing day", async () => {
+  const sec = client(async () => new Response("<html>Temporarily unavailable</html>"));
+  await assert.rejects(sec.dailyIndex(new Date("2026-11-23T00:00:00Z")), /Unrecognized EDGAR daily index/);
+});
+
 test("Retry-After pauses other workers sharing the SEC client", async () => {
   const requests: number[] = [];
   const sec = client(async () => {

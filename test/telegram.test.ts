@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { OutsidersDb } from "../src/db.ts";
 import { createLogger } from "../src/logger.ts";
 import {
   DISCLAIMER,
@@ -11,6 +10,7 @@ import {
   splitMessage,
 } from "../src/connectors/telegram.ts";
 import type { SignalEvent } from "../src/rules/types.ts";
+import { openTestDb } from "./helpers.ts";
 
 function signal(overrides: Partial<SignalEvent> = {}): SignalEvent {
   return {
@@ -107,7 +107,7 @@ test("splitMessage keeps every chunk under the Telegram limit", () => {
 });
 
 test("mock delivery is deduplicated per event", async () => {
-  const db = new OutsidersDb(":memory:");
+  const db = await openTestDb();
   try {
     const channel = new TelegramChannel({
       config: {
@@ -132,9 +132,9 @@ test("mock delivery is deduplicated per event", async () => {
     const second = await channel.deliver(event);
     assert.equal(second.ok, true);
     assert.equal(second.sent, 0);
-    assert.deepEqual(db.deliveredChunks(event.event_id), [0]);
-    assert.equal(db.stats().deliveredSignals, 1);
+    assert.deepEqual(await db.deliveredChunks(event.event_id), [0]);
+    assert.equal((await db.stats()).deliveredSignals, 1);
   } finally {
-    db.close();
+    await db.close();
   }
 });

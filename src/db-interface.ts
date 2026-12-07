@@ -1,40 +1,43 @@
-/**
- * Database contract shared by the SQLite mock/test backend and the Supabase
- * Postgres production backend.
- *
- * Methods are `Awaitable` so the synchronous SQLite implementation can satisfy
- * the same interface without forcing every test to become async. Production
- * code always awaits, which also works for the SQLite values.
- */
-
 import type {
   AdminCounts,
   AgentDecisionInput,
   AgentDecisionRow,
+  CandidateFinalization,
+  CandidateInput,
   CandidateRow,
   DbStats,
+  DeliveryClaim,
   DeliveryInput,
   DeliveryRow,
+  EvalCohort,
   EvalRow,
   EvalResult,
   EvalSummary,
   FeedbackApplication,
   NewsRow,
+  PendingFiling,
+  QueuedFiling,
   WeightRow,
-} from "./db.ts";
-import type { Horizon } from "./eval/returns.ts";
+} from "./db-records.ts";
+import type { Horizon } from "./eval/horizons.ts";
 import type {
   CandidateStatus,
   CorrelationState,
+  CorrelationUpdate,
   Purchase,
   ReasonCode,
   SignalEvent,
 } from "./rules/types.ts";
 
 export type Awaitable<T> = T | Promise<T>;
-export type EvalCohort = NonNullable<SignalEvent["status"]>;
+export type { EvalCohort } from "./db-records.ts";
 
-export interface EvalFilters {
+export interface EvaluationScope {
+  ruleset?: string;
+  source?: EvalRow["source"];
+}
+
+export interface EvalFilters extends EvaluationScope {
   horizon?: Horizon;
   offset?: number;
   cohort?: EvalCohort;
@@ -75,6 +78,7 @@ export interface AgentDb {
     filters?: SignalFilters,
   ): Awaitable<SignalEvent[]>;
   getSignal(eventId: string): Awaitable<SignalEvent | null>;
+  hasSignal(eventId: string): Awaitable<boolean>;
   signalCount(): Awaitable<number>;
   signalsNeedingEval(limit?: number, filedBefore?: string): Awaitable<SignalEvent[]>;
   markSignalEvalChecked(eventId: string, checkedAt: string): Awaitable<void>;
@@ -83,6 +87,10 @@ export interface AgentDb {
     filings: ReadonlyArray<{ accession: string; formType?: string; filed?: string }>,
   ): Awaitable<number>;
   hasSeenFiling(accession: string): Awaitable<boolean>;
+  queueLiveFilings(filings: readonly QueuedFiling[]): Awaitable<void>;
+  pendingLiveFilings(limit: number): Awaitable<PendingFiling[]>;
+  stageLiveFiling(accession: string, purchases: readonly Purchase[]): Awaitable<void>;
+  deferLiveFiling(accession: string, errorCode: string): Awaitable<void>;
 
   recordDelivery(input: DeliveryInput): Awaitable<void>;
   deliveredChunks(eventId: string, channel?: string): Awaitable<number[]>;
@@ -92,17 +100,10 @@ export interface AgentDb {
   upsertEvals(rows: readonly EvalRow[]): Awaitable<number>;
   evalsForEvent(eventId: string): Awaitable<EvalRow[]>;
   recentEvals(limit: number, filters?: EvalFilters): Awaitable<EvalResult[]>;
-  evaluationSummary(horizon: Horizon, cohort?: EvalCohort): Awaitable<EvalSummary>;
+  evaluationSummary(horizon: Horizon, cohort?: EvalCohort, scope?: EvaluationScope): Awaitable<EvalSummary>;
 
   getState(key: string): Awaitable<CorrelationState | null>;
-  upsertState(input: {
-    key: string;
-    issuerKey: string;
-    lastCount: number;
-    lastTotal: number;
-    lastEventId: string;
-    expiresAt: string;
-  }): Awaitable<void>;
+  upsertState(input: CorrelationUpdate): Awaitable<void>;
 
   /** Opaque application state, used to resume long jobs across restarts. */
   getAppState(key: string): Awaitable<string | null>;
@@ -115,17 +116,12 @@ export interface AgentDb {
     result: { purchases: readonly Purchase[] } | { error: string },
   ): Awaitable<FilingDownloadOutcome>;
 
-  insertCandidate(input: {
-    event: SignalEvent;
-    baseScore: number;
-    weightedScore: number;
-    reasonCodes: readonly ReasonCode[];
-    accession?: string;
-    tradeDate?: string;
-    filed?: string;
-    status?: CandidateStatus;
-  }): Awaitable<boolean>;
+  insertCandidate(input: CandidateInput): Awaitable<boolean>;
+  finalizeCandidate(input: CandidateFinalization): Awaitable<{ finalized: boolean; signalInserted: boolean }>;
+  claimDelivery(eventId?: string): Awaitable<DeliveryClaim | null>;
+  finishDelivery(input: { eventId: string; token: string; retryAt?: string; error?: string }): Awaitable<void>;
   getCandidate(eventId: string): Awaitable<CandidateRow | null>;
+  hasCandidate(eventId: string): Awaitable<boolean>;
   listCandidates(status?: CandidateStatus, limit?: number, query?: string): Awaitable<CandidateRow[]>;
   pendingCandidates(limit?: number, filed?: string): Awaitable<CandidateRow[]>;
   requeueSelectedCandidates(filed?: string): Awaitable<number>;

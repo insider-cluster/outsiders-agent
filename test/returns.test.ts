@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { OutsidersDb } from "../src/db.ts";
-import { evaluateSignal, syntheticSeries } from "../src/eval/returns.ts";
+import { evaluateSignal, evaluateSignalOutcome, syntheticSeries } from "../src/eval/returns.ts";
 import { createLogger } from "../src/logger.ts";
-import { makeSignal } from "./helpers.ts";
+import { makeSignal, openTestDb } from "./helpers.ts";
 
 const filed = "2026-01-05";
 const sessions = syntheticSeries("SPY", "2026-01-04", 62).map((bar) => bar.date);
@@ -51,6 +50,10 @@ test("an intraday bar or missing stock exit cannot move or complete a horizon", 
   assert.deepEqual((await evaluateSignal(event, options(afterClose))).map((row) => row.horizon), [20]);
   const nextDay = new Date(sessions[21] + "T21:01:00Z");
   assert.deepEqual(await evaluateSignal(event, options(nextDay, 20)), []);
+  const partial = await evaluateSignalOutcome(event, options(new Date("2026-04-10T23:00:00Z"), 20));
+  assert.equal(partial.status, "evaluated");
+  assert.equal(partial.missingHorizons, 1);
+  assert.deepEqual(partial.rows.map((row) => row.horizon), [40, 60]);
 });
 
 test("a Saturday filing enters on the next benchmark session", async () => {
@@ -79,8 +82,8 @@ test("already written and immature horizons do not fetch the ticker", async () =
   assert.equal(requests, 0);
 });
 
-test("the batch recovers older filing dates, retries legacy returns and rotates stalled signals", () => {
-  const db = new OutsidersDb(":memory:");
+test("the batch recovers older filing dates, retries legacy returns and rotates stalled signals", async () => {
+  const db = await openTestDb();
   try {
     const trigger = "0001234567-26-001234";
     const legacy = makeSignal({
@@ -89,11 +92,11 @@ test("the batch recovers older filing dates, retries legacy returns and rotates 
     });
     const next = makeSignal({ filing_date: "2026-01-06", insider_count: 1, kind: "single_usa" });
     const noDate = makeSignal({ accession: "unknown" });
-    db.insertSignal(legacy);
-    db.insertSignal(next, false, "watchlist");
-    db.insertSignal(noDate);
-    db.markSeenFilings([{ accession: trigger, filed }, { accession: legacy.accession, filed: "2026-01-20" }]);
-    db.upsertEvals([1, 5, 20, 60].map((horizon) => ({
+    await db.insertSignal(legacy);
+    await db.insertSignal(next, false, "watchlist");
+    await db.insertSignal(noDate);
+    await db.markSeenFilings([{ accession: trigger, filed }, { accession: legacy.accession, filed: "2026-01-20" }]);
+    await db.upsertEvals([1, 5, 20, 60].map((horizon) => ({
       eventId: legacy.event_id,
       ticker: legacy.ticker,
       horizon,
@@ -105,23 +108,23 @@ test("the batch recovers older filing dates, retries legacy returns and rotates 
       source: "yahoo",
       evaluatedAt: "2026-11-26T12:00:00Z",
     })));
-    assert.deepEqual(db.evalsForEvent(legacy.event_id), []);
-    assert.deepEqual(db.unappliedEvals(20), []);
-    const [first] = db.signalsNeedingEval(1, "2026-01-06");
+    assert.deepEqual(await db.evalsForEvent(legacy.event_id), []);
+    assert.deepEqual(await db.unappliedEvals(20), []);
+    const [first] = await db.signalsNeedingEval(1, "2026-01-06");
     assert.equal(first?.event_id, legacy.event_id);
     assert.equal(first?.filing_date, filed);
-    db.markSignalEvalChecked(legacy.event_id, "2026-01-06T22:00:00Z");
-    assert.equal(db.signalsNeedingEval(1, "2026-01-07")[0]?.event_id, next.event_id);
-    assert.equal(db.signalsNeedingEval(10, "2026-01-07").length, 2);
+    await db.markSignalEvalChecked(legacy.event_id, "2026-01-06T22:00:00Z");
+    assert.equal((await db.signalsNeedingEval(1, "2026-01-07"))[0]?.event_id, next.event_id);
+    assert.equal((await db.signalsNeedingEval(10, "2026-01-07")).length, 2);
 
-    db.upsertEvals([1, 5, 20, 60].map((horizon) => ({
+    await db.upsertEvals([1, 5, 20, 60].map((horizon) => ({
       eventId: legacy.event_id, ticker: legacy.ticker, horizon, filingDate: filed,
       entryDate: filed, entryPrice: 100, returnPct: 0.1, spyReturnPct: 0, excessPct: 0.1,
       source: "yahoo", evaluatedAt: "2026-11-26T12:00:00Z",
     })));
-    assert.deepEqual(db.evalsForEvent(legacy.event_id).map((row) => row.horizon), [20, 60]);
-    assert.ok(db.signalsNeedingEval(10, "2026-01-07").some((row) => row.event_id === legacy.event_id));
+    assert.deepEqual((await db.evalsForEvent(legacy.event_id)).map((row) => row.horizon), [20, 60]);
+    assert.ok((await db.signalsNeedingEval(10, "2026-01-07")).some((row) => row.event_id === legacy.event_id));
   } finally {
-    db.close();
+    await db.close();
   }
 });

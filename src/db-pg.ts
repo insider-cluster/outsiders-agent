@@ -1,12 +1,8 @@
 /**
  * Supabase Postgres backend.
  *
- * The production database is a Postgres schema (`outsiders_agent`) accessed by
- * a dedicated login role. SQLite remains the mock/test backend, so the
- * deterministic demo still runs offline with node:sqlite.
- *
- * The queries intentionally mirror db.ts. `?` placeholders are translated to
- * `$1..$n`; `INSERT ... ON CONFLICT DO NOTHING` is valid in both engines.
+ * The application uses a dedicated schema and role. Tests and demos can open
+ * isolated schemas without creating a second storage implementation.
  */
 
 import { randomUUID } from "node:crypto";
@@ -16,8 +12,11 @@ import type {
   AdminCounts,
   AgentDecisionInput,
   AgentDecisionRow,
+  CandidateFinalization,
+  CandidateInput,
   CandidateRow,
   DbStats,
+  DeliveryClaim,
   DeliveryInput,
   DeliveryRow,
   EvalRow,
@@ -25,10 +24,12 @@ import type {
   EvalSummary,
   FeedbackApplication,
   NewsRow,
+  QueuedFiling,
+  PendingFiling,
   WeightChange,
   WeightRow,
-} from "./db.ts";
-import type { AgentDb, EvalCohort, EvalFilters, FilingDownloadOutcome, SignalFilters } from "./db-interface.ts";
+} from "./db-records.ts";
+import type { AgentDb, EvalCohort, EvalFilters, EvaluationScope, FilingDownloadOutcome, SignalFilters } from "./db-interface.ts";
 import { purchaseStorageId } from "./db-purchase-id.ts";
 import { likePattern, signalListSearch, signalTextSearch } from "./db-search.ts";
 import {
@@ -39,12 +40,15 @@ import { latestTradeDate, normalizePriority, REASON_CODES } from "./rules/types.
 import type {
   CandidateStatus,
   CorrelationState,
+  CorrelationUpdate,
   Purchase,
   ReasonCode,
   SignalEvent,
 } from "./rules/types.ts";
-import { EVAL_HORIZONS_SQL, HORIZONS, type Horizon } from "./eval/returns.ts";
+import { HORIZONS, type Horizon } from "./eval/horizons.ts";
 
+export const DEFAULT_DB_SCHEMA = "outsiders_agent";
+const EVAL_HORIZONS_SQL = HORIZONS.join(", ");
 type Row = QueryResultRow;
 type SqlValue = string | number | bigint | null | Uint8Array;
 
@@ -250,6 +254,35 @@ CREATE TABLE IF NOT EXISTS feedback_applied (
 );
 `;
 
+const PUBLICATION_SCHEMA = `
+  ALTER TABLE candidates ADD COLUMN IF NOT EXISTS correlation_update JSONB;
+  CREATE TABLE IF NOT EXISTS delivery_outbox (
+    event_id TEXT PRIMARY KEY REFERENCES signals(event_id),
+    send BOOLEAN NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    lease_token TEXT,
+    lease_until TIMESTAMPTZ,
+    last_error TEXT,
+    completed_at TIMESTAMPTZ
+  );
+  CREATE INDEX IF NOT EXISTS idx_delivery_outbox_ready
+    ON delivery_outbox (next_attempt_at) WHERE completed_at IS NULL;
+`;
+
+const LIVE_FILINGS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS live_filings (
+    accession TEXT PRIMARY KEY,
+    cik TEXT NOT NULL,
+    filed TEXT NOT NULL,
+    form TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_error_code TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_live_filings_queue ON live_filings (next_attempt_at, filed, accession);
+`;
+
 class PgQueryable {
   private readonly client: Pool | PoolClient;
 
@@ -280,18 +313,26 @@ export class PostgresDb implements AgentDb {
   private readonly pool: Pool;
   private readonly runner: PgQueryable;
   private readonly logger: Logger;
+  private readonly schema: string;
+  private readonly temporary: boolean;
+  private closing?: Promise<void>;
 
-  private constructor(connectionString: string, logger: Logger) {
+  private constructor(connectionString: string, schema: string, logger: Logger, temporary: boolean, readOnly = false) {
+    if (!/^[a-z][a-z0-9_]{0,62}$/.test(schema)) throw new Error("Invalid database schema name");
     this.logger = logger;
+    this.schema = schema;
+    this.temporary = temporary;
+    const url = new URL(connectionString);
+    url.searchParams.delete("options");
     this.pool = new Pool({
-      connectionString,
+      connectionString: url.toString(),
       max: 5,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
       keepAlive: true,
       application_name: "outsiders-agent",
-      options: "-c search_path=outsiders_agent,public",
-      ssl: { rejectUnauthorized: false },
+      options: `-c search_path=${schema}${readOnly ? " -c default_transaction_read_only=on" : ""}`,
+      ssl: true,
     });
     this.pool.on("error", (error) => {
       this.logger.warn("postgres pool error", {
@@ -308,33 +349,89 @@ export class PostgresDb implements AgentDb {
     this.runner = new PgQueryable(this.pool);
   }
 
-  static async open(connectionString: string, logger: Logger): Promise<PostgresDb> {
-    const db = new PostgresDb(connectionString, logger);
+  static async open(
+    connectionString: string,
+    logger: Logger,
+    { schema = DEFAULT_DB_SCHEMA, createSchema = false, temporary = false } = {},
+  ): Promise<PostgresDb> {
+    const db = new PostgresDb(connectionString, schema, logger, temporary);
+    let created = false;
     try {
-      await db.pool.query(PG_SCHEMA);
-      await db.pool.query(FILING_DOWNLOAD_SCHEMA);
-      await db.pool.query("ALTER TABLE purchases ADD COLUMN IF NOT EXISTS ownership_json JSONB");
-      await db.pool.query(
-        "ALTER TABLE signals ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'alert'",
-      );
-      await db.pool.query(
-        "ALTER TABLE candidates ADD COLUMN IF NOT EXISTS trade_date TEXT NOT NULL DEFAULT ''",
-      );
-      await db.pool.query(
-        "ALTER TABLE candidates ADD COLUMN IF NOT EXISTS filed TEXT NOT NULL DEFAULT ''",
-      );
-      await db.pool.query(
-        "CREATE INDEX IF NOT EXISTS idx_candidates_filed ON candidates (filed DESC, trade_date DESC)",
-      );
-      await db.pool.query("ALTER TABLE signals ADD COLUMN IF NOT EXISTS eval_checked_at TEXT");
-      await db.pool.query("ALTER TABLE evals ADD COLUMN IF NOT EXISTS filing_date TEXT");
+      if (temporary) {
+        await db.pool.query(`CREATE SCHEMA ${schema}`);
+        created = true;
+      } else if (createSchema) {
+        await db.pool.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
+      }
+      await db.migrate();
       await db.ensureDefaultWeights();
-      logger.info("Supabase Postgres ready", { backend: "postgres", schema: "outsiders_agent" });
+      logger.info("PostgreSQL ready", { backend: "postgres", schema });
       return db;
     } catch (error) {
-      await db.pool.end().catch(() => undefined);
+      await (created ? db.close() : db.pool.end()).catch(() => undefined);
       throw error;
     }
+  }
+
+  static openTemporary(connectionString: string, logger: Logger): Promise<PostgresDb> {
+    return this.open(connectionString, logger, {
+      schema: `outsiders_temp_${randomUUID().replaceAll("-", "")}`,
+      temporary: true,
+    });
+  }
+
+  static async openReadOnly(connectionString: string, logger: Logger): Promise<PostgresDb> {
+    const db = new PostgresDb(connectionString, DEFAULT_DB_SCHEMA, logger, false, true);
+    if (await db.ping()) return db;
+    await db.close();
+    throw new Error("Could not connect to PostgreSQL for a read-only comparison");
+  }
+
+  private async migrate(): Promise<void> {
+    await this.transaction(async (tx) => {
+      await tx.run("SELECT pg_advisory_xact_lock(hashtext(current_schema()))");
+      await tx.run("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)");
+      if (!await tx.get("SELECT version FROM schema_migrations WHERE version = 1")) {
+        await tx.run(PG_SCHEMA);
+        await tx.run(FILING_DOWNLOAD_SCHEMA);
+        await tx.run(`
+          ALTER TABLE purchases ADD COLUMN IF NOT EXISTS ownership_json JSONB;
+          ALTER TABLE signals ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'alert';
+          ALTER TABLE signals ADD COLUMN IF NOT EXISTS eval_checked_at TEXT;
+          ALTER TABLE candidates ADD COLUMN IF NOT EXISTS trade_date TEXT NOT NULL DEFAULT '';
+          ALTER TABLE candidates ADD COLUMN IF NOT EXISTS filed TEXT NOT NULL DEFAULT '';
+          CREATE INDEX IF NOT EXISTS idx_candidates_filed ON candidates (filed DESC, trade_date DESC);
+          ALTER TABLE evals ADD COLUMN IF NOT EXISTS filing_date TEXT;
+          INSERT INTO schema_migrations (version) VALUES (1);
+        `);
+      }
+      if (!await tx.get("SELECT version FROM schema_migrations WHERE version = 2")) {
+        await tx.run(PUBLICATION_SCHEMA);
+        await tx.run("INSERT INTO schema_migrations (version) VALUES (2)");
+      }
+      if (!await tx.get("SELECT version FROM schema_migrations WHERE version = 3")) {
+        await tx.run(LIVE_FILINGS_SCHEMA);
+        await tx.run("INSERT INTO schema_migrations (version) VALUES (3)");
+      }
+      if (!await tx.get("SELECT version FROM schema_migrations WHERE version = 4")) {
+        await tx.run("ALTER TABLE delivery_outbox ADD COLUMN IF NOT EXISTS chunks JSONB");
+        await tx.run("INSERT INTO schema_migrations (version) VALUES (4)");
+      }
+      if (!await tx.get("SELECT version FROM schema_migrations WHERE version = 5")) {
+        await tx.run(`
+          ALTER TABLE candidates ADD COLUMN IF NOT EXISTS delivery_policy TEXT
+            CHECK (delivery_policy IN ('send', 'skip'))
+        `);
+        await tx.run("INSERT INTO schema_migrations (version) VALUES (5)");
+      }
+      if (!await tx.get("SELECT version FROM schema_migrations WHERE version = 6")) {
+        await tx.run(`
+          ALTER TABLE live_filings ADD COLUMN IF NOT EXISTS downloaded_purchases JSONB
+            CHECK (jsonb_typeof(downloaded_purchases) = 'array')
+        `);
+        await tx.run("INSERT INTO schema_migrations (version) VALUES (6)");
+      }
+    });
   }
 
   private async ensureDefaultWeights(): Promise<void> {
@@ -372,7 +469,14 @@ export class PostgresDb implements AgentDb {
   }
 
   async close(): Promise<void> {
-    await this.pool.end();
+    this.closing ??= (async () => {
+      try {
+        if (this.temporary) await this.pool.query(`DROP SCHEMA ${this.schema} CASCADE`);
+      } finally {
+        await this.pool.end();
+      }
+    })();
+    await this.closing;
   }
 
   // ---------------------------------------------------------------- purchases
@@ -556,7 +660,16 @@ export class PostgresDb implements AgentDb {
     synthetic = false,
     status: "alert" | "watchlist" = "alert",
   ): Promise<boolean> {
-    const inserted = await this.runner.run(
+    return this.insertSignalRow(this.runner, event, synthetic, status);
+  }
+
+  private async insertSignalRow(
+    runner: PgQueryable,
+    event: SignalEvent,
+    synthetic: boolean,
+    status: "alert" | "watchlist",
+  ): Promise<boolean> {
+    const inserted = await runner.run(
       `
       INSERT INTO signals (
         event_id, kind, ticker, issuer_cik, issuer_name, window_days, insider_count,
@@ -595,19 +708,12 @@ export class PostgresDb implements AgentDb {
     );
   }
 
-  private async deliveredEventIds(): Promise<Set<string>> {
-    const rows = await this.runner.all(
-      "SELECT DISTINCT event_id FROM deliveries WHERE channel = 'telegram' AND status IN ('sent', 'mock')",
-    );
-    return new Set(rows.map((row) => str(row["event_id"])));
-  }
-
-  private mapSignal(row: Row, delivered: Set<string>): SignalEvent {
+  private mapSignal(row: Row): SignalEvent {
     const event = JSON.parse(str(row["payload"])) as SignalEvent;
     const status = str(row["status"] || "alert");
     event.priority = normalizePriority(String(event.priority ?? ""));
     event.status = status === "watchlist" ? "watchlist" : "alert";
-    event.delivered = delivered.has(event.event_id);
+    event.delivered = row["delivered"] === true;
     return event;
   }
 
@@ -615,22 +721,31 @@ export class PostgresDb implements AgentDb {
     limit = 50,
     filters: SignalFilters = {},
   ): Promise<SignalEvent[]> {
-    const { where, direction, params } = signalListSearch(filters, "postgres");
+    const { where, direction, params } = signalListSearch(filters);
     const rows = await this.runner.all(
-      `SELECT payload, status FROM signals ${where} ORDER BY generated_at ${direction}, event_id LIMIT ?`,
+      `SELECT payload, status, EXISTS (
+        SELECT 1 FROM deliveries d WHERE d.event_id = signals.event_id
+          AND d.channel = 'telegram' AND d.status IN ('sent', 'mock')
+      ) AS delivered FROM signals ${where} ORDER BY generated_at ${direction}, event_id LIMIT ?`,
       [...params, limit],
     );
-    const delivered = await this.deliveredEventIds();
-    return rows.map((row) => this.mapSignal(row, delivered));
+    return rows.map((row) => this.mapSignal(row));
   }
 
   async getSignal(eventId: string): Promise<SignalEvent | null> {
     const row = await this.runner.get(
-      "SELECT payload, status FROM signals WHERE event_id = ?",
+      `SELECT payload, status, EXISTS (
+        SELECT 1 FROM deliveries d WHERE d.event_id = signals.event_id
+          AND d.channel = 'telegram' AND d.status IN ('sent', 'mock')
+      ) AS delivered FROM signals WHERE event_id = ?`,
       [eventId],
     );
     if (!row) return null;
-    return this.mapSignal(row, await this.deliveredEventIds());
+    return this.mapSignal(row);
+  }
+
+  async hasSignal(eventId: string): Promise<boolean> {
+    return Boolean(await this.runner.get("SELECT 1 FROM signals WHERE event_id = ?", [eventId]));
   }
 
   async signalCount(): Promise<number> {
@@ -693,6 +808,7 @@ export class PostgresDb implements AgentDb {
            VALUES (?, ?, ?, ?) ON CONFLICT (accession) DO NOTHING`,
           [filing.accession, filing.formType ?? "4", filing.filed ?? "", now],
         );
+        await tx.run("DELETE FROM live_filings WHERE accession = ?", [filing.accession]);
       }
       return inserted;
     });
@@ -704,6 +820,46 @@ export class PostgresDb implements AgentDb {
       [accession],
     );
     return Boolean(row);
+  }
+
+  async queueLiveFilings(filings: readonly QueuedFiling[]): Promise<void> {
+    if (filings.length === 0) return;
+    await this.runner.run(`
+      INSERT INTO live_filings (accession, cik, filed, form)
+      SELECT accession, cik, filed, form
+      FROM jsonb_to_recordset(?::jsonb) f(accession TEXT, cik TEXT, filed TEXT, form TEXT)
+      WHERE NOT EXISTS (SELECT 1 FROM seen_filings s WHERE s.accession = f.accession)
+      ON CONFLICT (accession) DO NOTHING
+    `, [JSON.stringify(filings)]);
+  }
+
+  async pendingLiveFilings(limit: number): Promise<PendingFiling[]> {
+    const rows = await this.runner.all(`
+      SELECT accession, cik, filed, form, downloaded_purchases FROM live_filings f
+      WHERE next_attempt_at <= now()
+        AND NOT EXISTS (SELECT 1 FROM seen_filings s WHERE s.accession = f.accession)
+      ORDER BY filed, accession LIMIT ?
+    `, [limit]);
+    return rows.map((row) => ({
+      accession: str(row["accession"]), cik: str(row["cik"]), filed: str(row["filed"]), form: str(row["form"]),
+      downloadedPurchases: row["downloaded_purchases"] as Purchase[] | null,
+    }));
+  }
+
+  async stageLiveFiling(accession: string, purchases: readonly Purchase[]): Promise<void> {
+    await this.runner.run(`
+      UPDATE live_filings
+      SET downloaded_purchases = ?, attempts = 0, last_error_code = NULL
+      WHERE accession = ? AND downloaded_purchases IS NULL
+    `, [JSON.stringify(purchases), accession]);
+  }
+
+  async deferLiveFiling(accession: string, errorCode: string): Promise<void> {
+    await this.runner.run(`
+      UPDATE live_filings SET attempts = attempts + 1, last_error_code = ?,
+        next_attempt_at = now() + interval '1 minute' * power(2, LEAST(attempts, 6))
+      WHERE accession = ?
+    `, [errorCode, accession]);
   }
 
   // --------------------------------------------------------------- deliveries
@@ -825,28 +981,38 @@ export class PostgresDb implements AgentDb {
     return rows.map(this.mapEval);
   }
 
-  async recentEvals(limit: number, { horizon, offset = 0, cohort }: EvalFilters = {}): Promise<EvalResult[]> {
+  async recentEvals(limit: number, { horizon, offset = 0, cohort, ruleset, source }: EvalFilters = {}): Promise<EvalResult[]> {
     const rows = await this.runner.all(
-      `SELECT e.*, s.status AS signal_status FROM evals e LEFT JOIN signals s ON s.event_id = e.event_id
+      `SELECT e.*, s.status AS signal_status, s.payload::jsonb #>> '{ruleset,id}' AS ruleset_id
+        FROM evals e LEFT JOIN signals s ON s.event_id = e.event_id
         WHERE e.horizon IN (${EVAL_HORIZONS_SQL}) AND (CAST(? AS INTEGER) IS NULL OR e.horizon = ?)
         AND (CAST(? AS TEXT) IS NULL OR s.status = ?) AND (e.source <> 'yahoo' OR e.filing_date IS NOT NULL)
+        AND (CAST(? AS TEXT) IS NULL OR COALESCE(s.payload::jsonb #>> '{ruleset,id}', 'legacy') = ?)
+        AND (CAST(? AS TEXT) IS NULL OR e.source = ?)
         ORDER BY e.evaluated_at DESC, e.event_id ASC, e.horizon ASC LIMIT ? OFFSET ?`,
-      [horizon ?? null, horizon ?? null, cohort ?? null, cohort ?? null, limit, offset],
+      [horizon ?? null, horizon ?? null, cohort ?? null, cohort ?? null,
+        ruleset ?? null, ruleset ?? null, source ?? null, source ?? null, limit, offset],
     );
     return rows.map((row) => {
       const status = row["signal_status"];
-      return { ...this.mapEval(row), status: status === "alert" || status === "watchlist" ? status : null };
+      return {
+        ...this.mapEval(row),
+        status: status === "alert" || status === "watchlist" ? status : null,
+        ...(row["ruleset_id"] ? { rulesetId: str(row["ruleset_id"]) } : {}),
+      };
     });
   }
 
-  async evaluationSummary(horizon: Horizon, cohort?: EvalCohort): Promise<EvalSummary> {
+  async evaluationSummary(horizon: Horizon, cohort?: EvalCohort, { ruleset, source }: EvaluationScope = {}): Promise<EvalSummary> {
     const row = await this.runner.get(`
       SELECT COUNT(*) AS total, COUNT(e.excess_pct) AS comparable,
         AVG(e.return_pct) AS avg_return, AVG(e.excess_pct) AS avg_excess
       FROM evals e LEFT JOIN signals s ON s.event_id = e.event_id
       WHERE e.horizon = ? AND (CAST(? AS TEXT) IS NULL OR s.status = ?)
         AND (e.source <> 'yahoo' OR e.filing_date IS NOT NULL)
-    `, [horizon, cohort ?? null, cohort ?? null]);
+        AND (CAST(? AS TEXT) IS NULL OR COALESCE(s.payload::jsonb #>> '{ruleset,id}', 'legacy') = ?)
+        AND (CAST(? AS TEXT) IS NULL OR e.source = ?)
+    `, [horizon, cohort ?? null, cohort ?? null, ruleset ?? null, ruleset ?? null, source ?? null, source ?? null]);
     return {
       total: num(row?.["total"]),
       comparable: num(row?.["comparable"]),
@@ -885,16 +1051,13 @@ export class PostgresDb implements AgentDb {
     };
   }
 
-  async upsertState(input: {
-    key: string;
-    issuerKey: string;
-    lastCount: number;
-    lastTotal: number;
-    lastEventId: string;
-    expiresAt: string;
-  }): Promise<void> {
+  async upsertState(input: CorrelationUpdate): Promise<void> {
+    await this.writeState(this.runner, input);
+  }
+
+  private async writeState(runner: PgQueryable, input: CorrelationUpdate): Promise<void> {
     const now = new Date().toISOString();
-    await this.runner.run(
+    await runner.run(
       `
       INSERT INTO correlation_state (
         state_key, issuer_key, last_count, last_total, last_event_id,
@@ -945,6 +1108,7 @@ export class PostgresDb implements AgentDb {
   private mapCandidate(row: Row): CandidateRow {
     const event = JSON.parse(str(row["payload"])) as SignalEvent;
     event.priority = normalizePriority(String(event.priority ?? ""));
+    const deliveryPolicy = row["delivery_policy"];
     let codes: ReasonCode[] = [];
     try {
       const parsed = JSON.parse(str(row["reason_codes"] || "[]")) as unknown;
@@ -968,26 +1132,23 @@ export class PostgresDb implements AgentDb {
       createdAt: str(row["created_at"]),
       status: str(row["status"] || "pending") as CandidateStatus,
       updatedAt: str(row["updated_at"]),
+      correlation: (row["correlation_update"] ?? undefined) as CorrelationUpdate | undefined,
+      deliveryPolicy: deliveryPolicy === "send" || deliveryPolicy === "skip" ? deliveryPolicy : undefined,
     };
   }
 
-  async insertCandidate(input: {
-    event: SignalEvent;
-    baseScore: number;
-    weightedScore: number;
-    reasonCodes: readonly ReasonCode[];
-    accession?: string;
-    tradeDate?: string;
-    filed?: string;
-    status?: CandidateStatus;
-  }): Promise<boolean> {
+  async insertCandidate(input: CandidateInput): Promise<boolean> {
+    return this.insertCandidateRow(this.runner, input);
+  }
+
+  private async insertCandidateRow(runner: PgQueryable, input: CandidateInput): Promise<boolean> {
     const now = new Date().toISOString();
-    const inserted = await this.runner.run(
+    const inserted = await runner.run(
       `
       INSERT INTO candidates (
         event_id, payload, base_score, weighted_score, reason_codes, accession,
-        trade_date, filed, created_at, status, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        trade_date, filed, created_at, status, updated_at, correlation_update, delivery_policy
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (event_id) DO NOTHING
     `,
       [
@@ -1002,9 +1163,72 @@ export class PostgresDb implements AgentDb {
         now,
         input.status ?? "pending",
         now,
+        input.correlation ? JSON.stringify(input.correlation) : null,
+        input.deliveryPolicy ?? null,
       ],
     );
     return inserted > 0;
+  }
+
+  async finalizeCandidate(input: CandidateFinalization): Promise<{ finalized: boolean; signalInserted: boolean }> {
+    return this.transaction(async (tx) => {
+      if (input.candidate) await this.insertCandidateRow(tx, input.candidate);
+      const updated = await tx.run(`
+        UPDATE candidates SET status = ?, updated_at = ?
+        WHERE event_id = ? AND status IN ('pending', 'selected')
+      `, [input.status, new Date().toISOString(), input.eventId]);
+      if (!updated) return { finalized: false, signalInserted: false };
+
+      let signalInserted = false;
+      if (input.event && (input.status === "alert" || input.status === "watchlist")) {
+        signalInserted = await this.insertSignalRow(tx, input.event, input.event.synthetic === true, input.status);
+      }
+      if (input.decision) await this.writeDecision(tx, input.decision);
+      await this.writeState(tx, input.correlation);
+      if (signalInserted && input.status === "alert" && input.delivery) {
+        await tx.run("INSERT INTO delivery_outbox (event_id, send, chunks) VALUES (?, ?, ?)", [
+          input.eventId, input.delivery.send ? "true" : "false",
+          input.delivery.chunks ? JSON.stringify(input.delivery.chunks) : null,
+        ]);
+      }
+      return { finalized: true, signalInserted };
+    });
+  }
+
+  async claimDelivery(eventId?: string): Promise<DeliveryClaim | null> {
+    const token = randomUUID();
+    const row = await this.runner.get(`
+      WITH due AS (
+        SELECT event_id FROM delivery_outbox
+        WHERE completed_at IS NULL AND next_attempt_at <= now()
+          AND (lease_until IS NULL OR lease_until <= now())
+          AND (CAST(? AS TEXT) IS NULL OR event_id = ?)
+        ORDER BY next_attempt_at, event_id
+        LIMIT 1 FOR UPDATE SKIP LOCKED
+      )
+      UPDATE delivery_outbox q
+      SET lease_token = ?, lease_until = now() + interval '15 minutes', attempts = q.attempts + 1
+      FROM due, signals s WHERE q.event_id = due.event_id AND s.event_id = due.event_id
+      RETURNING s.payload, q.send, q.attempts, q.chunks
+    `, [eventId ?? null, eventId ?? null, token]);
+    if (!row) return null;
+    return {
+      event: JSON.parse(str(row["payload"])) as SignalEvent,
+      token,
+      send: row["send"] === true,
+      attempts: num(row["attempts"]),
+      chunks: Array.isArray(row["chunks"]) ? row["chunks"].filter((chunk): chunk is string => typeof chunk === "string") : undefined,
+    };
+  }
+
+  async finishDelivery(input: { eventId: string; token: string; retryAt?: string; error?: string }): Promise<void> {
+    await this.runner.run(`
+      UPDATE delivery_outbox
+      SET completed_at = CASE WHEN CAST(? AS TIMESTAMPTZ) IS NULL THEN now() ELSE NULL END,
+          next_attempt_at = COALESCE(CAST(? AS TIMESTAMPTZ), next_attempt_at), last_error = ?,
+          lease_token = NULL, lease_until = NULL
+      WHERE event_id = ? AND lease_token = ?
+    `, [input.retryAt ?? null, input.retryAt ?? null, input.error ?? null, input.eventId, input.token]);
   }
 
   async getCandidate(eventId: string): Promise<CandidateRow | null> {
@@ -1012,11 +1236,15 @@ export class PostgresDb implements AgentDb {
     return row ? this.mapCandidate(row) : null;
   }
 
+  async hasCandidate(eventId: string): Promise<boolean> {
+    return Boolean(await this.runner.get("SELECT 1 FROM candidates WHERE event_id = ?", [eventId]));
+  }
+
   async listCandidates(status?: CandidateStatus, limit = 100, query = ""): Promise<CandidateRow[]> {
     const order =
       "COALESCE(NULLIF(filed, ''), substr(created_at, 1, 10)) DESC, " +
       "trade_date DESC, created_at DESC, event_id DESC";
-    const { clauses, params } = signalTextSearch(query, "candidates", "postgres");
+    const { clauses, params } = signalTextSearch(query, "candidates");
     if (status) {
       clauses.unshift("status = ?");
       params.unshift(status);
@@ -1125,8 +1353,12 @@ export class PostgresDb implements AgentDb {
   // ---------------------------------------------------------- agent decisions
 
   async insertDecision(input: AgentDecisionInput): Promise<string> {
+    return this.writeDecision(this.runner, input);
+  }
+
+  private async writeDecision(runner: PgQueryable, input: AgentDecisionInput): Promise<string> {
     const decisionId = randomUUID();
-    await this.runner.run(
+    await runner.run(
       `
       INSERT INTO agent_decisions (
         decision_id, event_id, stage, action, priority, confidence, rationale,
@@ -1277,7 +1509,8 @@ export class PostgresDb implements AgentDb {
       const deltaUnit = Math.max(-1, Math.min(1, input.excessPct * 10));
       const delta = deltaUnit * input.learningRate;
 
-      for (const code of input.codes) {
+      // Concurrent horizon applications take reason locks in the same order.
+      for (const code of [...input.codes].sort()) {
         await tx.run(
           "INSERT INTO weights (code, value, samples, updated_at) VALUES (?, 1.0, 0, ?) ON CONFLICT (code) DO NOTHING",
           [code, now],
@@ -1391,8 +1624,8 @@ export class PostgresDb implements AgentDb {
       SELECT COALESCE(SUM(pg_total_relation_size(c.oid)), 0)::bigint AS bytes
       FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = 'outsiders_agent' AND c.relkind IN ('r', 'm')
-    `);
+      WHERE n.nspname = ? AND c.relkind IN ('r', 'm')
+    `, [this.schema]);
     return num(row?.["bytes"]);
   }
 
@@ -1408,6 +1641,9 @@ export class PostgresDb implements AgentDb {
         (SELECT COUNT(*) FROM candidates) AS candidates,
         (SELECT COUNT(*) FROM candidates WHERE status = 'pending') AS pending_candidates,
         (SELECT COUNT(*) FROM agent_decisions) AS decisions,
+        (SELECT COUNT(*) FROM live_filings) AS pending_filings,
+        (SELECT COUNT(*) FROM delivery_outbox WHERE completed_at IS NULL) AS pending_deliveries,
+        (SELECT COUNT(*) FROM delivery_outbox WHERE completed_at IS NOT NULL AND last_error IS NOT NULL) AS failed_deliveries,
         (SELECT MAX(generated_at) FROM signals) AS last_signal_at
     `);
     return {
@@ -1419,6 +1655,9 @@ export class PostgresDb implements AgentDb {
       candidates: num(row?.["candidates"]),
       pendingCandidates: num(row?.["pending_candidates"]),
       decisions: num(row?.["decisions"]),
+      pendingFilings: num(row?.["pending_filings"]),
+      pendingDeliveries: num(row?.["pending_deliveries"]),
+      failedDeliveries: num(row?.["failed_deliveries"]),
       lastSignalAt: row?.["last_signal_at"] === null ? null : str(row?.["last_signal_at"]),
     };
   }

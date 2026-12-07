@@ -1,22 +1,12 @@
-/**
- * Database factory.
- *
- * - mock mode / tests: SQLite, so the demo is offline and deterministic;
- * - real mode with DATABASE_URL: Supabase Postgres;
- * - real mode without DATABASE_URL: local SQLite (legacy behaviour).
- */
-
-import type { AppConfig } from "./config.ts";
-import type { AgentDb } from "./db-interface.ts";
+import { ConfigError, type AppConfig } from "./config.ts";
 import type { Logger } from "./logger.ts";
-import { OutsidersDb } from "./db.ts";
 import { PostgresDb } from "./db-pg.ts";
 
-export async function createDatabase(config: AppConfig, logger: Logger): Promise<AgentDb> {
-  if (config.databaseUrl && !config.mockMode) {
-    logger.info("using Supabase Postgres", { backend: "postgres" });
-    return PostgresDb.open(config.databaseUrl, logger);
+export async function createDatabase(config: AppConfig, logger: Logger): Promise<PostgresDb> {
+  if (!config.databaseUrl) {
+    throw new ConfigError(["DATABASE_URL: a PostgreSQL connection is required in mock and live mode"]);
   }
-  logger.info("using SQLite", { path: config.dbPath });
-  return new OutsidersDb(config.dbPath);
+  return PostgresDb.open(config.databaseUrl, logger, config.mockMode
+    ? { schema: "outsiders_mock", createSchema: true }
+    : undefined);
 }

@@ -50,7 +50,9 @@ Response:
 }
 ```
 
-Status: `202 Accepted`.
+The canonical route returns `202 Accepted` when work starts, `409 Conflict`
+when another job owns the slot, and `503 Service Unavailable` when admission
+is unavailable. The legacy alias retains its response status for compatibility.
 
 Accepted reasons:
 
@@ -218,23 +220,19 @@ invalid schedule was set */10 * * * *
 The machine makes **a single call per hour** and stops right after (about 2
 seconds of lifetime out of 3600).
 
-Hourly polling is enough thanks to the Atom feed pagination: the
-client reads 10 pages of 100 entries, so up to 1000 filings per run.
-Measured on the real feed: 1010 entries cover 45 hours over the weekend; on a
-trading day EDGAR publishes about 4,600 filings, so 1000 entries are worth
-roughly 2–5 hours. One run per hour stays within the window, with margin.
-
-The only risk is spikes: if more than 1000
-filings occur in one hour, the oldest ones leave the window before the next run.
-That is why the Telegram `/check_now` command stays available as a manual
-trigger.
+The Atom feed discovers up to the configured page cap on every poll. The
+document budget is applied to the durable PostgreSQL queue, not the first
+entries in the feed. Downloaded purchases stay in the queue until analysis
+finishes, so analysis retries do not ask EDGAR for the document again. Once a
+filing date has closed, the daily index reconciles missed accessions.
+`/check_now` can request an additional poll.
 
 The command is in [`scripts/poll-once.sh`](../scripts/poll-once.sh), the same
 source used to create the Machine: it does `POST /api/poll` with
 `reason: "external"`, prints the HTTP code and does not return the body.
 
-On `2xx` the process exits with `0`, the machine stops and restarts at the next
-hour. On a network error or a response other than `2xx` it exits with `1` and the
+On `202 Accepted` the process exits with `0`, the machine stops and restarts at
+the next hour. On a network error or any other response it exits with `1` and the
 `restart policy: on-failure` (max 3 attempts) makes it retry: polls are
 idempotent and single-flight, so a retry does not duplicate work.
 
@@ -418,9 +416,8 @@ curl -X POST "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
 
 ## Limitations
 
-- One job per process: `poll` and `eval` do not run together.
+- One writer job per process: poll, evaluation and historical capture share an admission slot.
 - The lock is in-process; for multiple instances a Postgres advisory lock is needed.
 - With the Sprite paused, the Telegram webhook wakes it up; long polling does not.
 - The Task does not create work: it only keeps the Sprite awake during work.
-- The scheduled machine makes one call per hour: with spikes above 1000
-  filings/hour the feed can skip a few filings.
+- An Atom gap may delay processing until daily index reconciliation.

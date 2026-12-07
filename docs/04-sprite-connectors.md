@@ -299,11 +299,12 @@ or a small HTTP relay with the token in a header.
 
 The message is formatted in HTML and split on lines at 4096 characters. The
 `deliveries` table records each chunk with status, message id and attempts. If
-the process dies after the first chunk, the retry restarts from the next one.
+the process dies after a chunk receipt is saved, a future poll resumes from the
+next unacknowledged chunk.
 
 The text always includes the link to the SEC filing and the disclaimer. A
-Telegram error is retried three times with backoff; after the last attempt the
-signal stays in the database and on the status page.
+Telegram error is retried from the durable outbox with backoff; after the final
+attempt the signal stays in PostgreSQL and on the status page.
 
 ### Commands
 

@@ -113,8 +113,8 @@ POLL_SECRET=<secret>
 PUBLIC_BASE_URL=https://<sprite-url>
 ```
 
-`DATABASE_URL` selects Supabase Postgres. If it is empty, real mode falls back to
-`DB_PATH` and a local SQLite file.
+`DATABASE_URL` is required in both modes. Use the Supabase connection for the
+live service and a separate development connection for local mock runs.
 
 With `SCHEDULER_ENABLED=false`, separate Fly Scheduled Machines trigger hourly
 polling and return evaluation three hours after the NYSE close. See
@@ -266,27 +266,15 @@ sprite checkpoint list
 sprite restore <version>
 ```
 
-The checkpoint saves the filesystem, including `.env` and a local SQLite file. It
+The checkpoint saves the filesystem, including `.env`. It
 does not include the Supabase database used by the deployed Sprite. It is useful
 before a risky change, but it does not replace a data backup.
 
 ## 11. Database backup
 
 The deployed Sprite uses Supabase Postgres: use the Supabase dashboard or its
-scheduled backups. The commands below apply only to a local SQLite fallback:
-
-```bash
-sprite file pull outsiders-agent:/home/sprite/outsiders-agent/data/outsiders.db ./outsiders.db
-```
-
-With SQLite in WAL mode, also copy `outsiders.db-wal` if the process is active,
-or stop the service before copying:
-
-```bash
-sprite exec -- sprite-env services stop outsiders-agent
-sprite file pull -r outsiders-agent:/home/sprite/outsiders-agent/data ./data-backup
-sprite exec -- sprite-env services start outsiders-agent
-```
+scheduled backups. For self-managed PostgreSQL, back up the `outsiders_agent`
+schema with your normal PostgreSQL backup tooling.
 
 ## 12. Common problems
 
@@ -299,14 +287,14 @@ sprite exec -- sprite-env services start outsiders-agent
 | EDGAR responds 403 | User-Agent missing or fake | set a real name and email |
 | Telegram does not deliver | bot not an administrator or wrong chat id | check with `getMe` and the channel permissions |
 | Pinecone 404 | different data plane path | check the connector page |
-| the local SQLite fallback is empty after a restore | checkpoint older than the seed | restart in mock or rerun the poll |
+| startup reports `DATABASE_URL` missing | the PostgreSQL URL is not set | configure the connection and restart |
 | the phone does not open the URL | `--url-auth sprite` | use `public` only for the demo |
 
 ## 13. Costs and pause
 
 The Sprite pauses when it receives no traffic. The service does not keep the
 machine running by itself: it restarts on wake. The Supabase database is external
-and unaffected by the pause; a local SQLite fallback stays on disk. The
+and unaffected by the pause. The
 Hacksgiving free plan is enough for the demo and for a few days of polling.
 
 The backfill from the `/admin` console acquires a lease of the Task API

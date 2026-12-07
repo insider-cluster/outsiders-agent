@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { loadConfig } from "../src/config.ts";
-import { OutsidersDb } from "../src/db.ts";
 import { createLogger } from "../src/logger.ts";
 import { SignalBus } from "../src/bus.ts";
 import { createConnectors } from "../src/connectors/base.ts";
@@ -10,7 +9,7 @@ import { createLlm } from "../src/agent/llm.ts";
 import { AgentLoop } from "../src/agent/loop.ts";
 import { parseForm4 } from "../src/edgar/form4.ts";
 import { demoDataset } from "../src/mock/seed.ts";
-import { makeSignal } from "./helpers.ts";
+import { makeSignal, openTestDb } from "./helpers.ts";
 
 function rollinsFiling(indirect: boolean) {
   const owner = indirect ? "R. Randall Rollins Voting Trust" : "LOR INC";
@@ -54,7 +53,7 @@ test("ROL direct and indirect Forms 4 produce one single-purchase alert", async 
   const logger = createLogger("error");
 
   for (const scenario of ["same batch", "direct first", "indirect first", "legacy replay"]) {
-    const db = new OutsidersDb(":memory:");
+    const db = await openTestDb();
     try {
       const connectors = createConnectors({ config, db, logger });
       const llm = createLlm(config, logger);
@@ -64,18 +63,18 @@ test("ROL direct and indirect Forms 4 produce one single-purchase alert", async 
       if (scenario === "legacy replay") {
         const { ownership: _indirectOwnership, ...legacyIndirect } = indirect;
         const { ownership: _directOwnership, ...legacyDirect } = direct;
-        db.insertPurchases([legacyIndirect, legacyDirect]);
+        await db.insertPurchases([legacyIndirect, legacyDirect]);
       }
       await loop.processPurchases([indirect, direct], { synthetic: true });
-      const signals = db.listSignals(10);
+      const signals = await db.listSignals(10);
       assert.equal(signals.length, 1, scenario);
       assert.equal(signals[0]?.kind, "single_usa", scenario);
       assert.equal(signals[0]?.insider_count, 1, scenario);
       assert.equal(signals[0]?.total_value, 49_956_665.33, scenario);
-      const stored = db.allPurchasesForIssuer(direct.issuerCik);
+      const stored = await db.allPurchasesForIssuer(direct.issuerCik);
       assert.deepEqual(stored.map((purchase) => purchase.ownership?.type), ["D", "I"], scenario);
     } finally {
-      db.close();
+      await db.close();
     }
   }
 });
@@ -83,19 +82,18 @@ test("ROL direct and indirect Forms 4 produce one single-purchase alert", async 
 test("AGENT_ENABLED=false keeps the legacy immediate alert behaviour", async () => {
   const config = loadConfig({
     MOCK_MODE: "true",
-    DB_PATH: ":memory:",
     LOG_LEVEL: "error",
     AGENT_ENABLED: "false",
   });
   const logger = createLogger("error");
-  const db = new OutsidersDb(":memory:");
+  const db = await openTestDb();
   try {
     const bus = new SignalBus();
     const connectors = createConnectors({ config, db, logger });
     const llm = createLlm(config, logger);
     const loop = new AgentLoop({ config, db, connectors, llm, bus, logger, edgar: null });
     const dataset = demoDataset(new Date("2026-11-24T15:00:00.000Z"));
-    db.insertPurchases(dataset.all);
+    await db.insertPurchases(dataset.all);
 
     const summary = await loop.processPurchases([dataset.latestCluster, dataset.single], {
       synthetic: true,
@@ -106,15 +104,15 @@ test("AGENT_ENABLED=false keeps the legacy immediate alert behaviour", async () 
     assert.equal(summary.triaged, 0);
     assert.equal(summary.evaluated, 6);
 
-    const signals = db.listSignals(10);
+    const signals = await db.listSignals(10);
     assert.equal(signals.length, 2);
     assert.ok(signals.every((signal) => signal.status === "alert"));
     assert.ok(signals.every((signal) => signal.delivered === true));
     for (const signal of signals) {
-      assert.equal(db.evalsForEvent(signal.event_id).length, 3);
+      assert.equal((await db.evalsForEvent(signal.event_id)).length, 3);
     }
-    assert.equal(db.pendingCandidates(10).length, 0);
-    const candidates = db.listCandidates(undefined, 10);
+    assert.equal((await db.pendingCandidates(10)).length, 0);
+    const candidates = await db.listCandidates(undefined, 10);
     assert.equal(candidates.length, 2);
     assert.ok(candidates.every((candidate) => candidate.status === "alert"));
 
@@ -122,16 +120,16 @@ test("AGENT_ENABLED=false keeps the legacy immediate alert behaviour", async () 
       filing_date: "2026-11-18", insider_count: 1, kind: "single_usa",
     });
     const eligibleCluster = makeSignal({ filing_date: "2026-11-19", insider_count: 3 });
-    db.insertSignal(watchlist, false, "watchlist");
-    db.insertSignal(eligibleCluster);
+    await db.insertSignal(watchlist, false, "watchlist");
+    await db.insertSignal(eligibleCluster);
 
     assert.equal(await loop.evaluateRecent(1), 3);
-    assert.equal(db.evalsForEvent(watchlist.event_id).length, 3);
-    assert.equal(db.evalsForEvent(eligibleCluster.event_id).length, 0);
+    assert.equal((await db.evalsForEvent(watchlist.event_id)).length, 3);
+    assert.equal((await db.evalsForEvent(eligibleCluster.event_id)).length, 0);
     assert.equal(await loop.evaluateRecent(1), 3);
-    assert.equal(db.evalsForEvent(eligibleCluster.event_id).length, 3);
+    assert.equal((await db.evalsForEvent(eligibleCluster.event_id)).length, 3);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 

@@ -15,7 +15,7 @@ it does not reopen the choice.
 - TypeScript strict makes the boundaries between SEC data, signal payload and
   HTTP responses explicit. With `noUncheckedIndexedAccess` array accesses are
   checked, which is useful when parsing external documents.
-- `node:sqlite` is built in, so no native driver or database service is needed.
+- `pg` runs the same PostgreSQL queries in the demo, integration tests and production.
 - Hono is a small library, based on the standard `Request` and `Response`. Tests
   can call `app.fetch()` without opening a port.
 - The official SDKs and the Sprites connector tools are available in JavaScript,
@@ -31,7 +31,7 @@ it does not reopen the choice.
 | SEC/XML ecosystem | good | very good | good |
 | Data analysis | adequate | better | adequate |
 | HTTP server | Hono, tiny | FastAPI, mature | Spring, heavy |
-| Built-in SQLite | yes, `node:sqlite` | yes | external driver |
+| PostgreSQL client | `pg` | external driver | JDBC driver |
 | A single language for web and server | yes | no | no |
 | Reuse of existing code | concepts, not files | concepts, not files | concepts, not files |
 | Testing without a framework | `node:test` | pytest | JUnit |
@@ -69,20 +69,11 @@ list at four packages (`hono`, `zod`, `fast-xml-parser`, `pg`).
 Express or Fastify would have added surface and middleware without solving
 anything specific. For SSE and JSON the standard web objects are enough.
 
-## Built-in SQLite
+## PostgreSQL
 
-`node:sqlite` is available in Node 24 and requires no compilation. The database is
-a file inside the Sprite, therefore:
-
-- it survives pause and wake-up;
-- it can be copied or inspected with `sqlite3`;
-- it requires no external service, tunnel or password;
-- it is consistent with a single writing process.
-
-Limits: a single writer and no replica. With a personal agent they are not
-relevant. If the product had more users or more pollers, moving to Postgres
-would be the first intervention, together with separating ingestion from
-publication.
+All application modes use PostgreSQL. A managed database survives Sprite
+pauses; a local database can run the mock app and the integration suite. The
+application admits processing jobs in one writer process per live schema.
 
 There is no ORM. The schema is small and the queries are few; explicit SQL makes
 clear what happens and makes the tests predictable.
@@ -91,7 +82,8 @@ clear what happens and makes the tests predictable.
 
 No additional framework. The tests cover the rule thresholds and the Form 4
 parser, plus the agent pipeline, the API, the admin surface and the connectors.
-The XML fixtures are versioned. No test uses the network or credentials.
+The XML fixtures are versioned. Integration tests use a disposable PostgreSQL
+database; external provider HTTP is stubbed.
 
 ## Telegram as the main channel
 
@@ -154,8 +146,8 @@ A PWA becomes reasonable when at least one of these conditions is met:
   impossibility of measuring retention.
 
 In that case the PWA would reuse the existing API and types. A sensible path is
-Next.js or SvelteKit on Fly Machines, OAuth authentication, Postgres instead of
-SQLite and web push. It is not this week's work and is not needed to demonstrate
+Next.js or SvelteKit on Fly Machines, OAuth authentication and web push.
+It is not this week's work and is not needed to demonstrate
 the agent's value.
 
 ## Determinism before the LLM

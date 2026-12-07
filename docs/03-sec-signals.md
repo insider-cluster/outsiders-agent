@@ -26,8 +26,8 @@ The most common codes:
 | `F` | tax withholding | ignored |
 | `G` | gift | ignored |
 
-Outsiders generates signals only from `P` purchases. Sales are parsed and stored
-because they are needed to reconstruct the history, but they are not a signal.
+Outsiders generates signals only from `P` purchases. The parser recognizes
+sales, but the ingestion workflows store purchases only.
 
 ## Normalization
 
@@ -63,10 +63,19 @@ signal.
 Add a `YYYY-MM-DD-short-name.ts` file under `src/rules/rulesets/` to create a
 version. The filename is its ID. Default-export a class implementing `Ruleset`
 with a no-argument constructor, fixed thresholds, descriptions for `/admin/rules`,
-and the methods `qualityMinimumCluster` and `qualitySingleTrade`. The service
-discovers these files at startup. Select a version in `/admin/rules` or set
+and the methods `qualityMinimumCluster` and `qualitySingleTrade`. Add the version
+to `src/rules/registry.ts`, which validates the ID and metadata at startup.
+Select a version in `/admin/rules` or set
 `ACTIVE_RULESET` as the startup default; environment variables do not override
 a version's thresholds.
+
+Operational historical analysis pins the selected version for new jobs,
+including resumes. For a read-only comparison on identical stored filings, open
+**Historical ruleset comparison** at `/admin/rules` or run
+`node scripts/compare-rulesets.ts FROM TO [RETURN_THROUGH]`. Each version uses
+separate in-memory correlation state and produces its own detection results.
+An optional return cutoff adds filing-date-anchored SPY comparisons via Yahoo
+Finance. The command does not change production candidates, weights, or alerts.
 
 ## Cluster rule
 

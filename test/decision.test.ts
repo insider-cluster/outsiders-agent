@@ -4,7 +4,6 @@ import type { ZodType } from "zod";
 
 import { loadConfig } from "../src/config.ts";
 import type { AppConfig } from "../src/config.ts";
-import { OutsidersDb } from "../src/db.ts";
 import { createLogger } from "../src/logger.ts";
 import { createLlm } from "../src/agent/llm.ts";
 import type { JsonCompletion, JsonOptions, LlmClient, LlmRequest } from "../src/agent/llm.ts";
@@ -13,7 +12,7 @@ import type { DecisionInput } from "../src/agent/decision.ts";
 import { makeSignal } from "./helpers.ts";
 
 function mockConfig(): AppConfig {
-  return loadConfig({ MOCK_MODE: "true", DB_PATH: ":memory:", LOG_LEVEL: "error" });
+  return loadConfig({ MOCK_MODE: "true", LOG_LEVEL: "error" });
 }
 
 function stubLlm(output: unknown, enabled = true): LlmClient {
@@ -101,15 +100,10 @@ test("very low confidence de-escalates to silence", async () => {
 
 test("missing or invalid model output uses the deterministic decision", async () => {
   const config = mockConfig();
-  const db = new OutsidersDb(":memory:");
-  try {
-    const llm = createLlm(config, createLogger("error"));
-    assert.equal(llm.enabled, true);
-    const result = await decide(input(85), { config, llm: stubLlm(null), logger: createLogger("error") });
-    assert.equal(result.action, "alert");
-    assert.equal(result.fallback, true);
-    assert.equal(result.model, "deterministic");
-  } finally {
-    db.close();
-  }
+  const llm = createLlm(config, createLogger("error"));
+  assert.equal(llm.enabled, true);
+  const result = await decide(input(85), { config, llm: stubLlm(null), logger: createLogger("error") });
+  assert.equal(result.action, "alert");
+  assert.equal(result.fallback, true);
+  assert.equal(result.model, "deterministic");
 });

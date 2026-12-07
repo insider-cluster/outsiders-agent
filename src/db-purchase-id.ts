@@ -6,7 +6,7 @@ type PurchaseIdentity = Pick<
   "accession" | "ownerCik" | "tradeDate" | "code" | "shares" | "price" | "sharesAfter"
 >;
 
-/** Preserve the primary key used by existing SQLite and Postgres purchase rows. */
+/** Preserve the primary key used by existing purchase rows. */
 export function purchaseStorageId(purchase: PurchaseIdentity): string {
   return createHash("sha1")
     .update(

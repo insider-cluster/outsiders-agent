@@ -1413,6 +1413,66 @@
         overflow-wrap: anywhere;
         line-height: 1.5;
       }
+      .rules-comparison { margin-bottom: 18px; }
+      .comparison-layout {
+        display: grid;
+        grid-template-columns: minmax(16rem, 0.85fr) minmax(0, 1.15fr);
+        gap: 18px 28px;
+        align-items: start;
+      }
+      .comparison-layout fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+      .comparison-layout legend { padding: 0; font-weight: 700; }
+      .comparison-layout .hint { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+      .comparison-options {
+        display: grid;
+        gap: 2px;
+        margin-top: 6px;
+      }
+      .comparison-option {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-height: 40px;
+        padding: 4px 8px;
+        border-radius: 6px;
+        cursor: pointer;
+        overflow-wrap: anywhere;
+      }
+      .comparison-option:hover,
+      .comparison-option:focus-within { background: var(--accent-soft); }
+      .comparison-option input { accent-color: var(--amber); flex: none; margin: 0; }
+      .comparison-dates {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px 12px;
+        margin-top: 10px;
+      }
+      .comparison-dates input { min-width: 0; color-scheme: dark; }
+      .comparison-cutoff { grid-column: 1 / -1; }
+      .comparison-actions { margin-top: 16px; }
+      .comparison-actions .status-line { margin: 8px 0 0; }
+      .comparison-results h2 { margin-bottom: 4px; }
+      .comparison-results .table-wrap { margin-top: 10px; }
+      .comparison-results table { min-width: 0; }
+      .comparison-results th,
+      .comparison-results td { padding: 9px 12px; font-variant-numeric: tabular-nums; }
+      .comparison-results th { white-space: normal; overflow-wrap: anywhere; }
+      .comparison-results thead th:first-child { width: 26%; }
+      .comparison-results thead th:not(:first-child) { min-width: 8.5rem; color: var(--text); }
+      .comparison-results tbody th { text-align: left; font-weight: 600; text-transform: none; letter-spacing: 0; }
+      .comparison-results tr:last-child th { border-bottom: 0; }
+      .comparison-results .comparison-cell-note { display: block; color: var(--muted); font-size: 12px; }
+      .comparison-results th .comparison-cell-note { font-weight: 400; letter-spacing: 0; text-transform: none; }
+      .comparison-details { display: grid; gap: 6px; margin-top: 14px; }
+      .comparison-details ul { margin: 0 0 8px; padding-inline-start: 22px; }
+      .comparison-details li { padding: 3px 0; overflow-wrap: anywhere; }
+      @media (max-width: 680px) {
+        .comparison-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+        .comparison-results th,
+        .comparison-results td { padding-inline: 8px; }
+        .comparison-results thead th:not(:first-child) { min-width: 6.25rem; }
+        .comparison-results th .comparison-cell-note { font-size: 11px; }
+      }
       #evaluation-run { margin-bottom: 18px; }
       #evaluation-run .toolbar { border-bottom: 0; }
 
@@ -2053,10 +2113,60 @@
     </template>
 
     <template id="admin-rules">
+      <section class="panel rules-comparison" aria-labelledby="comparison-title">
+        <div class="panel-head">
+          <h1 id="comparison-title">Historical ruleset comparison</h1>
+          <p>Run different rulesets on the same stored purchases and compare the signals they detect. The live ruleset stays unchanged.</p>
+        </div>
+        <form class="panel-body" id="comparison-form" hidden>
+          <div class="comparison-layout">
+            <fieldset id="comparison-rules-field">
+              <legend>Rulesets</legend>
+              <div class="comparison-options" id="comparison-options"></div>
+              <p class="hint">Choose at least two versions.</p>
+            </fieldset>
+            <fieldset id="comparison-dates-field">
+              <legend>Filing period</legend>
+              <div class="comparison-dates">
+                <div class="field">
+                  <label for="comparison-from">From</label>
+                  <input class="input" id="comparison-from" type="date" required>
+                </div>
+                <div class="field">
+                  <label for="comparison-to">To</label>
+                  <input class="input" id="comparison-to" type="date" required>
+                </div>
+                <div class="field comparison-cutoff" id="comparison-cutoff">
+                  <label for="comparison-through">Measure returns through (optional)</label>
+                  <input class="input" id="comparison-through" type="date" aria-describedby="comparison-cutoff-hint">
+                  <p id="comparison-cutoff-hint" class="hint">Leave blank to compare detections only.</p>
+                </div>
+              </div>
+              <p id="comparison-range-hint" class="hint"></p>
+            </fieldset>
+          </div>
+          <div class="comparison-actions">
+            <button class="btn primary" type="submit" id="comparison-run">Compare rulesets</button>
+            <p class="status-line" id="comparison-status" role="status"></p>
+          </div>
+        </form>
+        <section class="panel-body comparison-results" id="comparison-results" aria-labelledby="comparison-results-title" hidden>
+          <h2 id="comparison-results-title">Comparison results</h2>
+          <p class="hint" id="comparison-sample"></p>
+          <p class="hint" id="comparison-note" hidden></p>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Ruleset results by metric" id="comparison-table-wrap">
+            <table aria-label="Historical ruleset results">
+              <thead id="comparison-table-head"></thead>
+              <tbody id="comparison-table-body"></tbody>
+            </table>
+          </div>
+          <div class="comparison-details" id="comparison-details"></div>
+        </section>
+      </section>
       <section class="panel" aria-labelledby="rules-title">
         <div class="panel-head rules-panel-head">
-          <h1 id="rules-title">Signal rules</h1>
-          <p>Compare the rules that qualify new purchases before agent review.</p>
+          <h2 id="rules-title">Live signal rules</h2>
+          <p>Choose the ruleset that qualifies new purchases before agent review.</p>
           <div class="status-line" id="rules-status" role="status"></div>
         </div>
         <div id="rulesets" role="group" aria-label="Ruleset selection" hidden></div>
@@ -3042,10 +3152,190 @@
           return (days || []).reduce((total, day) => total + Number(day[key] || 0), 0);
         }
 
+        function setupRulesComparison() {
+          const form = $("comparison-form");
+          const options = $("comparison-options");
+          const from = $("comparison-from");
+          const to = $("comparison-to");
+          const through = $("comparison-through");
+          const run = $("comparison-run");
+          const status = $("comparison-status");
+          const results = $("comparison-results");
+          const today = new Date();
+          const todayIso = today.toISOString().slice(0, 10);
+          from.max = to.max = through.max = todayIso;
+          let initialized = false;
+          let busy = false;
+
+          function showStatus(message, error = false) {
+            status.classList.toggle("error-text", error);
+            status.textContent = message;
+          }
+
+          function selectedIds() {
+            return [...options.querySelectorAll("input:checked")].map((input) => input.value);
+          }
+
+          function render(report) {
+            const { purchases, results: versions } = report;
+            const hasSignals = versions.some((version) => version.signals > 0);
+            $("comparison-sample").textContent =
+              `${fmtDay(report.from)} – ${fmtDay(report.to)} · ${number.format(purchases)} stored ${purchases === 1 ? "purchase" : "purchases"}`;
+            const note = $("comparison-note");
+            const notes = [];
+            if (!purchases) notes.push("No stored purchases in this filing period. Choose another period or download filings in Operations.");
+            else if (!hasSignals) notes.push("None of the selected rulesets detected a signal in this period.");
+            if (hasSignals && report.return_through) {
+              notes.push(`Returns through ${fmtDay(report.return_through)}. Each average uses the signals with both stock and SPY prices for that horizon.`);
+              if (report.price_errors) notes.push("Some market data could not be loaded. Available returns are shown.");
+            }
+            note.textContent = notes.join(" ");
+            note.hidden = notes.length === 0;
+            $("comparison-table-wrap").hidden = !purchases;
+            $("comparison-details").replaceChildren();
+
+            const heading = el("tr");
+            const metricHeading = el("th", "", "Metric");
+            metricHeading.scope = "col";
+            heading.append(metricHeading);
+            for (const version of versions) {
+              const cell = el("th", "", version.label);
+              cell.scope = "col";
+              cell.append(el("span", "comparison-cell-note", version.ruleset));
+              heading.append(cell);
+            }
+            $("comparison-table-head").replaceChildren(heading);
+
+            function row(label, value) {
+              const tr = el("tr");
+              const th = el("th", "", label);
+              th.scope = "row";
+              tr.append(th);
+              for (const version of versions) {
+                const [text, subtext] = value(version);
+                const cell = el("td", "", text);
+                if (subtext) cell.append(el("span", "comparison-cell-note", subtext));
+                tr.append(cell);
+              }
+              return tr;
+            }
+
+            const rows = [
+              row("Signals", (version) => [number.format(version.signals)]),
+              row("Clusters", (version) => [number.format(version.clusters)]),
+              row("Single buys", (version) => [number.format(version.singles)]),
+              row("Only this ruleset", (version) => [number.format(version.exclusive)]),
+            ];
+            if (report.return_through) {
+              for (const { horizon } of versions[0].horizons) {
+                rows.push(row(`${horizon} sessions vs SPY`, (version) => {
+                  const value = version.horizons.find((item) => item.horizon === horizon);
+                  return [
+                    value.avg_excess === null ? "—" : `${returns.format(value.avg_excess * 100)} pp`,
+                    `${number.format(value.comparable)} comparable`,
+                  ];
+                }));
+              }
+            }
+            $("comparison-table-body").replaceChildren(...rows);
+
+            for (const version of versions.filter((item) => item.recent.length > 0)) {
+              const details = el("details", "ruleset-code");
+              const label = version.signals > version.recent.length
+                ? `Latest ${version.recent.length} of ${number.format(version.signals)} signals`
+                : `${number.format(version.signals)} ${version.signals === 1 ? "signal" : "signals"}`;
+              details.append(el("summary", "", `${version.label} · ${label}`));
+              const list = el("ul");
+              for (const event of version.recent) {
+                const item = el("li");
+                const title = event.ticker || event.issuer;
+                if (event.sec_url?.startsWith("https://www.sec.gov/")) {
+                  const link = el("a", "", title);
+                  link.href = event.sec_url;
+                  item.append(link);
+                } else {
+                  item.append(document.createTextNode(title));
+                }
+                const kind = event.kind === "cluster_usa" ? "Cluster" : "Single buy";
+                item.append(document.createTextNode(` · ${fmtDay(event.filed)} · ${kind}`));
+                list.append(item);
+              }
+              details.append(list);
+              $("comparison-details").append(details);
+            }
+            results.hidden = false;
+          }
+
+          form.addEventListener("input", () => {
+            through.min = to.value;
+            results.hidden = true;
+            showStatus("");
+          });
+
+          form.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            if (busy) return;
+            const rulesets = selectedIds();
+            if (rulesets.length < 2) {
+              showStatus("Select at least two rulesets.", true);
+              options.querySelector("input")?.focus();
+              return;
+            }
+            if (from.value > to.value) {
+              showStatus("The last filing date must be on or after the first.", true);
+              to.focus();
+              return;
+            }
+            busy = true;
+            run.disabled = true;
+            $("comparison-rules-field").disabled = $("comparison-dates-field").disabled = true;
+            results.hidden = true;
+            showStatus(through.value ? "Comparing detections and loading market prices…" : "Comparing stored purchases…");
+            try {
+              const report = await api("/api/admin/rules/comparison", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Outsiders-Action": "compare-rulesets" },
+                body: JSON.stringify({ from: from.value, to: to.value, rulesets, return_through: through.value || undefined }),
+              });
+              render(report);
+              showStatus("Comparison complete.");
+            } catch (error) {
+              showStatus(error instanceof Error ? error.message : "Could not compare rulesets. Try again.", true);
+            } finally {
+              busy = false;
+              run.disabled = false;
+              $("comparison-rules-field").disabled = $("comparison-dates-field").disabled = false;
+              if (document.activeElement === document.body) run.focus({ preventScroll: true });
+            }
+          });
+
+          return ({ rulesets, active, mock_mode, comparison_max_days: maxDays }) => {
+            if (initialized) return;
+            initialized = true;
+            const defaults = [active, rulesets.find(({ id }) => id !== active)?.id];
+            options.replaceChildren(...rulesets.map(({ id, label }) => {
+              const option = el("label", "comparison-option");
+              const input = el("input");
+              input.type = "checkbox";
+              input.value = id;
+              input.checked = defaults.includes(id);
+              option.append(input, el("span", "", label));
+              return option;
+            }));
+            from.value = new Date(today.getTime() - (Math.min(maxDays, 30) - 1) * 86_400_000).toISOString().slice(0, 10);
+            to.value = through.min = todayIso;
+            $("comparison-cutoff").hidden = mock_mode;
+            $("comparison-range-hint").textContent =
+              `Up to ${number.format(maxDays)} calendar days.${mock_mode ? " Market returns are unavailable in mock mode." : ""}`;
+            form.hidden = false;
+          };
+        }
+
         function setupRules() {
           const refresh = $("refresh");
           const status = $("rules-status");
           const list = $("rulesets");
+          const showComparison = setupRulesComparison();
           let activeId;
 
           function updateSelection(id) {
@@ -3134,8 +3424,10 @@
             setBusy(true);
             showStatus("Loading rulesets…");
             try {
-              const { active, mock_mode, rulesets } = await api("/api/admin/rules");
+              const catalog = await api("/api/admin/rules");
+              const { active, mock_mode, rulesets } = catalog;
               renderMode(mock_mode);
+              showComparison(catalog);
               list.replaceChildren(...rulesets.map(renderRuleset));
               updateSelection(active);
               list.hidden = false;

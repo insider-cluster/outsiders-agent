@@ -12,9 +12,9 @@ It runs on a [Fly.io Sprite](https://fly.io/sprites) and was built for
 [Hacksgiving](https://fly.io/hacksgiving) · [Fly.io](https://fly.io/) ·
 [Fly.io Sprites](https://fly.io/sprites) · [Documentation](docs/)
 
-The repository works immediately in **mock mode**: no credentials, no network
-calls, sample signals included. Real mode is wired in and activates when keys and
-connectors are configured.
+With a PostgreSQL connection, **mock mode** seeds sample signals without SEC,
+market-data, model, or Telegram calls. Real mode uses the same storage adapter
+and activates providers as they are configured.
 
 ![Public status page](docs/images/status-page.png)
 
@@ -22,7 +22,7 @@ connectors are configured.
 
 1. Reads Form 4 filings from SEC EDGAR, with the mandatory User-Agent and rate
    limit.
-2. Keeps only purchases and sales of common stock, ignoring options and other
+2. Stores open-market purchases of common stock, ignoring options and other
    transaction codes.
 3. Applies cluster and single large-purchase rules to produce **candidates**.
 4. **Triages** candidates, then searches and filters news with Exa.
@@ -69,7 +69,9 @@ The screenshots below are captured from the live Sprite.
 SEC filing-date range, then run the current rules on stored purchases for any
 selected range. Analysis can be rerun without contacting EDGAR. Existing
 candidates and signals remain deduplicated. Telegram delivery is opt-in for
-new alerts.
+new alerts and the selected ruleset stays pinned across restarts. To compare
+rulesets against the same stored filings without publishing signals, use the
+[read-only comparison command](docs/03-sec-signals.md).
 
 New download jobs save their filing list and results by accession. A job can
 resume after a restart without fetching successful documents again. If a job
@@ -94,7 +96,9 @@ All requests and automatic retries share `EDGAR_MAX_RPS` and observe SEC
 
 ## Try it in two minutes
 
-Requirements: Node 24 or higher. No keys, no external database.
+Requirements: Node 24 or higher and PostgreSQL. Set `DATABASE_URL` to a
+development database whose role can create schemas. Use `sslmode=disable` only
+for a local server without TLS.
 
 ```bash
 npm install
@@ -115,7 +119,9 @@ For the operations console, add `ADMIN_USER` and `ADMIN_PASSWORD` to `.env` and
 open `http://localhost:3000/admin`. If `ADMIN_PASSWORD` is empty, `/admin` and
 `/api/admin/*` respond `503`.
 
-Full verification (typecheck, tests, build, start on a free port and curl):
+For full verification, set `TEST_DATABASE_URL` to a disposable PostgreSQL
+database. Its role must be allowed to create schemas. The smoke test uses that
+database for the tests, demo and mock server:
 
 ```bash
 bash scripts/smoke.sh
@@ -129,9 +135,9 @@ SEC EDGAR → Form 4 parser → cluster / single-trade rules → candidates
 ```
 
 The HTTP server and agent loop run in a single Node process on the Sprite.
-Mock mode and tests use SQLite on the Sprite filesystem. The deployed Sprite uses
-Supabase Postgres through `DATABASE_URL`, so candidates, signals, news, decisions,
-deliveries and weights survive wake-ups and are shared by multiple processes.
+All modes use PostgreSQL. Mock server state is kept in `outsiders_mock`, live
+state in `outsiders_agent`, and tests and CLI demos use temporary schemas. The
+deployed Sprite uses Supabase; run one writer per live schema.
 
 Architecture details: [`docs/01-architecture.md`](docs/01-architecture.md).
 Decision layer: [`docs/10-decision-agent.md`](docs/10-decision-agent.md).
@@ -155,9 +161,8 @@ The essential Sprite settings:
 | `MOCK_MODE` | `false` | real SEC capture |
 | `SEC_USER_AGENT` | name and email | mandatory for SEC EDGAR |
 | `DATABASE_URL` | Supabase Postgres URL | durable shared database |
-| `DB_PATH` | SQLite path | used only when `DATABASE_URL` is empty |
 
-Copy `.env.example` to `.env` only for real mode, then `chmod 600 .env`. Startup
+Copy `.env.example` to `.env` if using an environment file, then `chmod 600 .env`. Startup
 validation fails fast with the name of the missing variable and the remedy.
 
 ## Telegram
@@ -206,7 +211,7 @@ read-only and unauthorized chats are ignored. Details:
 | GET | `/api/evaluations` | recent 20-, 40- and 60-trading-day return evaluations |
 | GET | `/api/decisions` | decision audit; filters `limit`, `action`, `stage` |
 | GET | `/api/weights` | reason weights, samples and update |
-| POST | `/api/feedback/apply` | apply returns feedback, optional `{"horizon":20}` |
+| POST | `/api/feedback/apply` | apply returns feedback, secret `POLL_SECRET`, optional `{"horizon":20}` |
 | POST | `/api/poll` | start an async poll, secret `POLL_SECRET` (`/internal/poll` is a legacy alias) |
 | POST | `/api/eval` | start an async eval, secret `POLL_SECRET` |
 | POST | `/telegram/webhook` | Telegram webhook with secret header |
@@ -232,15 +237,14 @@ The values that matter most:
 
 | Variable | Default | Notes |
 |---|---|---|
-| `MOCK_MODE` | `true` | no network, local fixtures |
+| `MOCK_MODE` | `true` | fixtures, no external provider calls |
 | `PORT` | `3000` | HTTP port |
-| `DB_PATH` | `./data/outsiders.db` | SQLite; `:memory:` in tests |
-| `DATABASE_URL` | empty | Postgres/Supabase, used when `MOCK_MODE=false` |
+| `DATABASE_URL` | required | PostgreSQL connection URL in both modes |
 | `SEC_USER_AGENT` | empty | mandatory outside mock |
 | `EDGAR_MAX_RPS` | `8` | maximum 10, SEC limit |
 | `SCHEDULER_ENABLED` | `true` | internal interval; `false` on a Sprite |
 | `EVAL_ON_POLL` | `true` | generate synthetic evaluations on poll in mock mode only |
-| `POLL_SECRET` | empty | secret for `/api/poll` and `/api/eval` |
+| `POLL_SECRET` | empty | secret for poll, evaluation and manual feedback |
 | `AGENT_ENABLED` | `true` | `false` restores the legacy rule-only path |
 | `ADMIN_USER` | `admin` | HTTP Basic user for `/admin` |
 | `ADMIN_PASSWORD` | empty | empty disables `/admin` |
@@ -254,7 +258,7 @@ Validation is done with Zod at startup.
 | `npm run dev` | server in watch mode, mock by default |
 | `npm run build` | compile TypeScript into `dist/` |
 | `npm start` | run the compiled build |
-| `npm test` | tests with `node:test`, no network |
+| `npm test` | unit and integration tests with `node:test` and `TEST_DATABASE_URL` |
 | `npm run typecheck` | strict TypeScript, no emit |
 | `npm run smoke` | typecheck, tests, build, demo, boot and curl |
 | `npm run demo` | two fake signals and the Telegram payload |

@@ -1,6 +1,43 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import type { TestContext } from "node:test";
+import { Pool } from "pg";
+import { PostgresDb } from "../src/db-pg.ts";
+import { createLogger } from "../src/logger.ts";
 
 import type { SignalEvent } from "../src/rules/types.ts";
+
+export function testDatabaseUrl(): string {
+  const url = process.env.TEST_DATABASE_URL;
+  if (!url) throw new Error("Set TEST_DATABASE_URL to a disposable PostgreSQL database before running integration tests");
+  return url;
+}
+
+export function openTestDb(): Promise<PostgresDb> {
+  return PostgresDb.openTemporary(testDatabaseUrl(), createLogger("error"));
+}
+
+export async function testSchema(t: TestContext) {
+  const schema = `outsiders_fixture_${randomUUID().replaceAll("-", "")}`;
+  const connectionString = testDatabaseUrl();
+  const pool = new Pool({ connectionString, options: `-c search_path=${schema}`, ssl: true });
+  try {
+    await pool.query(`CREATE SCHEMA ${schema}`);
+  } catch (error) {
+    await pool.end();
+    throw error;
+  }
+  t.after(async () => {
+    try {
+      await pool.query(`DROP SCHEMA ${schema} CASCADE`);
+    } finally {
+      await pool.end();
+    }
+  });
+  return {
+    pool,
+    open: () => PostgresDb.open(connectionString, createLogger("error"), { schema }),
+  };
+}
 
 export function makeSignal(overrides: Partial<SignalEvent> = {}): SignalEvent {
   const ticker = overrides.ticker ?? "ACMR";
