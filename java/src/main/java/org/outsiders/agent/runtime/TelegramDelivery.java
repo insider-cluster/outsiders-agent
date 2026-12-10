@@ -71,7 +71,7 @@ class TelegramDelivery {
         String chat = settings.get("TELEGRAM_CHAT_ID", "");
         String gateway = settings.get("TELEGRAM_GATEWAY_URL", "").replaceFirst("/+$", "");
         String token = settings.get("TELEGRAM_BOT_TOKEN", "");
-        if (!claim.send() || !settings.mock() && (chat.isEmpty() || gateway.isEmpty() && token.isEmpty())) {
+        if (!claim.send() || chat.isEmpty() || gateway.isEmpty() && token.isEmpty()) {
             store.recordChunk(claim.eventId(), 0, "skipped", null, claim.send()
                     ? "TELEGRAM_CHAT_ID and TELEGRAM_BOT_TOKEN or TELEGRAM_GATEWAY_URL are not set"
                     : "Historical analysis: Telegram delivery disabled");
@@ -83,10 +83,6 @@ class TelegramDelivery {
         var chunks = claim.chunks() == null ? formatChunks(claim.payload()) : claim.chunks();
         for (int index = 0; index < chunks.size(); index++) {
             if (sent.contains(index)) {
-                continue;
-            }
-            if (settings.mock()) {
-                store.recordChunk(claim.eventId(), index, "mock", null, null);
                 continue;
             }
             try {

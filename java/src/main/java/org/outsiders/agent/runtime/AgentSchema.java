@@ -20,7 +20,7 @@ public class AgentSchema {
 
     @Transactional
     public void migrate() {
-        String expected = settings.get("OUTSIDERS_SCHEMA", settings.mock() ? "outsiders_mock" : "outsiders_agent");
+        String expected = settings.get("OUTSIDERS_SCHEMA", "outsiders_agent");
         if (!expected.matches("[a-z][a-z0-9_]{0,62}")) {
             throw new IllegalArgumentException("Invalid PostgreSQL schema name");
         }

@@ -2724,7 +2724,7 @@
         }
 
         function renderCaptureSettings(data) {
-          captureMockMode = data.mock_mode;
+          captureMockMode = data.mock_mode === true;
           captureEdgarConfigured = Boolean(data.scheduler?.edgar_configured);
           renderMode(captureMockMode);
           const maxLimit =

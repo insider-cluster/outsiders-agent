@@ -37,7 +37,7 @@ class SpriteTasks {
 
     Hold acquire(String name, String expire) throws IOException {
         if (!available()) {
-            return new Hold(name, null);
+            return new Hold(name, null, null);
         }
         String body = "{\"expire\":\"" + expire + "\"}";
         String create = "{\"name\":\"" + name + "\",\"expire\":\"" + expire + "\"}";
@@ -49,7 +49,21 @@ class SpriteTasks {
                 LOGGER.warn("Could not refresh Sprite task {}", name);
             }
         }, 60, 60, TimeUnit.SECONDS);
-        return new Hold(name, tick);
+        return new Hold(name, tick, java.time.Instant.now().plus(parseExpiry(expire)));
+    }
+
+    private static java.time.Duration parseExpiry(String expire) {
+        try {
+            if (expire.endsWith("m")) {
+                return java.time.Duration.ofMinutes(Long.parseLong(expire.substring(0, expire.length() - 1)));
+            }
+            if (expire.endsWith("s")) {
+                return java.time.Duration.ofSeconds(Long.parseLong(expire.substring(0, expire.length() - 1)));
+            }
+        } catch (NumberFormatException ignored) {
+            // Fall through to the default lease length.
+        }
+        return java.time.Duration.ofMinutes(5);
     }
 
     private int createOrRefresh(String name, String body, String create, boolean start) throws IOException {
@@ -64,14 +78,20 @@ class SpriteTasks {
     final class Hold implements AutoCloseable {
         private final String name;
         private final ScheduledFuture<?> tick;
+        private final java.time.Instant expiresAt;
 
-        Hold(String name, ScheduledFuture<?> tick) {
+        Hold(String name, ScheduledFuture<?> tick, java.time.Instant expiresAt) {
             this.name = name;
             this.tick = tick;
+            this.expiresAt = expiresAt;
         }
 
         boolean active() {
-            return tick != null;
+            return tick != null && !tick.isCancelled();
+        }
+
+        java.time.Instant expiresAt() {
+            return expiresAt;
         }
 
         @Override

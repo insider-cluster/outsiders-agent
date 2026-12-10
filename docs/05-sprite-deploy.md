@@ -93,7 +93,6 @@ vim .env
 Minimum values for real mode:
 
 ```env
-MOCK_MODE=false
 PORT=3000
 SEC_USER_AGENT=Outsiders Agent name.surname@example.com
 DATABASE_URL=postgresql://outsiders_agent.<project-ref>:<password>@aws-0-eu-west-1.pooler.supabase.com:6543/postgres
@@ -113,8 +112,8 @@ POLL_SECRET=<secret>
 PUBLIC_BASE_URL=https://<sprite-url>
 ```
 
-`DATABASE_URL` is required in both modes. Use the Supabase connection for the
-live service and a separate development connection for local mock runs.
+`DATABASE_URL` is required. Use a separate schema to test a writer in parallel
+with production.
 
 With `SCHEDULER_ENABLED=false`, separate Fly Scheduled Machines trigger hourly
 polling and return evaluation three hours after the NYSE close. See
@@ -140,10 +139,11 @@ Do not commit `.env` or put API keys in the repository. The file is already in
 sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && mvn -f java/pom.xml package'
 ```
 
-The first start in mock mode is the fastest test:
+To verify a writable deployment against a separate development schema, start
+it with the scheduler disabled:
 
 ```bash
-sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && MOCK_MODE=true PORT=3100 \
+sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && PORT=3100 OUTSIDERS_SCHEMA=outsiders_dev SCHEDULER_ENABLED=false \
   java -jar java/target/outsiders-agent-0.1.0-SNAPSHOT.jar serve \
   "--spring.config.import=optional:file:.env[.properties]"'
 ```
@@ -216,7 +216,7 @@ Before making it public check that:
 
 - `.env` is not served by any static path;
 - the status page does not show secrets;
-- the API exposes only public SEC data and synthetic scores;
+- the API exposes public SEC data and the application's signal scores;
 - the Telegram channel is the intended one.
 
 The status page is read-only and has no login. If the repository or the data

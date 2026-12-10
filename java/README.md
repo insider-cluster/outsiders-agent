@@ -10,16 +10,16 @@ open risks.
 ## Build and run
 
 Use Java 25, Maven, and PostgreSQL. The application uses Spring Boot 4.2.0.
-Set `DATABASE_URL` in the environment, or use
-the Spring datasource variables shown below. `serve` uses `outsiders_mock` by
-default and `outsiders_agent` with `MOCK_MODE=false`; `OUTSIDERS_SCHEMA` overrides
-the choice. It initializes or upgrades the schema using the existing
+Set `DATABASE_URL` in the environment, or use the Spring datasource variables
+shown below. `serve` uses the `outsiders_agent` schema by default;
+`OUTSIDERS_SCHEMA` overrides it. The writer requires `SEC_USER_AGENT` and starts
+with an empty schema on a fresh install. It initializes or upgrades the schema using the existing
 `schema_migrations` versions. A fresh schema requires a role that can create
 schemas; an existing schema requires access to its tables and sequences.
 
 ```bash
 mvn -f java/pom.xml package
-MOCK_MODE=true java -jar java/target/outsiders-agent-0.1.0-SNAPSHOT.jar serve
+java -jar java/target/outsiders-agent-0.1.0-SNAPSHOT.jar serve
 ```
 
 `serve` reads production settings such as `POLL_SECRET`, `ADMIN_PASSWORD`,
@@ -54,9 +54,9 @@ same JSON format as `scripts/compare-rulesets.ts`.
 java -jar java/target/outsiders-agent-0.1.0-SNAPSHOT.jar serve-api
 ```
 
-The Java service exposes `GET /api/signals`, `GET /api/signals/{id}`,
-`GET /api/evaluations`, `GET /api/decisions`, and `GET /api/weights`. It listens
-on the loopback interface by default; `PORT` overrides the default HTTP port.
+Use `serve` for the dashboard, admin console, and scheduled jobs. The
+`serve-api` command is an API-only reader for signal, evaluation, decision, and
+weight queries. It binds to loopback by default.
 
 ### EDGAR
 
@@ -96,12 +96,12 @@ The runtime verification starts the full Java service on a schema prepared by
 TypeScript, processes a staged filing without refetching it, exercises LLM and
 Telegram through local stubs, then restarts the service and verifies that only
 the unsent Telegram chunk is retried. It also retries a failed historical filing
-and boots the demo on a new schema. Both scripts require the repository's Node
+and confirms that a new schema starts empty. Both scripts require the repository's Node
 dependencies (`npm ci`) and never need provider credentials.
 
 ## Production cutover and rollback
 
-Run the JAR against a separate copy of production PostgreSQL with the scheduler
+Run the writer against a separate copy of production PostgreSQL with the scheduler
 disabled and Telegram/provider credentials omitted for the compatibility check.
 Verify the status and admin pages, active ruleset, saved jobs, and pending
 filings/outbox. At cutover, stop the TypeScript writer before starting Java with

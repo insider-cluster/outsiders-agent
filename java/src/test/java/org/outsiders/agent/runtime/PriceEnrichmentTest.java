@@ -43,7 +43,7 @@ class PriceEnrichmentTest {
 
         var environment = new StandardEnvironment();
         environment.getPropertySources().addFirst(new MapPropertySource("test",
-                Map.of("MOCK_MODE", "false", "PRICE_ENRICH_ENABLED", "true",
+                Map.of("PRICE_ENRICH_ENABLED", "true",
                         "PRICE_TIMEOUT_MS", "12000", "PRICE_CACHE_TTL_SECONDS", "900")));
         var json = JsonMapper.builder().build();
         var market = new YahooMarketData(json, "http://127.0.0.1:" + server.getAddress().getPort());

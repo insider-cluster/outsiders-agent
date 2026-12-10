@@ -166,10 +166,8 @@ public class AgentStore {
                 """).param("id", id).query(String.class).optional().map(this::tree);
     }
 
-    boolean candidate(DetectionRules.Decision detection, Purchase purchase, int weighted, boolean synthetic, boolean send) {
+    boolean candidate(DetectionRules.Decision detection, Purchase purchase, int weighted, boolean send) {
         var event = detection.signal();
-        var payload = json.valueToTree(event);
-        ((ObjectNode) payload).put("synthetic", synthetic);
         var update = new Correlation(detection.stateKey(), purchase.issuerKey(), detection.state().count(),
                 detection.total(), event.eventId(), AgentSettings.timestamp(detection.state().expiresAt()));
         String now = AgentSettings.now();
@@ -179,7 +177,7 @@ public class AgentStore {
                 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?::jsonb, ?
                 WHERE NOT EXISTS (SELECT 1 FROM signals WHERE event_id = ?)
                 ON CONFLICT (event_id) DO NOTHING
-                """, event.eventId(), encode(payload), event.score(), weighted, encode(event.reasonCodes()), event.accession(),
+                """, event.eventId(), encode(event), event.score(), weighted, encode(event.reasonCodes()), event.accession(),
                 purchase.tradeDate(), purchase.filed(), now, now, encode(update), send ? "send" : "skip", event.eventId()) > 0;
     }
 
@@ -187,6 +185,7 @@ public class AgentStore {
         return sql.query("""
                 SELECT payload, base_score, weighted_score, reason_codes, correlation_update, delivery_policy
                   FROM candidates WHERE status IN ('pending', 'selected') AND (? = '' OR filed = ?)
+                    AND (payload::jsonb ->> 'synthetic') IS DISTINCT FROM 'true'
                  ORDER BY weighted_score DESC, created_at, event_id LIMIT ?
                 """, (r, n) -> new Candidate((ObjectNode) tree(r.getString("payload")), r.getInt("base_score"),
                 r.getInt("weighted_score"), textList(r.getString("reason_codes")),
@@ -223,14 +222,14 @@ public class AgentStore {
             event.put("status", status);
             boolean inserted = sql.update("""
                     INSERT INTO signals (event_id, kind, ticker, issuer_cik, issuer_name, window_days, insider_count,
-                        total_value, score, priority, title, summary, generated_at, payload, synthetic, status, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        total_value, score, priority, title, summary, generated_at, payload, status, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (event_id) DO NOTHING
                     """, candidate.id(), event.path("kind").asText(), event.path("ticker").asText(),
                     event.path("issuer_cik").asText(), event.path("issuer_name").asText(), event.path("window_days").asInt(),
                     event.path("insider_count").asInt(), event.path("total_value").asDouble(), event.path("score").asInt(),
                     event.path("priority").asText(), event.path("title").asText(), event.path("summary").asText(),
-                    event.path("generated_at").asText(), encode(event), event.path("synthetic").asBoolean() ? 1 : 0, status, now) > 0;
+                    event.path("generated_at").asText(), encode(event), status, now) > 0;
             if (inserted && "alert".equals(status)) {
                 sql.update("INSERT INTO delivery_outbox(event_id, send, chunks) VALUES (?, ?, ?::jsonb)", candidate.id(),
                         candidate.send(), chunks == null ? null : encode(chunks));
@@ -279,6 +278,7 @@ public class AgentStore {
                 WITH due AS (SELECT event_id FROM delivery_outbox WHERE completed_at IS NULL
                     AND next_attempt_at <= now() AND (lease_until IS NULL OR lease_until <= now())
                     AND (:id = '' OR event_id = :id)
+                    AND EXISTS (SELECT 1 FROM signals s WHERE s.event_id = delivery_outbox.event_id AND s.synthetic = 0)
                     ORDER BY next_attempt_at, event_id LIMIT 1 FOR UPDATE SKIP LOCKED)
                 UPDATE delivery_outbox q SET lease_token = :token, lease_until = now() + interval '15 minutes',
                     attempts = q.attempts + 1 FROM due, signals s

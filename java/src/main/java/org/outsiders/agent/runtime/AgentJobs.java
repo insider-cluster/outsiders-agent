@@ -35,6 +35,7 @@ public class AgentJobs implements ApplicationRunner {
     private ObjectNode snapshot;
     private ObjectNode evaluation;
     private volatile boolean ready;
+    private volatile SpriteTasks.Hold captureHold;
     private boolean stopping;
     private int polls;
 
@@ -76,11 +77,10 @@ public class AgentJobs implements ApplicationRunner {
                 LOGGER.warn("Ignoring invalid persisted job status");
             }
         }
-        workflow.seed();
         synchronized (this) {
             ready = true;
         }
-        if (!settings.mock() && settings.flag("SCHEDULER_ENABLED", true)) {
+        if (settings.flag("SCHEDULER_ENABLED", true)) {
             timer.scheduleWithFixedDelay(() -> {
                 try {
                     submit("poll", "internal", null);
@@ -198,6 +198,20 @@ public class AgentJobs implements ApplicationRunner {
         }
     }
 
+    boolean taskSocketAvailable() {
+        return tasks.available();
+    }
+
+    boolean captureTaskActive() {
+        var hold = captureHold;
+        return hold != null && hold.active();
+    }
+
+    java.time.Instant captureTaskExpiresAt() {
+        var hold = captureHold;
+        return hold == null ? null : hold.expiresAt();
+    }
+
     synchronized boolean startCapture(Runnable persistRequest, Runnable work) {
         if (!ready || stopping || !snapshot.path("running").isNull()) {
             return false;
@@ -208,9 +222,11 @@ public class AgentJobs implements ApplicationRunner {
         } catch (java.io.IOException unavailable) {
             return false;
         }
+        captureHold = hold;
         try {
             persistRequest.run();
         } catch (RuntimeException error) {
+            captureHold = null;
             hold.close();
             throw error;
         }
@@ -220,6 +236,9 @@ public class AgentJobs implements ApplicationRunner {
                 work.run();
             } finally {
                 synchronized (this) {
+                    if (captureHold == hold) {
+                        captureHold = null;
+                    }
                     snapshot.putNull("running");
                 }
             }

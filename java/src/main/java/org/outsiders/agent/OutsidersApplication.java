@@ -90,9 +90,6 @@ public class OutsidersApplication {
 
     private static Map<String, Object> compatibilityProperties(Environment env) {
         Map<String, Object> result = new HashMap<>();
-        boolean mock = !List.of("false", "0", "no", "off").contains(
-                env.getProperty("MOCK_MODE", "true").strip().toLowerCase(java.util.Locale.ROOT));
-        result.put("outsiders.default-schema", mock ? "outsiders_mock" : "outsiders_agent");
         String database = env.getProperty("DATABASE_URL", "");
         if (!database.isBlank() && env.getProperty("spring.datasource.url", "").isBlank()) {
             var uri = URI.create(database);

@@ -87,10 +87,6 @@ class AdminController {
         thresholds.set("agent", portal.agent());
         var diagnostics = result.putObject("diagnostics");
         var items = diagnostics.putArray("items");
-        if (settings.mock()) {
-            items.addObject().put("severity", "warning").put("code", "mock_mode").put("title", "Mock mode: no real SEC capture")
-                    .put("detail", "The EDGAR poller and scheduler are disabled. The signals shown are fixtures.");
-        }
         if (snapshot.hasNonNull("last_error")) {
             items.addObject().put("severity", "warning").put("code", "last_job_error").put("title", "The most recent job reported an error")
                     .put("detail", snapshot.path("last_error").asText());
@@ -167,7 +163,7 @@ class AdminController {
     @GetMapping("/rules")
     ObjectNode rules() {
         var options = portal.rules();
-        var result = json.createObjectNode().put("active", options.remove("rulesetId").asText()).put("mock_mode", settings.mock())
+        var result = json.createObjectNode().put("active", options.remove("rulesetId").asText())
                 .put("comparison_max_days", settings.integer("ADMIN_CAPTURE_MAX_DAYS", 92));
         result.set("settings", options);
         var catalog = result.putArray("rulesets");
@@ -236,9 +232,6 @@ class AdminController {
         if (ChronoUnit.DAYS.between(from, to) + 1 > max) {
             return detail(400, "range_too_long", "Choose a filing range of " + max + " days or fewer.");
         }
-        if (through != null && settings.mock()) {
-            return detail(400, "returns_unavailable", "Market returns are unavailable for mock filings.");
-        }
         if (!comparing.compareAndSet(false, true)) {
             return detail(409, "comparison_busy", "A ruleset comparison is already running.");
         }
@@ -298,7 +291,7 @@ class AdminController {
             return JobController.error(400, invalid);
         }
         var result = json.createObjectNode().put("horizon", horizon).put("offset", offset).put("limit", 25)
-                .put("mock_mode", settings.mock()).put("proposals_available", Boolean.TRUE.equals(portal.llm().get("enabled")));
+                .put("proposals_available", Boolean.TRUE.equals(portal.llm().get("enabled")));
         result.set("summary", json.valueToTree(queries.summary(scope)));
         result.set("evals", json.valueToTree(queries.evaluations(scope, 25)));
         result.set("weights", json.valueToTree(store.weights()));
@@ -345,7 +338,7 @@ class AdminController {
             }
         }
         return ideas.isEmpty() ? JobController.error(502, "rule_proposals_failed")
-                : ResponseEntity.ok(Map.of("horizon", horizon, "ideas", ideas, "mock_mode", settings.mock()));
+                : ResponseEntity.ok(Map.of("horizon", horizon, "ideas", ideas));
     }
 
     private static String invalidScope(AdminQueries.Scope scope) {

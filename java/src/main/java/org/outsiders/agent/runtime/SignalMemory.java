@@ -29,10 +29,7 @@ class SignalMemory {
         String host = settings.get("PINECONE_HOST", "");
         String connection = settings.get("PINECONE_CONNECTION_ID", "");
         String index = settings.get("PINECONE_INDEX", "");
-        if (settings.mock()) {
-            endpoint = "";
-            headers = Map.of();
-        } else if (!key.isEmpty() && !host.isEmpty()) {
+        if (!key.isEmpty() && !host.isEmpty()) {
             endpoint = "https://" + host.replaceFirst("^https?://", "").replaceFirst("/+$", "");
             headers = Map.of("Api-Key", key);
         } else {

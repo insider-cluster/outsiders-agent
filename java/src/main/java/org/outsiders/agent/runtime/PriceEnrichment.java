@@ -33,7 +33,7 @@ class PriceEnrichment {
     }
 
     private boolean enabled() {
-        return !settings.mock() && settings.flag("PRICE_ENRICH_ENABLED", true);
+        return settings.flag("PRICE_ENRICH_ENABLED", true);
     }
 
     synchronized ObjectNode status() {

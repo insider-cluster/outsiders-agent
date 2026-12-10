@@ -79,7 +79,19 @@ class HistoricalCapture {
 
     synchronized ObjectNode status() {
         restore();
-        return snapshot.deepCopy();
+        var result = snapshot.deepCopy();
+        var task = result.putObject("task")
+                .put("available", jobs.taskSocketAvailable())
+                .put("active", jobs.captureTaskActive())
+                .putNull("last_refresh_at")
+                .putNull("error");
+        var expiresAt = jobs.captureTaskExpiresAt();
+        if (expiresAt == null) {
+            task.putNull("expires_at");
+        } else {
+            task.put("expires_at", AgentSettings.timestamp(expiresAt));
+        }
+        return result;
     }
 
     private void restore() {
@@ -105,9 +117,6 @@ class HistoricalCapture {
         restore();
         if ("running".equals(snapshot.path("state").asText())) {
             throw new CaptureException(409, "capture_running", "A capture is already running.");
-        }
-        if (settings.mock()) {
-            throw new CaptureException(400, "mock_mode", "Historical operations are not available in mock mode.");
         }
         String mode = input.path("mode").asText("replay");
         if (!Set.of("download", "analysis", "replay").contains(mode)) {
@@ -148,9 +157,6 @@ class HistoricalCapture {
         restore();
         var request = snapshot.path("request");
         String state = snapshot.path("state").asText();
-        if (settings.mock()) {
-            throw new CaptureException(400, "mock_mode", "Historical operations are not available in mock mode.");
-        }
         if (request.isNull() || "running".equals(state)) {
             throw new CaptureException(409, "nothing_to_resume", "No interrupted historical job can be resumed.");
         }
@@ -203,7 +209,7 @@ class HistoricalCapture {
         if (!accepted) {
             throw new CaptureException(409, "capture_busy", "Another agent job is already running.");
         }
-        return snapshot.deepCopy();
+        return status();
     }
 
     synchronized ObjectNode cancel() {
@@ -216,7 +222,7 @@ class HistoricalCapture {
                 active.interrupt();
             }
         }
-        return snapshot.deepCopy();
+        return status();
     }
 
     private void execute(List<LocalDate> days, boolean failedOnly) {

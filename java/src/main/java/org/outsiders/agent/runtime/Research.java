@@ -62,7 +62,7 @@ class Research {
             String gateway = gateway("ollama", "OLLAMA_CONNECTION_ID");
             base = gateway.isEmpty() ? "" : gateway + "/v1";
         }
-        if (base.isEmpty() || settings.mock() || "disabled".equals(provider)) {
+        if (base.isEmpty() || "disabled".equals(provider)) {
             return null;
         }
         try {
@@ -154,7 +154,7 @@ class Research {
     private List<News> search(List<String> queries) throws InterruptedException {
         String gateway = gateway("exa", "EXA_CONNECTION_ID");
         String key = settings.get("EXA_API_KEY", "");
-        if (settings.mock() || gateway.isEmpty() && key.isEmpty()) {
+        if (gateway.isEmpty() && key.isEmpty()) {
             return List.of();
         }
         String endpoint = gateway.isEmpty() ? "https://api.exa.ai/search" : gateway + "/search";

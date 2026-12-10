@@ -19,7 +19,7 @@ if (!url) throw new Error("Set TEST_DATABASE_URL to a disposable PostgreSQL data
 const jar = "java/target/outsiders-agent-0.1.0-SNAPSHOT.jar";
 const key = randomUUID().replaceAll("-", "");
 const schema = `outsiders_java_live_${key}`;
-const mockSchema = `outsiders_java_mock_${key}`;
+const freshSchema = `outsiders_java_fresh_${key}`;
 const logger = createLogger("error");
 const db = await PostgresDb.open(url, logger, { schema, temporary: true });
 const pool = new pg.Pool({ connectionString: url, ssl: true });
@@ -44,7 +44,7 @@ const sourceXml = await readFile("test/fixtures/purchase.xml", "utf8");
 const scratch = await mkdtemp(join(tmpdir(), "oa-java-"));
 const spriteSocket = join(scratch, "task.sock");
 type Capture = { state: string; days: { document_errors: number; purchases: number }[] };
-type Health = { mock_mode: boolean; db: { signals: number; evals: number };
+type Health = { db: { signals: number; purchases: number; evals: number };
   jobs: { running: string | null; last_run_id: string; last_error: string | null } };
 
 const providers = createServer(async (request, response) => {
@@ -134,7 +134,7 @@ try {
     [legacy.event_id, JSON.stringify(["first chunk", "second chunk"])]);
 
   const env = {
-    ...process.env, DATABASE_URL: url, SPRING_DATASOURCE_URL: "", OUTSIDERS_SCHEMA: schema, MOCK_MODE: "false",
+    ...process.env, DATABASE_URL: url, SPRING_DATASOURCE_URL: "", OUTSIDERS_SCHEMA: schema,
     SEC_USER_AGENT: "Outsiders Test test@example.com", SEC_ATOM_URL: `${stub}/atom`,
     SEC_ARCHIVES_URL: `${stub}/Archives/`, SCHEDULER_ENABLED: "false", PRICE_ENRICH_ENABLED: "false",
     POLL_SECRET: "local-java-poll", ADMIN_USER: "admin", ADMIN_PASSWORD: "local-java-admin",
@@ -211,26 +211,26 @@ try {
     await second.close();
   }
 
-  const mock = await serve({ ...env, OUTSIDERS_SCHEMA: mockSchema, MOCK_MODE: "true" });
+  const fresh = await serve({ ...env, OUTSIDERS_SCHEMA: freshSchema, TELEGRAM_BOT_TOKEN: "" });
   try {
-    const health = await mock.request("/healthz").then((r) => r.json() as Promise<Health>);
-    assert.equal(health.mock_mode, true);
-    assert.equal(health.db.signals, 2);
-    assert.equal(health.db.evals, 6);
-    await checkAdmin(mock.request);
-    const feedback = await mock.request("/api/feedback/apply", { method: "POST", headers: cron })
+    const health = await fresh.request("/healthz").then((r) => r.json() as Promise<Health>);
+    assert.equal(health.db.signals, 0);
+    assert.equal(health.db.purchases, 0);
+    assert.equal(health.db.evals, 0);
+    await checkAdmin(fresh.request);
+    const feedback = await fresh.request("/api/feedback/apply", { method: "POST", headers: cron })
       .then((r) => r.json() as Promise<{ applied: number }>);
     assert.equal(feedback.applied, 0);
-    console.log("Java created and migrated an empty PostgreSQL schema, seeded the demo, ran evaluations and exposed the admin and status endpoints.");
+    console.log("Java initialized an empty PostgreSQL schema without generating fixture data.");
   } finally {
-    await mock.close();
+    await fresh.close();
   }
 } finally {
   providers.closeAllConnections();
   providers.close();
   sprite.closeAllConnections();
   sprite.close();
-  await pool.query(`DROP SCHEMA IF EXISTS ${mockSchema} CASCADE`);
+  await pool.query(`DROP SCHEMA IF EXISTS ${freshSchema} CASCADE`);
   await pool.end();
   await db.close();
   await rm(scratch, { recursive: true, force: true });

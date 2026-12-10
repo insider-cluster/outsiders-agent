@@ -28,7 +28,7 @@ public class Feedback {
     }
 
     int score(int score, List<String> codes, Map<String, AgentStore.Weight> weights) {
-        int minimum = settings.integer("AGENT_FEEDBACK_MIN_SAMPLES", settings.mock() ? 1 : 5);
+        int minimum = settings.integer("AGENT_FEEDBACK_MIN_SAMPLES", 5);
         double average = codes.stream().map(weights::get)
                 .mapToDouble(weight -> weight == null || weight.samples() < minimum ? 1 : clamp(weight.value()))
                 .average().orElse(1);
@@ -50,7 +50,7 @@ public class Feedback {
                     FROM evals e JOIN signals s ON s.event_id = e.event_id
                     LEFT JOIN candidates c ON c.event_id = e.event_id
                     WHERE e.horizon = ? AND e.excess_pct IS NOT NULL AND s.status IN ('alert', 'watchlist')
-                       AND (e.source <> 'yahoo' OR e.filing_date IS NOT NULL)
+                       AND s.synthetic = 0 AND e.source = 'yahoo' AND e.filing_date IS NOT NULL
                        AND NOT EXISTS (SELECT 1 FROM feedback_applied f WHERE f.event_id=e.event_id AND f.horizon=e.horizon)
                     ORDER BY e.evaluated_at, e.event_id
                     """, (r, n) -> new Evaluation(r.getString("event_id"), r.getDouble("excess_pct"),

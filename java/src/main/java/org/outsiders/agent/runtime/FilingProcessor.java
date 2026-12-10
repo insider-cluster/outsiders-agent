@@ -35,19 +35,19 @@ public class FilingProcessor {
     }
 
     @Transactional
-    public Outcome process(AgentStore.PendingFiling filing, List<Purchase> batch, Ruleset ruleset, boolean synthetic) {
+    public Outcome process(AgentStore.PendingFiling filing, List<Purchase> batch, Ruleset ruleset) {
         if (!store.lockFiling(filing.filing().accession())) {
             return new Outcome(0, 0, filing.purchases().size());
         }
         store.insertPurchases(filing.purchases());
-        var result = detect(filing.purchases(), batch, ruleset, synthetic, true, false);
+        var result = detect(filing.purchases(), batch, ruleset, true, false);
         store.completeFiling(filing.filing());
         return result;
     }
 
     @Transactional
     public Outcome analyze(List<Purchase> rows, Ruleset ruleset, boolean send) {
-        return detect(rows, rows, ruleset, false, send, true);
+        return detect(rows, rows, ruleset, send, true);
     }
 
     @Transactional
@@ -69,7 +69,7 @@ public class FilingProcessor {
                 continue;
             }
             store.insertPurchases(group.getValue());
-            var decision = detect(group.getValue(), rows, ruleset, false, send, false);
+            var decision = detect(group.getValue(), rows, ruleset, send, false);
             candidates += decision.candidates();
             duplicates += decision.duplicates();
             var row = group.getValue().getFirst();
@@ -101,8 +101,7 @@ public class FilingProcessor {
         return new DocumentOutcome(accession, error, purchases);
     }
 
-    private Outcome detect(List<Purchase> rows, List<Purchase> batch, Ruleset ruleset, boolean synthetic,
-                           boolean send, boolean asOf) {
+    private Outcome detect(List<Purchase> rows, List<Purchase> batch, Ruleset ruleset, boolean send, boolean asOf) {
         int matched = 0;
         int duplicates = 0;
         var weights = feedback.index();
@@ -128,7 +127,7 @@ public class FilingProcessor {
                 signal = decision.signal();
             }
             int weighted = feedback.score(signal.score(), signal.reasonCodes(), weights);
-            if (store.candidate(decision, purchase, weighted, synthetic, send)) {
+            if (store.candidate(decision, purchase, weighted, send)) {
                 matched++;
             } else {
                 duplicates++;

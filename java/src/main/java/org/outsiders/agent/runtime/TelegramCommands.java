@@ -62,7 +62,7 @@ class TelegramCommands {
         allowed = Arrays.stream(settings.get("TELEGRAM_ALLOWED_CHAT_IDS", defaultChat).split(","))
                 .map(String::strip).filter(chat -> !chat.isEmpty()).collect(Collectors.toUnmodifiableSet());
         String token = settings.get("TELEGRAM_BOT_TOKEN", "");
-        endpoint = settings.mock() || token.isEmpty() || defaultChat.isEmpty() ? ""
+        endpoint = token.isEmpty() || defaultChat.isEmpty() ? ""
                 : settings.get("TELEGRAM_API_BASE_URL", "https://api.telegram.org").replaceFirst("/+$", "") + "/bot" + token;
     }
 

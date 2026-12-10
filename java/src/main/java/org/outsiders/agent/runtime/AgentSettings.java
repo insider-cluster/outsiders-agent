@@ -38,10 +38,6 @@ public class AgentSettings {
         };
     }
 
-    public boolean mock() {
-        return flag("MOCK_MODE", true);
-    }
-
     public static String timestamp(Instant now) {
         return ISO_MILLIS.format(now);
     }

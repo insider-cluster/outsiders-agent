@@ -78,7 +78,7 @@ class Portal {
     ObjectNode health() {
         var outcome = jobs.snapshot();
         var info = json.createObjectNode().put("status", "ok").put("service", SERVICE).put("version", "0.1.0")
-                .put("mock_mode", settings.mock()).put("uptime_seconds", Instant.now().getEpochSecond() - start.getEpochSecond())
+                .put("uptime_seconds", Instant.now().getEpochSecond() - start.getEpochSecond())
                 .put("timestamp", AgentSettings.now()).put("sse_clients", events.size());
         info.set("db", stats());
         var publicJob = outcome.deepCopy();
@@ -106,14 +106,14 @@ class Portal {
     ResponseEntity<SseEmitter> events() {
         int signals = store.jdbc().queryForObject("SELECT count(*) FROM signals", Integer.class);
         return ResponseEntity.ok().header("Cache-Control", "no-cache").header("X-Accel-Buffering", "no")
-                .body(events.subscribe(Map.of("service", SERVICE, "mock_mode", settings.mock(), "signals", signals)));
+                .body(events.subscribe(Map.of("service", SERVICE, "signals", signals)));
     }
 
     ObjectNode stats() {
         var row = store.jdbc().queryForMap("""
                 SELECT (SELECT count(*) FROM signals) AS "signals", (SELECT count(*) FROM purchases) AS "purchases",
                     (SELECT count(*) FROM seen_filings) AS "seenFilings", (SELECT count(*) FROM evals) AS "evals",
-                    (SELECT count(DISTINCT event_id) FROM deliveries WHERE status IN ('sent', 'mock')) AS "deliveredSignals",
+                    (SELECT count(DISTINCT event_id) FROM deliveries WHERE status = 'sent') AS "deliveredSignals",
                     (SELECT count(*) FROM candidates) AS "candidates",
                     (SELECT count(*) FROM candidates WHERE status = 'pending') AS "pendingCandidates",
                     (SELECT count(*) FROM agent_decisions) AS "decisions",
@@ -126,9 +126,9 @@ class Portal {
     }
 
     ObjectNode scheduler(ObjectNode outcome) {
-        var result = json.createObjectNode().put("enabled", !settings.mock() && settings.flag("SCHEDULER_ENABLED", true))
+        var result = json.createObjectNode().put("enabled", settings.flag("SCHEDULER_ENABLED", true))
                 .put("running", !outcome.path("running").isNull()).put("interval_seconds", settings.integer("POLL_INTERVAL_SECONDS", 120))
-                .put("polls", jobs.polls()).put("edgar_configured", !settings.mock()).put("mock_mode", settings.mock());
+                .put("polls", jobs.polls()).put("edgar_configured", true);
         result.set("last_run_at", outcome.path("last_run_at"));
         result.set("last_poll_at", outcome.path("last_poll_at_by_reason").path("internal"));
         result.set("last_summary", outcome.path("last_summary"));
@@ -151,7 +151,7 @@ class Portal {
                 .put("watchlistMinConfidence", settings.integer("AGENT_WATCHLIST_MIN_CONFIDENCE", 40))
                 .put("feedbackEnabled", settings.flag("AGENT_FEEDBACK_ENABLED", true))
                 .put("feedbackHorizon", settings.integer("AGENT_FEEDBACK_HORIZON", 20))
-                .put("feedbackMinSamples", settings.integer("AGENT_FEEDBACK_MIN_SAMPLES", settings.mock() ? 1 : 5))
+                .put("feedbackMinSamples", settings.integer("AGENT_FEEDBACK_MIN_SAMPLES", 5))
                 .put("learningRate", settings.decimal("AGENT_LEARNING_RATE", 0.05))
                 .put("weightMin", settings.decimal("AGENT_WEIGHT_MIN", 0.5))
                 .put("weightMax", settings.decimal("AGENT_WEIGHT_MAX", 2));
@@ -166,14 +166,14 @@ class Portal {
 
     Map<String, ?> llm() {
         String provider = settings.get("LLM_PROVIDER", "openai");
-        boolean enabled = !settings.mock() && !"disabled".equals(provider) && (!settings.get("LLM_BASE_URL", "").isEmpty()
+        boolean enabled = !"disabled".equals(provider) && (!settings.get("LLM_BASE_URL", "").isEmpty()
                 || !settings.get("OLLAMA_CONNECTION_ID", "").isEmpty());
         return Map.of("enabled", enabled, "provider", provider, "detail", enabled ? settings.get("LLM_MODEL", "gpt-4.1-mini")
                 : "deterministic fallback");
     }
 
     private Map<String, String> connector(boolean enabled) {
-        String state = settings.mock() ? "mock" : enabled ? "ready" : "disabled";
+        String state = enabled ? "ready" : "disabled";
         return Map.of("status", state, "detail", enabled ? "configured" : state);
     }
 

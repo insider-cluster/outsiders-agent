@@ -30,13 +30,12 @@ class PublicController {
 
     PublicController(PublicQueries queries,
                      @Value("${AGENT_FEEDBACK_MIN_SAMPLES:#{null}}") Integer minSamples,
-                     @Value("${MOCK_MODE:false}") boolean mockMode,
                      @Value("${AGENT_LEARNING_RATE:0.05}") double learningRate,
                      @Value("${AGENT_WEIGHT_MIN:0.5}") double weightMin,
                      @Value("${AGENT_WEIGHT_MAX:2}") double weightMax,
                      @Value("${AGENT_FEEDBACK_HORIZON:20}") int feedbackHorizon) {
         this.queries = queries;
-        this.minSamples = minSamples == null ? (mockMode ? 1 : 5) : minSamples;
+        this.minSamples = minSamples == null ? 5 : minSamples;
         this.learningRate = learningRate;
         this.weightMin = weightMin;
         this.weightMax = weightMax;
