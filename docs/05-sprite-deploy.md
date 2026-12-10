@@ -6,8 +6,8 @@ that restarts after a pause. You need a Fly.io account and access to the
 
 ## 1. Prerequisites
 
-- Node 24 on the Sprite. The Sprites standard includes it; verify with
-  `node --version`.
+- Java 25 on the Sprite, and Maven if building on the Sprite. Node 24 is only
+  needed for reference and parity tests.
 - `sprite` CLI on your local computer.
 - `insider-cluster/outsiders-agent` repository reachable.
 - A Telegram channel and a bot, if you want real delivery.
@@ -47,8 +47,8 @@ the beginning the URL requires membership in the organization.
 Verify the runtime:
 
 ```bash
-sprite exec -- node --version
-sprite exec -- npm --version
+sprite exec -- java -version
+sprite exec -- mvn -version
 ```
 
 ## 4. Get the code onto the Sprite
@@ -137,16 +137,15 @@ Do not commit `.env` or put API keys in the repository. The file is already in
 ## 6. Build and verify
 
 ```bash
-sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && npm ci'
-sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && npm run typecheck'
-sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && npm test'
-sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && npm run build'
+sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && mvn -f java/pom.xml package'
 ```
 
 The first start in mock mode is the fastest test:
 
 ```bash
-sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && MOCK_MODE=true PORT=3100 node dist/src/main.js'
+sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && MOCK_MODE=true PORT=3100 \
+  java -jar java/target/outsiders-agent-0.1.0-SNAPSHOT.jar serve \
+  "--spring.config.import=optional:file:.env[.properties]"'
 ```
 
 Leave the process in the foreground, open a second terminal and verify:
@@ -167,8 +166,8 @@ comma-separated.
 
 ```bash
 sprite exec -- bash -c 'sprite-env services create outsiders-agent \
-  --cmd node \
-  --args "--env-file-if-exists=.env,dist/src/main.js" \
+  --cmd java \
+  --args "-jar,java/target/outsiders-agent-0.1.0-SNAPSHOT.jar,serve,--spring.config.import=optional:file:.env[.properties]" \
   --dir /home/sprite/outsiders-agent \
   --http-port 3000 \
   --no-stream'
@@ -179,9 +178,11 @@ Notes:
 - `--http-port 3000` routes the Sprite URL to port 3000. Without this flag the
   proxy uses 8080.
 - Only one service can have an HTTP port.
-- `--env-file-if-exists=.env` loads the file without requiring an additional
-  dependency.
+- The Spring import reads `.env` as a Java properties file. Use plain
+  `KEY=value` entries without shell `export` or quote delimiters.
 - Do not pass tokens with `--env`: they would end up in the service definition.
+- When replacing an existing TypeScript deployment, follow the
+  [cutover and rollback procedure](../java/README.md#production-cutover-and-rollback).
 
 Check:
 
@@ -255,7 +256,7 @@ exits on its own.
 ```bash
 sprite checkpoint create --comment "before update"
 sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && git pull'
-sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && npm ci && npm run build'
+sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && mvn -f java/pom.xml package'
 sprite exec -- sprite-env services restart outsiders-agent
 ```
 

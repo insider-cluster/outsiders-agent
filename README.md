@@ -96,15 +96,13 @@ All requests and automatic retries share `EDGAR_MAX_RPS` and observe SEC
 
 ## Try it in two minutes
 
-Requirements: Node 24 or higher and PostgreSQL. Set `DATABASE_URL` to a
+Requirements: Java 25, Maven, and PostgreSQL. Set `DATABASE_URL` to a
 development database whose role can create schemas. Use `sslmode=disable` only
 for a local server without TLS.
 
 ```bash
-npm install
-npm run demo        # two fake signals and the Telegram payload
-npm run demo:agent  # five candidates, triage, news, decisions and weights
-npm run dev         # status page and API on http://localhost:3000
+mvn -f java/pom.xml package
+MOCK_MODE=true java -jar java/target/outsiders-agent-0.1.0-SNAPSHOT.jar serve
 ```
 
 Then check:
@@ -115,16 +113,18 @@ curl http://localhost:3000/api/signals
 curl "http://localhost:3000/api/decisions?stage=final"
 ```
 
-For the operations console, add `ADMIN_USER` and `ADMIN_PASSWORD` to `.env` and
-open `http://localhost:3000/admin`. If `ADMIN_PASSWORD` is empty, `/admin` and
+For the operations console, set `ADMIN_USER` and `ADMIN_PASSWORD` in the
+service environment and open `/admin`. If `ADMIN_PASSWORD` is empty, `/admin` and
 `/api/admin/*` respond `503`.
 
-For full verification, set `TEST_DATABASE_URL` to a disposable PostgreSQL
-database. Its role must be allowed to create schemas. The smoke test uses that
-database for the tests, demo and mock server:
+To compare against the TypeScript reference, install the Node 24 dependencies
+and set `TEST_DATABASE_URL` to a disposable PostgreSQL database. Its role must
+be allowed to create schemas:
 
 ```bash
-bash scripts/smoke.sh
+npm ci
+node java/verify-parity.ts
+node java/verify-runtime.ts
 ```
 
 ## How it works
@@ -134,13 +134,13 @@ SEC EDGAR → Form 4 parser → cluster / single-trade rules → candidates
           → triage → news (Exa) → decision → Telegram (alerts only)
 ```
 
-The HTTP server and agent loop run in a single Node process on the Sprite.
+The Spring Boot 4.2.0 HTTP server and agent jobs run in a single JVM.
 All modes use PostgreSQL. Mock server state is kept in `outsiders_mock`, live
 state in `outsiders_agent`, and tests and CLI demos use temporary schemas. The
 deployed Sprite uses Supabase; run one writer per live schema.
 
-Architecture details: [`docs/01-architecture.md`](docs/01-architecture.md).
-Decision layer: [`docs/10-decision-agent.md`](docs/10-decision-agent.md).
+Java runtime, verification, and rollback: [`java/README.md`](java/README.md).
+TypeScript reference architecture: [`docs/01-architecture.md`](docs/01-architecture.md).
 
 ## Deploy
 
