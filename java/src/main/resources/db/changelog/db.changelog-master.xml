@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.20.xsd">
+    <!--
+      Baseline matching schema versions 1-6 previously created by src/db-pg.ts.
+      Every statement is idempotent, so the changeset is also safe to run once
+      against an existing production schema that predates Liquibase.
+    -->
+    <changeSet id="001-baseline" author="outsiders">
+        <sqlFile path="db/changelog/001-baseline.sql" relativeToChangelogFile="false"
+                 encoding="UTF-8" splitStatements="true" stripComments="true"/>
+    </changeSet>
+</databaseChangeLog>

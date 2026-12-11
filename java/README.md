@@ -13,8 +13,10 @@ Use Java 25, Maven, and PostgreSQL. The application uses Spring Boot 4.2.0.
 Set `DATABASE_URL` in the environment, or use the Spring datasource variables
 shown below. `serve` uses the `outsiders_agent` schema by default;
 `OUTSIDERS_SCHEMA` overrides it. The writer requires `SEC_USER_AGENT` and starts
-with an empty schema on a fresh install. It initializes or upgrades the schema using the existing
-`schema_migrations` versions. A fresh schema requires a role that can create
+with an empty schema on a fresh install. It initializes or upgrades the schema
+with the Liquibase changelog in `db/changelog/`. The baseline changeset is
+idempotent and also mirrors versions 1–6 in `schema_migrations` for the
+TypeScript runtime. A fresh schema requires a role that can create
 schemas; an existing schema requires access to its tables and sequences.
 
 ```bash

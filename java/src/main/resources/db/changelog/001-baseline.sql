@@ -1,4 +1,5 @@
--- Schema shared with src/db-pg.ts (versions 1–6). All DDL runs under its schema lock.
+-- Schema shared with src/db-pg.ts (versions 1–6), managed by Liquibase.
+CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS purchases (
     id TEXT PRIMARY KEY, accession TEXT NOT NULL, filed TEXT NOT NULL,
     issuer_cik TEXT NOT NULL, issuer_name TEXT NOT NULL, ticker TEXT NOT NULL,

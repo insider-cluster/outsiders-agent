@@ -213,6 +213,10 @@ try {
 
   const fresh = await serve({ ...env, OUTSIDERS_SCHEMA: freshSchema, TELEGRAM_BOT_TOKEN: "" });
   try {
+    const changelog = await pool.query(`SELECT count(*) AS c FROM ${freshSchema}.databasechangelog`);
+    assert(Number(changelog.rows[0].c) >= 1);
+    const versions = await pool.query(`SELECT array_agg(version ORDER BY version) AS v FROM ${freshSchema}.schema_migrations`);
+    assert.deepEqual(versions.rows[0].v, [1, 2, 3, 4, 5, 6]);
     const health = await fresh.request("/healthz").then((r) => r.json() as Promise<Health>);
     assert.equal(health.db.signals, 0);
     assert.equal(health.db.purchases, 0);

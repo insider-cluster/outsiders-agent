@@ -53,7 +53,7 @@ class HttpPolicy extends OncePerRequestFilter {
         chain.doFilter(request, response);
     }
 
-    private static boolean matches(String header, String user, String password) {
+    static boolean matches(String header, String user, String password) {
         if (header == null || !header.regionMatches(true, 0, "Basic ", 0, 6)) {
             return false;
         }

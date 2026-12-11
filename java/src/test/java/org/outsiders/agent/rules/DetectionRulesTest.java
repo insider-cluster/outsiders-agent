@@ -3,6 +3,7 @@ package org.outsiders.agent.rules;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
 import java.util.List;
@@ -57,6 +58,67 @@ class DetectionRulesTest {
                 new Purchase.Ownership("I", "Held through Jane Doe", "Common stock"));
         assertNull(evaluate(second, List.of(direct, mirror), Ruleset.MINIMUM_CLUSTER_SIZE, Map.of()));
         assertNotNull(evaluate(third, List.of(direct, mirror, second), Ruleset.MINIMUM_CLUSTER_SIZE, Map.of()));
+    }
+
+    @Test
+    void singleBigTradeNeedsTopRoleFirstBuyOrStakeJump() {
+        var executive = purchase("s1", "09", "Chief", DATE, 1_200_000, true, null);
+        var decision = evaluate(executive, List.of(), Ruleset.MINIMUM_CLUSTER_SIZE, Map.of());
+        assertNotNull(decision);
+        assertEquals("single_usa", decision.signal().kind());
+
+        var plain = purchase("s2", "10", "Plain", DATE, 1_200_000, false, null);
+        assertNotNull(evaluate(plain, List.of(), Ruleset.MINIMUM_CLUSTER_SIZE, Map.of()));
+        var previous = purchase("s0", "10", "Plain", "2026-06-01", 1_200_000, false, null);
+        // Not first in 12 months, no top role and no stake jump: large alone is not enough
+        // when a recent purchase by the same owner exists.
+        assertNull(evaluate(plain, List.of(previous), Ruleset.MINIMUM_CLUSTER_SIZE, Map.of()));
+    }
+
+    @Test
+    void stakeJumpQualifiesSingleTradeUnderBreadthRuleset() {
+        double shares = 200_000;
+        var jumper = new Purchase("s3", DATE, "1234", "Acme", "ACMR", "11", "Jumper", "Director", "",
+                true, false, false, DATE, "P", shares, 10, "A", shares + 100_000, null, false, "US", 2_000_000, null);
+        assertNotNull(evaluate(jumper, List.of(), Ruleset.OFFICER_OR_BREADTH, Map.of()));
+        assertNull(evaluate(jumper, List.of(), Ruleset.OFFICER_OR_BREADTH,
+                Map.of(jumper.singleStateKey(), new DetectionRules.CorrelationState(1, NOW))));
+    }
+
+    @Test
+    void priceDropAddsReasonAndScore() {
+        var base = evaluate(third, List.of(first, second), Ruleset.MINIMUM_CLUSTER_SIZE, Map.of());
+        var dropped = rules.evaluate(third, List.of(first, second), Ruleset.MINIMUM_CLUSTER_SIZE, NOW, Map.of(), List.of(), -20.0);
+        assertNotNull(base);
+        assertNotNull(dropped);
+        assertEquals(base.signal().score() + 10, dropped.signal().score());
+        assertTrue(dropped.signal().reasons().stream().anyMatch(r -> r.contains("stock drop")));
+        assertTrue(dropped.signal().reasonCodes().contains("price_drop"));
+    }
+
+    @Test
+    void nonUsAndMissingIssuerAreIgnored() {
+        var foreign = new Purchase("x1", DATE, "1234", "Acme", "ACMR", "20", "Foreign", "Director", "",
+                true, false, false, DATE, "P", 20_000, 100, "A", 100_000, null, false, "DE", 2_000_000, null);
+        assertNull(evaluate(foreign, List.of(), Ruleset.MINIMUM_CLUSTER_SIZE, Map.of()));
+    }
+
+    @Test
+    void buyerBelowPerInsiderFloorDoesNotJoinCluster() {
+        var small = purchase("a4", "04", "Small", DATE, 5_000, false, null);
+        var decision = evaluate(small, List.of(first, second), Ruleset.MINIMUM_CLUSTER_SIZE, Map.of());
+        assertNull(decision);
+    }
+
+    @Test
+    void signalSerializesWithStableSnakeCaseNames() throws Exception {
+        var decision = evaluate(third, List.of(first, second), Ruleset.MINIMUM_CLUSTER_SIZE, Map.of());
+        assertNotNull(decision);
+        String json = tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(decision.signal());
+        assertTrue(json.contains("\"event_id\""));
+        assertTrue(json.contains("\"ruleset\":{\"id\":\"2026-12-04-min-cluster-size\",\"settings\":{\"clusterDays\":5"));
+        assertTrue(json.contains("\"reason_codes\""));
+        assertTrue(json.contains("\"total_value\":500000"));
     }
 
     private DetectionRules.Decision evaluate(Purchase purchase, List<Purchase> history, Ruleset ruleset,

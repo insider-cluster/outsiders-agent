@@ -36,8 +36,11 @@ HTTP / scheduler / Telegram commands
   commits the final candidate state, audit, signal, and outbox entry together.
   A Telegram failure therefore does not roll back the signal itself.
 - The schema and stored payloads remain readable by the TypeScript runtime
-  during the migration. Integration tests use a real PostgreSQL server to
-  verify this boundary.
+  during the migration. Liquibase owns schema changes through
+  `db/changelog/db.changelog-master.xml`; the baseline changeset is idempotent
+  (`IF NOT EXISTS`) so it also runs once, safely, on a schema created by the
+  TypeScript runtime, and it mirrors versions 1–6 in `schema_migrations`.
+  Integration tests use a real PostgreSQL server to verify this boundary.
 
 ## Findings
 
