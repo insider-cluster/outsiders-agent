@@ -1,10 +1,13 @@
 package org.outsiders.agent.runtime;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Comparator;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
+import java.util.HashMap;
 import org.outsiders.agent.edgar.SecClient.Filing;
 import org.outsiders.agent.comparison.PurchaseHistory;
 import org.outsiders.agent.rules.DetectionRules;
@@ -101,12 +104,56 @@ public class FilingProcessor {
         return new DocumentOutcome(accession, error, purchases);
     }
 
+    // Detection only inspects the cluster window plus the same owner's previous
+    // purchase (first-buy is decided by a >365d gap), and mirror detection needs
+    // an equal tradeDate. Fetch exactly that union instead of downloading the
+    // issuer's whole history for every purchase.
+    private static final int HISTORY_LOOKBACK_DAYS = 366;
+
+    private static LocalDate isoDate(String value) {
+        if (value == null || !value.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value);
+        } catch (DateTimeParseException error) {
+            return null;
+        }
+    }
+
     private Outcome detect(List<Purchase> rows, List<Purchase> batch, Ruleset ruleset, boolean send, boolean asOf) {
         int matched = 0;
         int duplicates = 0;
         var weights = feedback.index();
-        for (var purchase : rows.stream().sorted(Comparator.comparing(Purchase::tradeDate)).toList()) {
-            var prior = history.forIssuer(purchase.issuerCik());
+        var sorted = rows.stream().sorted(Comparator.comparing(Purchase::tradeDate)).toList();
+        int lookback = Math.max(HISTORY_LOOKBACK_DAYS, ruleset.thresholds().clusterDays());
+        int clusterDays = ruleset.thresholds().clusterDays();
+        // Bounded detection reads, cached per batch on their exact query key
+        // (identical for multi-line filings by the same owner).
+        var historyCache = new HashMap<String, List<Purchase>>();
+        for (var purchase : sorted) {
+            List<Purchase> prior;
+            var end = isoDate(purchase.tradeDate());
+            if (end != null) {
+                String windowFrom = end.minusDays(clusterDays).toString();
+                String lookbackFrom = end.minusDays(lookback).toString();
+                String windowTo = end.toString();
+                String filedBound = asOf ? purchase.filed() : null;
+                String key = String.join("|", purchase.issuerCik(), purchase.ownerCik(), purchase.ownerName(),
+                        windowFrom, lookbackFrom, windowTo, filedBound == null ? "" : filedBound);
+                var fetched = historyCache.computeIfAbsent(key, ignored -> history.forDetection(
+                        purchase.issuerCik(), purchase.ownerCik(), purchase.ownerName(),
+                        windowFrom, windowTo, lookbackFrom, filedBound));
+                prior = fetched.stream()
+                        .filter(row -> (row.tradeDate().compareTo(windowFrom) >= 0
+                                        && row.tradeDate().compareTo(windowTo) <= 0)
+                                || (row.ownerKey().equals(purchase.ownerKey())
+                                        && row.tradeDate().compareTo(lookbackFrom) >= 0
+                                        && row.tradeDate().compareTo(windowTo) <= 0))
+                        .toList();
+            } else {
+                prior = history.forIssuer(purchase.issuerCik());
+            }
             if (asOf) {
                 prior = prior.stream().filter(row -> !row.filed().isEmpty() && row.filed().compareTo(purchase.filed()) <= 0).toList();
             }

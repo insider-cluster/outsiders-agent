@@ -27,6 +27,26 @@ class PostgresPurchaseHistory implements PurchaseHistory {
     }
 
     @Override
+    public List<Purchase> forIssuerBetween(String issuerCik, String tradeDateFrom, String tradeDateTo,
+                                           String filedOnOrBefore) {
+        var rows = filedOnOrBefore == null
+                ? repository.findByIssuerCikAndTradeDateBetweenOrderByTradeDateAscAccessionAsc(
+                        issuerCik, tradeDateFrom, tradeDateTo)
+                : repository.findByIssuerCikAndTradeDateBetweenAndFiledLessThanEqualOrderByTradeDateAscAccessionAsc(
+                        issuerCik, tradeDateFrom, tradeDateTo, filedOnOrBefore);
+        return rows.stream().map(PurchaseRow::toPurchase).toList();
+    }
+
+    @Override
+    public List<Purchase> forDetection(String issuerCik, String ownerCik, String ownerName,
+                                       String windowFrom, String windowTo, String lookbackFrom,
+                                       String filedOnOrBefore) {
+        return repository.detectionHistory(issuerCik, ownerCik.strip(), ownerName.strip(),
+                        windowFrom, windowTo, lookbackFrom, filedOnOrBefore)
+                .stream().map(PurchaseRow::toPurchase).toList();
+    }
+
+    @Override
     public List<Purchase> recent(String query, int limit) {
         String pattern = "%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
         return repository.recent(pattern, limit).stream().map(PurchaseRow::toPurchase).toList();

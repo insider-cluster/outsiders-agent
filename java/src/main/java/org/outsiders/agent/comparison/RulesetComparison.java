@@ -44,7 +44,35 @@ public class RulesetComparison {
         var observed = new HashMap<String, List<Purchase>>();
         String currentDay = null;
         int purchases = 0;
-        for (var purchase : history.filedBetween(from, to)) {
+        var inRange = history.filedBetween(from, to);
+        // Bound each issuer's cached history to the trade-date window this
+        // comparison can inspect (cluster window + 366d first-buy lookback);
+        // the filed<=to bound drops filings outside the comparison range.
+        int lookback = Math.max(366, rulesets.stream()
+                .mapToInt(ruleset -> ruleset.thresholds().clusterDays()).max().orElse(0));
+        var boundsByIssuer = new HashMap<String, LocalDate[]>();
+        for (var purchase : inRange) {
+            if (purchase.issuerCik().isEmpty()) {
+                continue;
+            }
+            var end = isoDate(purchase.tradeDate());
+            if (end == null) {
+                continue;
+            }
+            var windowFrom = end.minusDays(lookback);
+            var bounds = boundsByIssuer.get(purchase.issuerCik());
+            if (bounds == null) {
+                boundsByIssuer.put(purchase.issuerCik(), new LocalDate[]{windowFrom, end});
+            } else {
+                if (windowFrom.isBefore(bounds[0])) {
+                    bounds[0] = windowFrom;
+                }
+                if (end.isAfter(bounds[1])) {
+                    bounds[1] = end;
+                }
+            }
+        }
+        for (var purchase : inRange) {
             if (!"P".equals(purchase.code()) || purchase.issuerCik().isEmpty()) {
                 continue;
             }
@@ -59,7 +87,11 @@ public class RulesetComparison {
             purchases++;
             String issuer = purchase.issuerCik();
             var asOf = observed.computeIfAbsent(issuer, key -> {
-                var issuerHistory = histories.computeIfAbsent(key, history::forIssuer);
+                var issuerHistory = histories.computeIfAbsent(key, cik -> {
+                    var bounds = boundsByIssuer.get(cik);
+                    return bounds == null ? history.forIssuer(cik)
+                            : history.forIssuerBetween(cik, bounds[0].toString(), bounds[1].toString(), to.toString());
+                });
                 var prior = new ArrayList<Purchase>();
                 for (var row : issuerHistory) {
                     if (!row.filed().isEmpty() && row.filed().compareTo(purchase.filed()) < 0) {
@@ -74,6 +106,17 @@ public class RulesetComparison {
             }
         }
         return new Comparison(from, to, purchases, runs.stream().map(Run::result).toList(), null);
+    }
+
+    private static LocalDate isoDate(String value) {
+        if (value == null || !value.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value);
+        } catch (RuntimeException error) {
+            return null;
+        }
     }
 
     private static LocalDate filingDay(String value) {

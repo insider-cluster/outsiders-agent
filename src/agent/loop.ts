@@ -11,6 +11,7 @@
  */
 
 import type { AppConfig } from "../config.ts";
+import { getRuleset } from "../rules/registry.ts";
 import type { RulesetId } from "../rules/registry.ts";
 import type { ActiveRuleset } from "../rules/selection.ts";
 import type { AgentDb } from "../db-interface.ts";
@@ -29,6 +30,7 @@ import { emptyTriageSummary, triagePending } from "./triage.ts";
 import type { TriageSummary } from "./triage.ts";
 import { applyFeedback, weightFactor, weightedScore } from "./weights.ts";
 import {
+  addDays,
   evaluatePurchase,
   isIndirectReportOf,
   issuerKeyOf,
@@ -41,6 +43,22 @@ import type { CorrelationUpdate, Enrichment, Purchase, RuleDecision, SignalEvent
 import { PriceEnricher } from "../market/prices.ts";
 import type { PriceSnapshot } from "../market/prices.ts";
 import { YahooMarketData, type MarketData } from "../market/yahoo.ts";
+
+// Detection only inspects the cluster window plus the same owner's previous
+// purchases (first-buy is decided by a >365d gap), and mirror detection needs
+// an equal tradeDate. Fetch exactly that union instead of downloading the
+// issuer's whole history for every purchase.
+const HISTORY_LOOKBACK_DAYS = 366;
+
+function isIsoTradeDate(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`));
+}
+
+interface IssuerHistoryCache {
+  lookbackDays: number;
+  clusterDays: number;
+  rowsByIssuer: Map<string, Purchase[]>;
+}
 
 export interface AgentDeps {
   config: AppConfig;
@@ -621,6 +639,15 @@ export class AgentLoop {
       else groups.set(key, [purchase]);
     }
 
+    // Bounded detection-history reads, cached per batch on their exact query
+    // key (identical for multi-line filings by the same owner).
+    const clusterDays = getRuleset(rulesetId).metadata.thresholds.clusterDays;
+    const historyCache: IssuerHistoryCache = {
+      lookbackDays: Math.max(HISTORY_LOOKBACK_DAYS, clusterDays),
+      clusterDays,
+      rowsByIssuer: new Map(),
+    };
+
     for (const [groupKey, group] of groups) {
       options.signal?.throwIfAborted();
       const first = group[0];
@@ -636,7 +663,7 @@ export class AgentLoop {
       for (const purchase of ordered) {
         options.signal?.throwIfAborted();
         try {
-          await this.processPurchase(purchase, summary, options, batchOwnershipReports, rulesetId);
+          await this.processPurchase(purchase, summary, options, batchOwnershipReports, rulesetId, historyCache);
         } catch (error) {
           options.signal?.throwIfAborted();
           groupFailed = true;
@@ -709,17 +736,54 @@ export class AgentLoop {
     return this.prices.forTicker(purchase.ticker);
   }
 
+  private async issuerHistory(
+    purchase: Purchase,
+    storedFilingDay: string | undefined,
+    cache?: IssuerHistoryCache,
+  ): Promise<Purchase[]> {
+    if (cache && isIsoTradeDate(purchase.tradeDate)) {
+      const end = purchase.tradeDate;
+      const windowFrom = addDays(end, -cache.clusterDays);
+      const lookbackFrom = addDays(end, -cache.lookbackDays);
+      const filedOnOrBefore = storedFilingDay ? purchase.filed : undefined;
+      const key = [
+        purchase.issuerCik, purchase.ownerCik, purchase.ownerName,
+        windowFrom, lookbackFrom, end, filedOnOrBefore ?? "",
+      ].join("|");
+      let rows = cache.rowsByIssuer.get(key);
+      if (!rows) {
+        rows = await this.db.allPurchasesForIssuer(purchase.issuerCik, {
+          tradeDateFrom: lookbackFrom,
+          tradeDateTo: end,
+          filedOnOrBefore,
+          clusterWindowFrom: windowFrom,
+          ownerCik: purchase.ownerCik,
+          ownerName: purchase.ownerName,
+        });
+        cache.rowsByIssuer.set(key, rows);
+      }
+      const ownerKey = ownerKeyOf(purchase);
+      return rows.filter((row) =>
+        ((row.tradeDate >= windowFrom && row.tradeDate <= end) ||
+          (ownerKeyOf(row) === ownerKey && row.tradeDate >= lookbackFrom && row.tradeDate <= end)) &&
+        (!storedFilingDay || (row.filed && row.filed <= purchase.filed))
+      );
+    }
+    const purchases = await this.db.allPurchasesForIssuer(purchase.issuerCik);
+    return storedFilingDay
+      ? purchases.filter((row) => row.filed && row.filed <= purchase.filed)
+      : purchases;
+  }
+
   private async processPurchase(
     purchase: Purchase,
     summary: RunSummary,
     options: ProcessOptions,
     batchOwnershipReports: readonly Purchase[],
     rulesetId: RulesetId,
+    historyCache?: IssuerHistoryCache,
   ): Promise<void> {
-    const purchases = await this.db.allPurchasesForIssuer(purchase.issuerCik);
-    const history = options.storedFilingDay
-      ? purchases.filter((row) => row.filed && row.filed <= purchase.filed)
-      : purchases;
+    const history = await this.issuerHistory(purchase, options.storedFilingDay, historyCache);
     const decision = await this.decide(purchase, history, batchOwnershipReports, rulesetId);
     if (!decision) return;
 
