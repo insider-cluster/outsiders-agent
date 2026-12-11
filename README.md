@@ -12,9 +12,7 @@ It runs on a [Fly.io Sprite](https://fly.io/sprites) and was built for
 [Hacksgiving](https://fly.io/hacksgiving) · [Fly.io](https://fly.io/) ·
 [Fly.io Sprites](https://fly.io/sprites) · [Documentation](docs/)
 
-With a PostgreSQL connection, **mock mode** seeds sample signals without SEC,
-market-data, model, or Telegram calls. Real mode uses the same storage adapter
-and activates providers as they are configured.
+The Java service uses PostgreSQL and starts without sample data.
 
 ![Public status page](docs/images/status-page.png)
 
@@ -45,7 +43,7 @@ range of SEC dates.
 ## Scope of this demo
 
 > The daily evaluation job records returns versus SPY as each trading horizon
-> becomes available. Numbers shown in mock mode are synthetic.
+> becomes available.
 
 The demo focuses on the full decision pipeline: detection, triage, news,
 decision and Telegram delivery. See the [roadmap](docs/07-roadmap.md) for what
@@ -96,15 +94,14 @@ All requests and automatic retries share `EDGAR_MAX_RPS` and observe SEC
 
 ## Try it in two minutes
 
-Requirements: Node 24 or higher and PostgreSQL. Set `DATABASE_URL` to a
-development database whose role can create schemas. Use `sslmode=disable` only
+Requirements: Java 25, Maven, and PostgreSQL. Set `DATABASE_URL` to a
+development database whose role can create schemas, and set `SEC_USER_AGENT`
+to a name and email address. Use `sslmode=disable` only
 for a local server without TLS.
 
 ```bash
-npm install
-npm run demo        # two fake signals and the Telegram payload
-npm run demo:agent  # five candidates, triage, news, decisions and weights
-npm run dev         # status page and API on http://localhost:3000
+mvn -f java/pom.xml package
+java -jar java/target/outsiders-agent-0.1.0-SNAPSHOT.jar serve
 ```
 
 Then check:
@@ -115,16 +112,18 @@ curl http://localhost:3000/api/signals
 curl "http://localhost:3000/api/decisions?stage=final"
 ```
 
-For the operations console, add `ADMIN_USER` and `ADMIN_PASSWORD` to `.env` and
-open `http://localhost:3000/admin`. If `ADMIN_PASSWORD` is empty, `/admin` and
+For the operations console, set `ADMIN_USER` and `ADMIN_PASSWORD` in the
+service environment and open `/admin`. If `ADMIN_PASSWORD` is empty, `/admin` and
 `/api/admin/*` respond `503`.
 
-For full verification, set `TEST_DATABASE_URL` to a disposable PostgreSQL
-database. Its role must be allowed to create schemas. The smoke test uses that
-database for the tests, demo and mock server:
+To compare against the TypeScript reference, install the Node 24 dependencies
+and set `TEST_DATABASE_URL` to a disposable PostgreSQL database. Its role must
+be allowed to create schemas:
 
 ```bash
-bash scripts/smoke.sh
+npm ci
+node java/verify-parity.ts
+node java/verify-runtime.ts
 ```
 
 ## How it works
@@ -134,13 +133,13 @@ SEC EDGAR → Form 4 parser → cluster / single-trade rules → candidates
           → triage → news (Exa) → decision → Telegram (alerts only)
 ```
 
-The HTTP server and agent loop run in a single Node process on the Sprite.
-All modes use PostgreSQL. Mock server state is kept in `outsiders_mock`, live
-state in `outsiders_agent`, and tests and CLI demos use temporary schemas. The
-deployed Sprite uses Supabase; run one writer per live schema.
+The Spring Boot 4.2.0 HTTP server and agent jobs run in a single JVM.
+The Java service uses PostgreSQL, with `outsiders_agent` as the default schema.
+Integration tests use temporary schemas. The deployed Sprite uses Supabase;
+run one writer per live schema.
 
-Architecture details: [`docs/01-architecture.md`](docs/01-architecture.md).
-Decision layer: [`docs/10-decision-agent.md`](docs/10-decision-agent.md).
+Java runtime, verification, and rollback: [`java/README.md`](java/README.md).
+TypeScript reference architecture: [`docs/01-architecture.md`](docs/01-architecture.md).
 
 ## Deploy
 
@@ -158,7 +157,6 @@ The essential Sprite settings:
 |---|---|---|
 | `SCHEDULER_ENABLED` | `false` | the poll comes from the Fly machine |
 | `POLL_SECRET` | long secret | auth for `/api/poll` and `/api/eval` |
-| `MOCK_MODE` | `false` | real SEC capture |
 | `SEC_USER_AGENT` | name and email | mandatory for SEC EDGAR |
 | `DATABASE_URL` | Supabase Postgres URL | durable shared database |
 
@@ -237,21 +235,20 @@ The values that matter most:
 
 | Variable | Default | Notes |
 |---|---|---|
-| `MOCK_MODE` | `true` | fixtures, no external provider calls |
 | `PORT` | `3000` | HTTP port |
-| `DATABASE_URL` | required | PostgreSQL connection URL in both modes |
-| `SEC_USER_AGENT` | empty | mandatory outside mock |
+| `DATABASE_URL` | required | PostgreSQL connection URL |
+| `SEC_USER_AGENT` | empty | required for the writer |
 | `EDGAR_MAX_RPS` | `8` | maximum 10, SEC limit |
 | `SCHEDULER_ENABLED` | `true` | internal interval; `false` on a Sprite |
-| `EVAL_ON_POLL` | `true` | generate synthetic evaluations on poll in mock mode only |
 | `POLL_SECRET` | empty | secret for poll, evaluation and manual feedback |
 | `AGENT_ENABLED` | `true` | `false` restores the legacy rule-only path |
 | `ADMIN_USER` | `admin` | HTTP Basic user for `/admin` |
 | `ADMIN_PASSWORD` | empty | empty disables `/admin` |
 
-Validation is done with Zod at startup.
+The [Java runtime guide](java/README.md) describes which settings are needed
+for a writer or read-only deployment.
 
-## Commands
+## TypeScript reference commands
 
 | Command | What it does |
 |---|---|
@@ -266,10 +263,9 @@ Validation is done with Zod at startup.
 
 ## Status and limits
 
-The project is a working scaffold, not a finished product. In mock mode the whole
-path really runs, from rules to simulated delivery. Real mode needs credentials
-and has not been exercised over a long period. The weights are heuristic and can
-overfit with few samples.
+The test suite exercises the whole pipeline with local provider stubs. Live
+operation needs provider credentials and has not been exercised over a long
+period. The weights are heuristic and can overfit with few samples.
 
 Known gaps: the Pinecone connector path is only partially verified, and
 long-running EDGAR capture still needs operational tuning. Details:

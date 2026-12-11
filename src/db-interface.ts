@@ -59,10 +59,25 @@ export interface FilingDownloadOutcome {
   purchases: number;
 }
 
+/** Optional trade-date/filed window for issuer-history reads. Bounds are ISO dates (inclusive). */
+export interface PurchaseHistoryBounds {
+  tradeDateFrom?: string;
+  tradeDateTo?: string;
+  filedOnOrBefore?: string;
+  /**
+   * Detection fetch: with ownerCik/ownerName set, a row qualifies when its
+   * tradeDate is in the cluster window [clusterWindowFrom, tradeDateTo] or it
+   * belongs to the same owner with tradeDate in [tradeDateFrom, tradeDateTo].
+   */
+  clusterWindowFrom?: string;
+  ownerCik?: string;
+  ownerName?: string;
+}
+
 export interface AgentDb {
   insertPurchases(purchases: readonly Purchase[]): Awaitable<number>;
   purchasesFiledOn(day: string): Awaitable<Purchase[]>;
-  allPurchasesForIssuer(issuerCik: string): Awaitable<Purchase[]>;
+  allPurchasesForIssuer(issuerCik: string, bounds?: PurchaseHistoryBounds): Awaitable<Purchase[]>;
   purchasesForOwner(ownerCik: string, issuerCik: string): Awaitable<Purchase[]>;
   recentPurchases(limit?: number): Awaitable<Purchase[]>;
   searchPurchases(query: string, limit?: number): Awaitable<Purchase[]>;
