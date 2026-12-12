@@ -55,7 +55,7 @@ HTTP / scheduler / Telegram commands
 
 - `mvn -f java/pom.xml test` runs JUnit tests for detection, Form 4 parsing,
   Telegram formatting, NYSE scheduling, and price enrichment concurrency.
-- `java/verify-parity.ts` compares the HTTP and CLI contracts with TypeScript.
+- `java/verify-parity.ts` compares HTTP responses and test fixtures with TypeScript.
 - `java/verify-runtime.ts` checks schema creation, restart recovery, staged
   filings, and Telegram retries on PostgreSQL with local provider stubs.
 

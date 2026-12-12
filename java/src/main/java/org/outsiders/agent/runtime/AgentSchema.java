@@ -7,7 +7,6 @@ import liquibase.Liquibase;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.exception.LiquibaseException;
 import liquibase.resource.ClassLoaderResourceAccessor;
-import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.stereotype.Service;
@@ -18,7 +17,6 @@ import org.springframework.stereotype.Service;
  * the TypeScript runtime before Liquibase was adopted.
  */
 @Service
-@Profile("agent")
 public class AgentSchema {
     private static final String CHANGELOG = "db/changelog/db.changelog-master.xml";
 

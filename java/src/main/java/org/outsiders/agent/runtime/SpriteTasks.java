@@ -16,11 +16,9 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 @Component
-@Profile("agent")
 class SpriteTasks {
     private static final Logger LOGGER = LoggerFactory.getLogger(SpriteTasks.class);
     private final Path socket;

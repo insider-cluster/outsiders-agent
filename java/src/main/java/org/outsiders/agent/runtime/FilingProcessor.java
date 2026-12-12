@@ -13,12 +13,10 @@ import org.outsiders.agent.comparison.PurchaseHistory;
 import org.outsiders.agent.rules.DetectionRules;
 import org.outsiders.agent.rules.Purchase;
 import org.outsiders.agent.rules.Ruleset;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-@Profile("agent")
 public class FilingProcessor {
     record Outcome(int purchases, int candidates, int duplicates) {}
     record DocumentOutcome(String accession, String error, int purchases) {}

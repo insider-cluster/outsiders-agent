@@ -11,11 +11,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 @Component
-@Profile("agent")
 class SignalMemory {
     private static final Pattern TOKEN = Pattern.compile("[a-z0-9]{2,}");
     private final AgentHttp http;

@@ -14,11 +14,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 @Component
-@Profile("agent")
 class Research {
     record News(String title, String url, String publishedDate, String source, String snippet, int relevance, String reason) {}
     record Coverage(List<String> queries, List<News> news, boolean fallback) {}

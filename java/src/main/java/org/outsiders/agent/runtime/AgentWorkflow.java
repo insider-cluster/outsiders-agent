@@ -13,12 +13,13 @@ import org.outsiders.agent.comparison.PurchaseHistory;
 import org.outsiders.agent.edgar.SecClient;
 import org.outsiders.agent.rules.Purchase;
 import org.outsiders.agent.rules.Ruleset;
-import org.springframework.context.annotation.Profile;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 @Service
-@Profile("agent")
 class AgentWorkflow {
+    private static final Logger LOGGER = LoggerFactory.getLogger(AgentWorkflow.class);
     static final String CHECKPOINT = "edgar:live:last-index-day";
     static final String ACTIVE_RULESET = "rules:active";
     private final AgentSettings settings;
@@ -83,6 +84,7 @@ class AgentWorkflow {
                 if (Thread.currentThread().isInterrupted()) {
                     throw new InterruptedException();
                 }
+                LOGGER.warn("Filing analysis failed for {}: {}", item.filing().accession(), error.toString(), error);
                 store.defer(item.filing().accession(), "filing_analysis_incomplete");
                 errors.add("filing_analysis_incomplete");
             }

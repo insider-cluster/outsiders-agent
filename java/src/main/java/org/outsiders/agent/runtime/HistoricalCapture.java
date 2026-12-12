@@ -22,11 +22,9 @@ import java.util.concurrent.Executors;
 import org.outsiders.agent.edgar.SecClient;
 import org.outsiders.agent.edgar.SecClient.Filing;
 import org.outsiders.agent.rules.Ruleset;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
 @Service
-@Profile("agent")
 class HistoricalCapture {
     static final class CaptureException extends RuntimeException {
         final int status;

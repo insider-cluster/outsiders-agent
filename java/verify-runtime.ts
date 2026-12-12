@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { PostgresDb } from "../src/db-pg.ts";
@@ -257,8 +257,11 @@ async function until<T>(inspect: () => Promise<T | null>, timeout = 25_000): Pro
 }
 
 async function serve(env: NodeJS.ProcessEnv) {
-  const runtime = spawn("java", ["-jar", jar, "serve", "--server.address=127.0.0.1", "--server.port=0",
-    "--logging.level.org.springframework.boot.tomcat.TomcatWebServer=INFO"], { env, stdio: ["ignore", "ignore", "pipe"] });
+  // Keep the developer's .env out of the integration test.
+  const runtime = spawn("java", ["-jar", basename(jar)], {
+    cwd: dirname(jar), env: { ...env, SERVER_ADDRESS: "127.0.0.1", SERVER_PORT: "0", LOG_LEVEL: "INFO" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
   const closed = once(runtime, "close");
   let logs = "";
   runtime.stderr.setEncoding("utf8").on("data", (chunk: string) => { logs += chunk; });

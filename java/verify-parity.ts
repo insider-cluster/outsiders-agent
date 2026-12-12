@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { evaluationWindow } from "../scripts/eval-schedule.ts";
 import { AgentLoop } from "../src/agent/loop.ts";
@@ -33,6 +33,13 @@ const to = "2026-11-23";
 const through = "2027-03-01";
 const java = promisify(execFile);
 const jar = "java/target/outsiders-agent-0.1.0-SNAPSHOT.jar";
+
+// Load test classes alongside the packaged dependencies, outside the server entry point.
+function fixture(args: string[], env = process.env) {
+  return java("java", ["-Dloader.path=test-classes", "-Dloader.main=org.outsiders.parity.ParityFixtures",
+    "-cp", basename(jar), "org.springframework.boot.loader.launch.PropertiesLauncher", ...args],
+  { cwd: dirname(jar), timeout: 45_000, env });
+}
 
 const prices = createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://prices.test");
@@ -102,13 +109,7 @@ try {
       signals.every(({ members }) => !members.some(({ ownerName }) => ownerName === mirror.ownerName))));
     if (now) assert(expected.results.every(({ returns }) => returns.length > 0));
 
-    const { stdout } = await java("java", [
-      "-jar", jar, "compare-rulesets", from, to,
-      ...(returnThrough ? [returnThrough] : []),
-    ], {
-      timeout: 45_000,
-      env: environment,
-    });
+    const { stdout } = await fixture(["comparison", from, to, ...(returnThrough ? [returnThrough] : [])], environment);
     if (now) {
       const run = expected.results[0]!;
       for (const signal of run.signals) {
@@ -154,10 +155,10 @@ try {
   ].map(async (path) => {
     const xml = await readFile(path, "utf8");
     const expected = parseForm4(xml, { accession, filed: from, requireDocument: true });
-    const { stdout } = await java("java", ["-jar", jar, "parse-form4", path, accession, from]);
+    const { stdout } = await fixture(["filing", resolve(path), accession, from]);
     assert.deepEqual(JSON.parse(stdout), expected, path);
   }));
-  await assert.rejects(java("java", ["-jar", jar, "parse-form4", malformed, accession, from]), /Invalid Form 4 document/);
+  await assert.rejects(fixture(["filing", resolve(malformed), accession, from]), /Invalid Form 4 document/);
   console.log("Java and TypeScript Form 4 parsers match on the EDGAR fixtures and wrapped submission.");
 } finally {
   await rm(scratch, { recursive: true });
@@ -168,7 +169,7 @@ await Promise.all([
   "2026-11-26T23:45:00Z", "2026-11-27T20:30:00Z", "2026-11-30T23:25:00Z",
   "2027-06-23T23:20:00Z", "2027-06-24T03:25:00Z",
 ].map(async (date) => {
-  const { stdout } = await java("java", ["-jar", jar, "scheduled-eval", "--window", date]);
+  const { stdout } = await fixture(["window", date]);
   assert.deepEqual(JSON.parse(stdout), evaluationWindow(new Date(date)), date);
 }));
 console.log("Java and TypeScript agree on NYSE evaluation windows across holidays, early closes, and daylight time.");
@@ -210,9 +211,8 @@ async function verifyEdgar(): Promise<void> {
     const expected = await sec.captureDay(new Date(`${day}T00:00:00Z`), 10);
     assert.equal(attempts.length, 2);
     attempts.length = 0;
-    const { stdout } = await java("java", ["-jar", jar, "capture-day", day, "10"], {
-      timeout: 30_000,
-      env: { ...process.env, SEC_ARCHIVES_URL: `${base}/Archives/`, SEC_USER_AGENT: userAgent },
+    const { stdout } = await fixture(["capture", day], {
+      ...process.env, SEC_ARCHIVES_URL: `${base}/Archives/`, SEC_USER_AGENT: userAgent,
     });
     const actual = JSON.parse(stdout);
     assert.equal(attempts.length, 2);
@@ -234,9 +234,10 @@ async function verifyPublicApi(env: NodeJS.ProcessEnv, eventId: string, ticker: 
   const llm = createLlm(config, logger);
   const loop = new AgentLoop({ config, db, bus, connectors, llm, logger, edgar: null });
   const app = createApp({ config, db, bus, connectors, llm, loop, logger });
-  const process = spawn("java", ["-jar", jar, "serve-api", "--server.address=127.0.0.1", "--server.port=0",
-    "--logging.level.org.springframework.boot.tomcat.TomcatWebServer=INFO"],
-  { env, stdio: ["ignore", "ignore", "pipe"] });
+  const process = spawn("java", ["-jar", basename(jar)],
+  { cwd: dirname(jar), env: { ...env, SERVER_ADDRESS: "127.0.0.1", SERVER_PORT: "0", LOG_LEVEL: "INFO",
+    SEC_USER_AGENT: "Outsiders Test test@example.com", SCHEDULER_ENABLED: "false",
+    TELEGRAM_BOT_TOKEN: "", TELEGRAM_GATEWAY_URL: "" }, stdio: ["ignore", "ignore", "pipe"] });
   const closed = once(process, "close");
   let diagnostics = "";
   try {
@@ -255,6 +256,12 @@ async function verifyPublicApi(env: NodeJS.ProcessEnv, eventId: string, ticker: 
         reject(new Error(diagnostics || "Java HTTP server exited"));
       }, reject);
     });
+    // Tomcat starts before Liquibase and the agent's startup runner finish.
+    const deadline = Date.now() + 30_000;
+    while (!(await fetch(`http://127.0.0.1:${port}/healthz`)).ok) {
+      if (Date.now() >= deadline) throw new Error(`Agent did not become ready\n${diagnostics}`);
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
     const paths = [
       "/api/signals", `/api/signals?ticker=${ticker.toLowerCase()}&kind=cluster_usa&limit=1`,
       `/api/signals/${eventId}`, "/api/signals/00000000000000000000000000000000", "/api/signals/invalid",

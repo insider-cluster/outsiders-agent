@@ -144,8 +144,7 @@ it with the scheduler disabled:
 
 ```bash
 sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && PORT=3100 OUTSIDERS_SCHEMA=outsiders_dev SCHEDULER_ENABLED=false \
-  java -jar java/target/outsiders-agent-0.1.0-SNAPSHOT.jar serve \
-  "--spring.config.import=optional:file:.env[.properties]"'
+  java -jar java/target/outsiders-agent-0.1.0-SNAPSHOT.jar'
 ```
 
 Leave the process in the foreground, open a second terminal and verify:
@@ -167,7 +166,7 @@ comma-separated.
 ```bash
 sprite exec -- bash -c 'sprite-env services create outsiders-agent \
   --cmd java \
-  --args "-jar,java/target/outsiders-agent-0.1.0-SNAPSHOT.jar,serve,--spring.config.import=optional:file:.env[.properties]" \
+  --args "-jar,java/target/outsiders-agent-0.1.0-SNAPSHOT.jar" \
   --dir /home/sprite/outsiders-agent \
   --http-port 3000 \
   --no-stream'

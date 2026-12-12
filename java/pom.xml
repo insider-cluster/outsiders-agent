@@ -18,7 +18,7 @@
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-jpa</artifactId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -66,4 +66,41 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <profile>
+            <id>native</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.graalvm.buildtools</groupId>
+                        <artifactId>native-maven-plugin</artifactId>
+                        <extensions>true</extensions>
+                        <executions>
+                            <execution>
+                                <id>build-native</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>compile-no-fork</goal>
+                                </goals>
+                                <configuration>
+                                    <buildArgs>
+                                        <buildArg>-H:ReflectionConfigurationFiles=${project.basedir}/src/main/resources/native-image/reflection-config.json</buildArg>
+                                        <buildArg>-H:IncludeResources=site/.*</buildArg>
+                                        <buildArg>-H:IncludeResources=ui/.*</buildArg>
+                                        <buildArg>-H:IncludeResources=.*\.sql</buildArg>
+                                        <buildArg>-H:IncludeResources=application.*\.properties</buildArg>
+                                        <buildArg>-H:IncludeResources=logback\.xml</buildArg>
+                                        <buildArg>-H:IncludeResources=db/changelog/.*</buildArg>
+                                        <buildArg>-H:IncludeResources=org/springframework/boot/logging/logback/.*\.xml</buildArg>
+                                        <buildArg>-H:IncludeResources=.*\.xsd</buildArg>
+                                        <buildArg>--enable-url-protocols=http,https</buildArg>
+                                    </buildArgs>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

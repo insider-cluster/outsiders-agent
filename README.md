@@ -94,14 +94,15 @@ All requests and automatic retries share `EDGAR_MAX_RPS` and observe SEC
 
 ## Try it in two minutes
 
-Requirements: Java 25, Maven, and PostgreSQL. Set `DATABASE_URL` to a
+Requirements: Java 25, Maven, and PostgreSQL. In `.env` or the environment,
+set `DATABASE_URL` to a
 development database whose role can create schemas, and set `SEC_USER_AGENT`
 to a name and email address. Use `sslmode=disable` only
 for a local server without TLS.
 
 ```bash
 mvn -f java/pom.xml package
-java -jar java/target/outsiders-agent-0.1.0-SNAPSHOT.jar serve
+java -jar java/target/outsiders-agent-0.1.0-SNAPSHOT.jar
 ```
 
 Then check:

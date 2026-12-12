@@ -8,11 +8,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import org.outsiders.agent.rules.DetectionRules;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
 @Service
-@Profile("agent")
 class TelegramDelivery {
     record Outcome(int delivered, int failed) {}
 

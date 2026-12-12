@@ -3,12 +3,10 @@ package org.outsiders.agent.runtime;
 import tools.jackson.databind.JsonNode;
 import java.util.List;
 import java.util.Map;
-import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 @Repository
-@Profile("agent")
 class AdminQueries {
     private static final String SIGNAL_TEXT = """
             concat_ws(' ', p->>'ticker', p->>'issuer_name', p->>'kind', p->>'title', p->>'summary', p->>'explanation',

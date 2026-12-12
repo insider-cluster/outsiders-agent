@@ -11,11 +11,9 @@ import org.outsiders.agent.comparison.ComparisonReturns;
 import org.outsiders.agent.market.YahooMarketData;
 import org.outsiders.agent.market.YahooMarketData.Bar;
 import org.outsiders.agent.rules.Signal;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
 @Service
-@Profile("agent")
 class LiveEvaluation {
     record Outcome(int written, int failed, int missing, int notDue, int notEligible) {}
     private final AgentStore store;

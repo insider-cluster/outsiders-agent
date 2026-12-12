@@ -8,11 +8,9 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.regex.Pattern;
 import org.outsiders.agent.market.YahooMarketData;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 @Component
-@Profile("agent")
 class PriceEnrichment {
     private static final Pattern SYMBOL = Pattern.compile("[A-Za-z0-9^=.\\-]{1,12}");
     private record Entry(Double change, Instant expiry) {}
@@ -68,7 +66,7 @@ class PriceEnrichment {
     private Double fetch(String symbol, Instant now) {
         Double value = null;
         try {
-            var bars = market.dailyBars(symbol, now.minus(Duration.ofDays(45)), now,
+            var bars = market.dailyBars(symbol, now.minus(Duration.ofDays(settings.integer("PRICE_LOOKBACK_DAYS", 45))), now,
                     Duration.ofMillis(settings.integer("PRICE_TIMEOUT_MS", 8000)), false);
             if (bars.size() > 1) {
                 var reference = bars.get(Math.max(0, bars.size() - 1 - 21));
