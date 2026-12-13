@@ -69,7 +69,22 @@ selected range. Analysis can be rerun without contacting EDGAR. Existing
 candidates and signals remain deduplicated. Telegram delivery is opt-in for
 new alerts and the selected ruleset stays pinned across restarts. To compare
 rulesets against the same stored filings without publishing signals, use the
-[read-only comparison command](docs/03-sec-signals.md).
+admin ruleset comparison.
+
+The Java catalog includes **Minimum cluster size** and **Officer or broader
+buying**, plus four single-purchase screens. All four require an acquisition
+with transaction code `P`, no reported 10b5-1 plan, and a filing date on or
+after the trade date. Filing limits are inclusive calendar days.
+
+| Screen | Minimum purchase | File within | Additional requirement |
+|---|---:|---:|---|
+| Discretionary CEO/CFO purchases | $100,000 | 4 days | Reported CEO/CFO, directly held common or ordinary shares |
+| Large CEO/CFO stake increase | $250,000 | 5 days | Reported CEO/CFO, at least 5% increase over positive prior holdings |
+| Fast-filed discretionary purchase | $500,000 | 2 days | Any insider |
+| Skin in the game | $250,000 | 5 days | At least 25% reported stake increase |
+
+Historical rows without ownership details cannot qualify for the direct-share
+screen. Comparing rulesets does not change the active one.
 
 New download jobs save their filing list and results by accession. A job can
 resume after a restart without fetching successful documents again. If a job

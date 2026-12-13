@@ -50,6 +50,28 @@ class RulesController {
     }
 
     private static Map<String, ?> describe(Ruleset rule) {
+        if (rule.singleOnly()) {
+            String condition = switch (rule) {
+                case EXECUTIVE_PURCHASES -> "Reported CEO/CFO buying directly held common or ordinary shares.";
+                case CEO_CFO_LARGE_BUY -> "Reported CEO/CFO increasing a positive prior shareholding by at least 5%.";
+                case SKIN_IN_THE_GAME -> "Reported stake increase of at least 25%.";
+                case FILING_SPEED -> "Any insider.";
+                default -> throw new IllegalStateException(rule.id());
+            };
+            String extra = switch (rule) {
+                case EXECUTIVE_PURCHASES -> " && chief && directCommon";
+                case CEO_CFO_LARGE_BUY -> " && chief && priorShares > 0 && shares / priorShares >= 0.05";
+                case SKIN_IN_THE_GAME -> " && stakeChangePct >= 25";
+                default -> "";
+            };
+            String single = String.format(java.util.Locale.US,
+                    "%s At least $%,d, no 10b5-1 plan, filed within %d calendar days.",
+                    condition, rule.thresholds().bigTrade(), rule.maxLag());
+            return Map.of("id", rule.id(), "label", rule.label(),
+                    "description", Map.of("cluster", "Disabled.", "single", single),
+                    "code", Map.of("cluster", "false", "single", "purchase && acquired && !plan10b5_1 && value >= "
+                            + rule.thresholds().bigTrade() + " && lag >= 0 && lag <= " + rule.maxLag() + extra));
+        }
         boolean breadth = rule == Ruleset.OFFICER_OR_BREADTH;
         return Map.of("id", rule.id(), "label", rule.label(),
                 "description", Map.of("cluster", "At least 3 buyers, each with a purchase of $10,000 or more in 5 days, "

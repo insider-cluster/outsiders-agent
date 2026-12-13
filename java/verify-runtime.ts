@@ -182,14 +182,20 @@ try {
     assert(modelTasks.includes("TRIAGE") && modelTasks.includes("DECISION"));
     assert.equal((await db.listSignals()).length, 2);
     await checkAdmin(first.request);
+    const catalog = await first.request("/api/admin/rules", { headers: admin })
+      .then((r) => r.json() as Promise<{ rulesets: { id: string }[] }>);
+    const ids = catalog.rulesets.map((rule) => rule.id);
+    for (const suffix of ["executive-purchases", "ceo-cfo-large-buy", "filing-speed-signal", "skin-in-the-game"]) {
+      assert(ids.includes(`2026-12-07-${suffix}`));
+    }
     const comparison = await first.request("/api/admin/rules/comparison", {
       method: "POST", headers: { ...admin, ...json, "X-Outsiders-Action": "compare-rulesets" },
       body: JSON.stringify({ from: historicalDay, to: historicalDay,
-        rulesets: ["2026-12-04-min-cluster-size", "2026-12-06-officer-or-breadth"] }),
+        rulesets: ids }),
     });
     assert.equal(comparison.status, 200, await comparison.clone().text());
     const report = await comparison.json() as { results: unknown[]; price_errors: boolean };
-    assert.equal(report.results.length, 2);
+    assert.equal(report.results.length, ids.length);
     assert.equal(report.price_errors, false);
 
     const capture = await first.request("/api/admin/capture", {

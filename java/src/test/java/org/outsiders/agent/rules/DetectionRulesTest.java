@@ -121,6 +121,61 @@ class DetectionRulesTest {
         assertTrue(json.contains("\"total_value\":500000"));
     }
 
+    @Test
+    void executiveRequiresDirectCommonEquityAndRejectsLateOrInvalidDates() {
+        var rule = Ruleset.EXECUTIVE_PURCHASES;
+        var direct = new Purchase.Ownership("D", "", "Class A Common Stock");
+        var buy = buy("Chief Financial Officer", 100_000, 50_000, "2026-12-05", false, direct);
+        var result = evaluate(buy, List.of(first, second, third), rule, Map.of());
+        assertNotNull(result);
+        assertTrue(result.signal().reasonCodes().contains("single_big"));
+        assertTrue(!result.signal().reasonCodes().contains("big_trade"));
+        for (var ownership : List.of(new Purchase.Ownership("I", "", "Common Stock"),
+                new Purchase.Ownership("D", "", "Warrant for common shares"))) {
+            assertNull(evaluate(buy.withOwnership(ownership), List.of(), rule, Map.of()));
+        }
+        for (String filed : List.of("2026-12-06", "2026-11-30", "2026-11-31")) {
+            assertNull(evaluate(buy("CEO", 100_000, 0, filed, false, direct), List.of(), rule, Map.of()));
+        }
+        assertNull(evaluate(buy("COO", 100_000, 0, DATE, false, direct), List.of(), rule, Map.of()));
+    }
+
+    @Test
+    void stakeRulesDistinguishChiefsFromOtherInsidersAndRequirePriorShares() {
+        var chief = Ruleset.CEO_CFO_LARGE_BUY;
+        var stake = Ruleset.SKIN_IN_THE_GAME;
+        var five = buy("CFO", 250_000, 50_000, "2026-12-06", false, null);
+        assertNotNull(evaluate(five, List.of(), chief, Map.of()));
+        assertNull(evaluate(five, List.of(), stake, Map.of()));
+        assertNull(evaluate(buy("CEO", 250_000, 50_001, DATE, false, null), List.of(), chief, Map.of()));
+        var quarter = buy("COO", 250_000, 10_000, DATE, false, null);
+        assertNotNull(evaluate(quarter, List.of(), stake, Map.of()));
+        assertNull(evaluate(quarter, List.of(), chief, Map.of()));
+        for (var rule : List.of(chief, stake)) {
+            assertNull(evaluate(buy("CEO", 250_000, 0, DATE, false, null), List.of(), rule, Map.of()));
+        }
+    }
+
+    @Test
+    void filingSpeedUsesCalendarDaysAndAllNewScreensExcludePlans() {
+        var fast = Ruleset.FILING_SPEED;
+        assertNotNull(evaluate(buy("", 500_000, 0, "2026-12-03", false, null), List.of(), fast, Map.of()));
+        assertNull(evaluate(buy("", 500_000, 0, "2026-12-04", false, null), List.of(), fast, Map.of()));
+        assertNull(evaluate(buy("", 499_999, 0, DATE, false, null), List.of(), fast, Map.of()));
+        var plan = buy("CEO", 500_000, 10_000, DATE, true, new Purchase.Ownership("D", "", "Common Stock"));
+        for (var rule : Ruleset.values()) {
+            if (rule.singleOnly()) assertNull(evaluate(plan, List.of(first, second, third), rule, Map.of()));
+        }
+    }
+
+    private static Purchase buy(String title, double amount, double before, String filed, boolean plan,
+                                Purchase.Ownership ownership) {
+        double shares = amount / 100;
+        return new Purchase("buy", filed, "1234", "Acme", "ACMR", "09", "Buyer", "Officer", title,
+                false, !title.isEmpty(), false, DATE, "P", shares, 100, "A", before + shares, ownership,
+                plan, "US", amount, null);
+    }
+
     private DetectionRules.Decision evaluate(Purchase purchase, List<Purchase> history, Ruleset ruleset,
                                                Map<String, DetectionRules.CorrelationState> states) {
         return rules.evaluate(purchase, history, ruleset, NOW, states, List.of(), null);

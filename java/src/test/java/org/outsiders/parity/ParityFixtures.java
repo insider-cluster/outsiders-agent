@@ -39,7 +39,7 @@ public class ParityFixtures {
         try (var context = new SpringApplicationBuilder(ParityFixtures.class).web(WebApplicationType.NONE)
                 .run("--spring.liquibase.enabled=false")) {
             var result = context.getBean(RulesetComparison.class).compare(
-                    LocalDate.parse(args[1]), LocalDate.parse(args[2]), List.of(Ruleset.values()));
+                    LocalDate.parse(args[1]), LocalDate.parse(args[2]), List.of(Ruleset.MINIMUM_CLUSTER_SIZE, Ruleset.OFFICER_OR_BREADTH));
             return args.length == 3 ? result
                     : context.getBean(ComparisonReturns.class).evaluate(result, LocalDate.parse(args[3]));
         }

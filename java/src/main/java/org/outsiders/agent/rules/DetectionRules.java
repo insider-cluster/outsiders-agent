@@ -45,7 +45,7 @@ public final class DetectionRules {
     public Decision evaluate(Purchase purchase, List<Purchase> history, Ruleset ruleset, Instant now,
                              Map<String, CorrelationState> states, List<Purchase> batchReports, Double change1m) {
         if (!purchase.market().isEmpty() && !"US".equalsIgnoreCase(purchase.market())
-                || purchase.issuerCik().isEmpty()) {
+                || purchase.issuerCik().isEmpty() || !ruleset.eligible(purchase)) {
             return null;
         }
 
@@ -83,10 +83,10 @@ public final class DetectionRules {
                 .map(Purchase::tradeDate).max(String::compareTo).orElse(null);
         boolean first = previous == null || daysSince(previous, endDate) > 365;
         Double stakeChange = stakeChange(purchase);
-        boolean jump = stakeChange != null && stakeChange >= threshold.stakeJumpPct();
+        boolean jump = threshold.stakeJumpPct() > 0 && stakeChange != null && Double.isFinite(stakeChange) && stakeChange >= threshold.stakeJumpPct();
         double value = Double.isFinite(purchase.value()) ? purchase.value() : purchase.shares() * purchase.price();
         boolean big = value >= threshold.bigTrade();
-        if (!cluster && !(threshold.singleBigEnabled() && ruleset.qualifySingle(big, top, first, jump))) {
+        if (!cluster && !(threshold.singleBigEnabled() && ruleset.qualifySingle(purchase, big, top, first, jump))) {
             return null;
         }
 
@@ -113,7 +113,7 @@ public final class DetectionRules {
         if (jump) {
             reason(reasons, codes, "personal stake increased +" + fixed(stakeChange, 1) + "%", "stake_jump");
         }
-        if (big) {
+        if (value >= 1_000_000) {
             reason(reasons, codes, "purchase above $1 million", "big_trade");
         }
         if (top) {
