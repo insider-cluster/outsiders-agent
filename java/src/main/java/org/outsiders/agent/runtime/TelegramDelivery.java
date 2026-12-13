@@ -66,16 +66,17 @@ class TelegramDelivery {
     }
 
     private boolean deliver(AgentStore.Claim claim) throws IOException, InterruptedException {
-        String chat = settings.get("TELEGRAM_CHAT_ID", "");
-        String gateway = settings.get("TELEGRAM_GATEWAY_URL", "").replaceFirst("/+$", "");
-        String token = settings.get("TELEGRAM_BOT_TOKEN", "");
-        if (!claim.send() || chat.isEmpty() || gateway.isEmpty() && token.isEmpty()) {
+        var telegram = settings.telegram();
+        String chat = telegram.chatId();
+        String gateway = telegram.gatewayUrl().replaceFirst("/+$", "");
+        String token = telegram.botToken();
+        if (!claim.send() || !telegram.enabled()) {
             store.recordChunk(claim.eventId(), 0, "skipped", null, claim.send()
                     ? "TELEGRAM_CHAT_ID and TELEGRAM_BOT_TOKEN or TELEGRAM_GATEWAY_URL are not set"
                     : "Historical analysis: Telegram delivery disabled");
             return false;
         }
-        String base = gateway.isEmpty() ? "https://api.telegram.org/bot" + token : gateway;
+        String base = gateway.isEmpty() ? telegram.apiBaseUrl().replaceFirst("/+$", "") + "/bot" + token : gateway;
         String endpoint = base.endsWith("/sendMessage") ? base : base + "/sendMessage";
         var sent = new HashSet<>(store.sentChunks(claim.eventId()));
         var chunks = claim.chunks() == null ? formatChunks(claim.payload()) : claim.chunks();

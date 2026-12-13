@@ -53,13 +53,13 @@ class CandidatePipeline {
                 store.scoreCandidate(candidate.id(), score);
             }
         }
-        List<AgentStore.Candidate> candidates = store.candidates(day, settings.integer("AGENT_TRIAGE_MAX_CANDIDATES", 20));
+        List<AgentStore.Candidate> candidates = store.candidates(day, settings.agent().triageMaxCandidates());
         if (candidates.isEmpty()) {
             return new Outcome(0, 0, List.of());
         }
-        boolean enabled = settings.flag("AGENT_ENABLED", true);
-        int top = settings.integer("AGENT_TRIAGE_TOP_K", 5);
-        int minimum = settings.integer("AGENT_MIN_SCORE", 45);
+        boolean enabled = settings.agent().enabled();
+        int top = settings.agent().triageTopK();
+        int minimum = settings.agent().minScore();
         var selected = new LinkedHashMap<String, Selection>();
         var rejected = new HashMap<String, String>();
         var byId = new LinkedHashMap<String, AgentStore.Candidate>();
@@ -184,8 +184,8 @@ class CandidatePipeline {
         int score = candidate.weightedScore();
         var data = compact(candidate);
         data.set("news", news);
-        int alertConfidence = settings.integer("AGENT_ALERT_MIN_CONFIDENCE", 65);
-        int watchlistConfidence = settings.integer("AGENT_WATCHLIST_MIN_CONFIDENCE", 40);
+        int alertConfidence = settings.agent().alertMinConfidence();
+        int watchlistConfidence = settings.agent().watchlistMinConfidence();
         data.put("alert_min_confidence", alertConfidence).put("watchlist_min_confidence", watchlistConfidence);
         var answer = research.structured("""
                 [TASK:DECISION] Decide whether an insider-buying event merits an alert, a watchlist entry, or silence.

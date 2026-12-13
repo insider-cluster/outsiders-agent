@@ -1,5 +1,7 @@
 package org.outsiders.agent.runtime;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.validation.constraints.NotNull;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -35,7 +37,7 @@ class HistoricalCapture {
             this.code = code;
         }
     }
-    private record Plan(int indexRows, int form4Filings, long indexMs, List<Filing> filings) {}
+    record Plan(int indexRows, int form4Filings, long indexMs, List<Filing> filings) {}
     private static final String STATE = "capture:current";
     private final AgentSettings settings;
     private final AgentStore store;
@@ -61,7 +63,7 @@ class HistoricalCapture {
         this.telegram = telegram;
         this.processor = processor;
         this.json = json;
-        downloadSlots = new Semaphore(Math.max(1, settings.integer("EDGAR_DOWNLOAD_CONCURRENCY", 6)), true);
+        downloadSlots = new Semaphore(settings.edgar().downloadConcurrency(), true);
         snapshot = idle();
     }
 
@@ -111,19 +113,23 @@ class HistoricalCapture {
         restored = true;
     }
 
-    synchronized ObjectNode start(JsonNode input) {
+    record Request(String mode, @NotNull LocalDate from, @NotNull LocalDate to,
+                   @JsonProperty("max_documents_per_day") Integer maxDocumentsPerDay,
+                   Boolean deliver, Boolean force) {}
+
+    synchronized ObjectNode start(Request input) {
         restore();
         if ("running".equals(snapshot.path("state").asText())) {
             throw new CaptureException(409, "capture_running", "A capture is already running.");
         }
-        String mode = input.path("mode").asText("replay");
+        String mode = input.mode() == null ? "replay" : input.mode();
         if (!Set.of("download", "analysis", "replay").contains(mode)) {
             throw new CaptureException(400, "invalid_mode", "Choose a supported historical operation.");
         }
-        LocalDate from = date(input.path("from").asText());
-        LocalDate to = date(input.path("to").asText());
+        LocalDate from = input.from();
+        LocalDate to = input.to();
         long count = ChronoUnit.DAYS.between(from, to) + 1;
-        int max = settings.integer("ADMIN_CAPTURE_MAX_DAYS", 92);
+        int max = settings.admin().maxDays();
         if (count < 1) {
             throw new CaptureException(400, "invalid_range", "The start date must be before the end date.");
         }
@@ -133,14 +139,13 @@ class HistoricalCapture {
         if (count > max) {
             throw new CaptureException(400, "range_too_long", "The range exceeds the maximum of " + max + " days.");
         }
-        int limit = input.path("max_documents_per_day").asInt(settings.integer("ADMIN_CAPTURE_DEFAULT_DOCUMENTS_PER_DAY", 200));
-        if (limit < 1 || limit > settings.integer("ADMIN_CAPTURE_MAX_DOCUMENTS_PER_DAY", 10_000)) {
+        int limit = input.maxDocumentsPerDay() == null ? settings.admin().defaultDocumentsPerDay() : input.maxDocumentsPerDay();
+        if (limit < 1 || limit > settings.admin().maxDocumentsPerDay()) {
             throw new CaptureException(400, "invalid_document_limit", "Invalid maximum number of documents.");
         }
         var request = json.createObjectNode().put("mode", mode).put("from", from.toString()).put("to", to.toString())
-                .put("maxDocumentsPerDay", limit).put("deliver", !"download".equals(mode) && input.path("deliver").isBoolean()
-                        && input.path("deliver").asBoolean()).put("force", "replay".equals(mode) && input.path("force").isBoolean()
-                        && input.path("force").asBoolean());
+                .put("maxDocumentsPerDay", limit).put("deliver", !"download".equals(mode) && Boolean.TRUE.equals(input.deliver()))
+                .put("force", "replay".equals(mode) && Boolean.TRUE.equals(input.force()));
         if ("download".equals(mode)) {
             request.put("downloadId", UUID.randomUUID().toString());
         } else {
@@ -364,7 +369,7 @@ class HistoricalCapture {
         long downloadStart = System.nanoTime();
         downloadProgress(day, plan.filings().size(), outcomes.values());
         if (!tasks.isEmpty()) {
-            int concurrency = Math.max(1, Math.min(tasks.size(), settings.integer("EDGAR_DOWNLOAD_CONCURRENCY", 6)));
+            int concurrency = Math.max(1, Math.min(tasks.size(), settings.edgar().downloadConcurrency()));
             try (var pool = Executors.newFixedThreadPool(concurrency, Thread.ofVirtual().factory())) {
                 var collection = new java.util.concurrent.ExecutorCompletionService<FilingProcessor.DocumentOutcome>(pool);
                 var submitted = tasks.stream().map(collection::submit).toList();

@@ -41,9 +41,9 @@ class AgentWorkflow {
         this.pipeline = pipeline;
         this.telegram = telegram;
         this.feedback = feedback;
-        concurrency = Math.max(1, Math.min(10, settings.integer("EDGAR_CONCURRENCY", 4)));
-        this.sec = new SecClient(settings.get("SEC_ARCHIVES_URL", "https://www.sec.gov/Archives/"),
-                settings.get("SEC_USER_AGENT", ""), settings.integer("EDGAR_MAX_RPS", 8), concurrency);
+        var edgar = settings.edgar();
+        concurrency = Math.min(10, edgar.concurrency());
+        this.sec = new SecClient(edgar.archivesUrl(), edgar.userAgent(), edgar.maxRps(), concurrency);
     }
 
     record Summary(boolean skipped, int purchases, int newCandidates, int newSignals, int duplicates, int delivered,
@@ -58,7 +58,7 @@ class AgentWorkflow {
                 // Fall back to the configured baseline for a retired ruleset.
             }
         }
-        return Ruleset.byId(settings.get("ACTIVE_RULESET", Ruleset.MINIMUM_CLUSTER_SIZE.id()));
+        return Ruleset.byId(settings.activeRuleset());
     }
 
     Summary poll() throws InterruptedException, IOException {
@@ -66,7 +66,7 @@ class AgentWorkflow {
         var before = pipeline.drain("");
         var recovery = telegram.drain(10);
         discover(errors);
-        var pending = store.pendingFilings(settings.integer("EDGAR_MAX_DOCUMENTS_PER_POLL", 100));
+        var pending = store.pendingFilings(settings.edgar().maxDocumentsPerPoll());
         var ready = download(pending, errors);
         var reports = ready.stream().flatMap(item -> item.purchases().stream()).filter(item -> item.ownership() != null).toList();
         var ruleset = ruleset();
@@ -92,16 +92,16 @@ class AgentWorkflow {
         var after = pipeline.drain("");
         var delivery = telegram.drain(10);
         int evaluated = 0;
-        int applied = (Integer) feedback.apply(settings.integer("AGENT_FEEDBACK_HORIZON", 20)).get("applied");
+        int applied = (Integer) feedback.apply(settings.agent().feedbackHorizon()).get("applied");
         return new Summary(false, purchases, newCandidates, before.signals() + after.signals(), duplicates,
                 recovery.delivered() + delivery.delivered(), recovery.failed() + delivery.failed(), evaluated,
                 before.triaged() + after.triaged(), applied, errors);
     }
 
     private void discover(List<String> errors) throws InterruptedException {
-        String atomUrl = settings.get("SEC_ATOM_URL", "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&output=atom&count=100");
+        String atomUrl = settings.edgar().atomUrl();
         try {
-            store.queue(sec.discoverLatest(atomUrl, settings.integer("EDGAR_MAX_PAGES", 10)));
+            store.queue(sec.discoverLatest(atomUrl, settings.edgar().maxPages()));
         } catch (IOException | RuntimeException error) {
             errors.add("sec_feed_discovery_failed");
         }

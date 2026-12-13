@@ -21,12 +21,20 @@ import java.util.UUID;
 import org.outsiders.agent.edgar.SecClient.Filing;
 import org.outsiders.agent.rules.DetectionRules;
 import org.outsiders.agent.rules.Purchase;
+import org.outsiders.agent.rules.Signal;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
+@RegisterReflectionForBinding({
+        AgentStore.Correlation.class, AgentStore.Weight.class,
+        HistoricalCapture.Plan.class, FilingProcessor.DocumentOutcome.class, Research.News.class,
+        SignalMemory.Similar.class, Signal.class, Purchase.class,
+        tools.jackson.databind.PropertyNamingStrategies.SnakeCaseStrategy.class
+})
 public class AgentStore {
     record PendingFiling(Filing filing, List<Purchase> purchases) {}
     record Correlation(String key, String issuerKey, int lastCount, double lastTotal, String lastEventId, String expiresAt) {}

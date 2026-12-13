@@ -9,10 +9,12 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 @Repository
+@RegisterReflectionForBinding({PublicQueries.Decision.class, PublicQueries.Weight.class})
 class PublicQueries {
     private static final String SIGNALS = """
             SELECT s.payload, s.status,

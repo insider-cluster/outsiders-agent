@@ -1,6 +1,7 @@
 package org.outsiders.agent.runtime;
 
-import jakarta.annotation.PreDestroy;
+import java.time.Duration;
+import java.time.Instant;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -11,9 +12,8 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
+import org.springframework.scheduling.TaskScheduler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -22,46 +22,36 @@ import org.springframework.stereotype.Component;
 class SpriteTasks {
     private static final Logger LOGGER = LoggerFactory.getLogger(SpriteTasks.class);
     private final Path socket;
-    private final java.util.concurrent.ScheduledExecutorService clocks =
-            Executors.newScheduledThreadPool(2, Thread.ofPlatform().daemon().name("outsiders-sprite", 0).factory());
+    private final TaskScheduler clocks;
 
-    SpriteTasks(AgentSettings settings) {
-        this.socket = Path.of(settings.get("SPRITE_TASK_SOCKET", "/.sprite/api.sock"));
+    SpriteTasks(AgentSettings settings, TaskScheduler clocks) {
+        this.socket = Path.of(settings.jobs().taskSocket());
+        this.clocks = clocks;
     }
 
     boolean available() {
         return Files.exists(socket);
     }
 
-    Hold acquire(String name, String expire) throws IOException {
+    Hold acquire(String name, Duration lifetime) throws IOException {
         if (!available()) {
-            return new Hold(name, null, null);
+            return new Hold(name);
         }
+        String expire = lifetime.toMinutes() + "m";
         String body = "{\"expire\":\"" + expire + "\"}";
         String create = "{\"name\":\"" + name + "\",\"expire\":\"" + expire + "\"}";
         check(createOrRefresh(name, body, create, true));
-        var tick = clocks.scheduleWithFixedDelay(() -> {
+        var hold = new Hold(name);
+        hold.expiresAt = Instant.now().plus(lifetime);
+        hold.tick = clocks.scheduleWithFixedDelay(() -> {
             try {
                 check(createOrRefresh(name, body, create, false));
+                hold.expiresAt = Instant.now().plus(lifetime);
             } catch (IOException failure) {
                 LOGGER.warn("Could not refresh Sprite task {}", name);
             }
-        }, 60, 60, TimeUnit.SECONDS);
-        return new Hold(name, tick, java.time.Instant.now().plus(parseExpiry(expire)));
-    }
-
-    private static java.time.Duration parseExpiry(String expire) {
-        try {
-            if (expire.endsWith("m")) {
-                return java.time.Duration.ofMinutes(Long.parseLong(expire.substring(0, expire.length() - 1)));
-            }
-            if (expire.endsWith("s")) {
-                return java.time.Duration.ofSeconds(Long.parseLong(expire.substring(0, expire.length() - 1)));
-            }
-        } catch (NumberFormatException ignored) {
-            // Fall through to the default lease length.
-        }
-        return java.time.Duration.ofMinutes(5);
+        }, Instant.now().plusSeconds(60), Duration.ofMinutes(1));
+        return hold;
     }
 
     private int createOrRefresh(String name, String body, String create, boolean start) throws IOException {
@@ -75,13 +65,11 @@ class SpriteTasks {
 
     final class Hold implements AutoCloseable {
         private final String name;
-        private final ScheduledFuture<?> tick;
-        private final java.time.Instant expiresAt;
+        private ScheduledFuture<?> tick;
+        private volatile Instant expiresAt;
 
-        Hold(String name, ScheduledFuture<?> tick, java.time.Instant expiresAt) {
+        Hold(String name) {
             this.name = name;
-            this.tick = tick;
-            this.expiresAt = expiresAt;
         }
 
         boolean active() {
@@ -113,7 +101,7 @@ class SpriteTasks {
                 } catch (IOException ignored) {
                     // Closing aborts a blocked management request.
                 }
-            }, 5, TimeUnit.SECONDS);
+            }, Instant.now().plusSeconds(5));
             try {
                 connection.connect(UnixDomainSocketAddress.of(socket));
                 var bytes = StandardCharsets.UTF_8.encode(method + " " + path + " HTTP/1.1\r\nHost: sprite\r\nConnection: close\r\n"
@@ -140,8 +128,4 @@ class SpriteTasks {
         }
     }
 
-    @PreDestroy
-    void stop() {
-        clocks.shutdownNow();
-    }
 }

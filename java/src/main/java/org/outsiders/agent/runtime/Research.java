@@ -31,7 +31,7 @@ class Research {
     }
 
     String modelName() {
-        return settings.get("LLM_MODEL", "gpt-4.1-mini");
+        return settings.llm().model();
     }
 
     JsonNode structured(String instructions, Object facts, int tokens) throws InterruptedException {
@@ -54,22 +54,21 @@ class Research {
     }
 
     String complete(String instructions, Object facts, int tokens) throws InterruptedException {
-        String base = settings.get("LLM_BASE_URL", "");
-        String provider = settings.get("LLM_PROVIDER", "openai");
+        var llm = settings.llm();
+        if (!llm.enabled()) return null;
+        String base = llm.baseUrl();
+        String provider = llm.provider();
         if (base.isEmpty() && "ollama".equals(provider)) {
-            String gateway = gateway("ollama", "OLLAMA_CONNECTION_ID");
+            String gateway = gateway("ollama", llm.ollamaConnectionId());
             base = gateway.isEmpty() ? "" : gateway + "/v1";
-        }
-        if (base.isEmpty() || "disabled".equals(provider)) {
-            return null;
         }
         try {
             var headers = new HashMap<String, String>();
-            String key = settings.get("LLM_API_KEY", "");
+            String key = llm.apiKey();
             if (!key.isEmpty()) {
                 headers.put("Authorization", "Bearer " + key);
             }
-            String session = settings.get("LLM_SESSION_ID", "");
+            String session = llm.sessionId();
             if (!session.isEmpty()) {
                 headers.put("x-opencode-session", session);
             }
@@ -78,7 +77,7 @@ class Research {
             body.put("max_tokens", tokens);
             body.put("messages", List.of(Map.of("role", "system", "content", instructions),
                     Map.of("role", "user", "content", json.writeValueAsString(facts))));
-            String effort = settings.get("LLM_REASONING_EFFORT", "");
+            String effort = llm.reasoningEffort();
             if (List.of("minimal", "low", "medium", "high").contains(effort)) {
                 body.put("reasoning_effort", effort);
             }
@@ -150,8 +149,8 @@ class Research {
     }
 
     private List<News> search(List<String> queries) throws InterruptedException {
-        String gateway = gateway("exa", "EXA_CONNECTION_ID");
-        String key = settings.get("EXA_API_KEY", "");
+        String gateway = gateway("exa", settings.connectors().exaConnectionId());
+        String key = settings.connectors().exaApiKey();
         if (gateway.isEmpty() && key.isEmpty()) {
             return List.of();
         }
@@ -177,9 +176,8 @@ class Research {
         return List.copyOf(result.values());
     }
 
-    private String gateway(String service, String key) {
-        String id = settings.get(key, "");
-        String root = settings.get("SPRITES_GATEWAY_URL", "https://api.sprites.dev/v1/gateway").replaceFirst("/+$", "");
+    private String gateway(String service, String id) {
+        String root = settings.connectors().gatewayUrl().replaceFirst("/+$", "");
         return id.isEmpty() ? "" : root + "/" + service + "/" + id;
     }
 

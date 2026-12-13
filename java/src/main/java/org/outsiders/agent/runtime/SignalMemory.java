@@ -23,16 +23,16 @@ class SignalMemory {
 
     SignalMemory(AgentSettings settings, AgentHttp http) {
         this.http = http;
-        String key = settings.get("PINECONE_API_KEY", "");
-        String host = settings.get("PINECONE_HOST", "");
-        String connection = settings.get("PINECONE_CONNECTION_ID", "");
-        String index = settings.get("PINECONE_INDEX", "");
+        String key = settings.connectors().pineconeApiKey();
+        String host = settings.connectors().pineconeHost();
+        String connection = settings.connectors().pineconeConnectionId();
+        String index = settings.connectors().pineconeIndex();
         if (!key.isEmpty() && !host.isEmpty()) {
             endpoint = "https://" + host.replaceFirst("^https?://", "").replaceFirst("/+$", "");
             headers = Map.of("Api-Key", key);
         } else {
             endpoint = connection.isEmpty() || index.isEmpty() ? ""
-                    : settings.get("SPRITES_GATEWAY_URL", "https://api.sprites.dev/v1/gateway").replaceFirst("/+$", "")
+                    : settings.connectors().gatewayUrl().replaceFirst("/+$", "")
                     + "/pinecone/" + encode(connection) + "/indexes/" + encode(index);
             headers = Map.of();
         }

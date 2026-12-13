@@ -1,184 +1,189 @@
 package org.outsiders.agent.runtime;
 
-import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.node.ObjectNode;
-import jakarta.annotation.PreDestroy;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.annotation.PostConstruct;
+import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.ApplicationArguments;
-import org.springframework.boot.ApplicationRunner;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
-public class AgentJobs implements ApplicationRunner {
+@DependsOnDatabaseInitialization
+@RegisterReflectionForBinding({AgentJobs.State.class, AgentJobs.Submission.class, AgentJobs.EvaluationStatus.class})
+class AgentJobs {
     private static final Logger LOGGER = LoggerFactory.getLogger(AgentJobs.class);
     private static final String STATUS = "agent:last_job_status";
     private static final String SESSION = "last_scheduled_eval_session";
     private final AgentStore store;
-    private final AgentSchema schema;
     private final AgentWorkflow workflow;
     private final LiveEvaluation evaluations;
-    private final AgentSettings settings;
-    private final ObjectMapper json;
+    private final AgentSettings.Jobs settings;
     private final SpriteTasks tasks;
-    private final java.util.concurrent.ExecutorService worker =
-            Executors.newSingleThreadExecutor(Thread.ofVirtual().name("outsiders-job").factory());
-    private final java.util.concurrent.ScheduledExecutorService timer =
-            Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("outsiders-scheduler").factory());
-
-    private ObjectNode snapshot;
-    private ObjectNode evaluation;
-    private volatile boolean ready;
+    private final TaskExecutor worker;
+    private final Map<String, String> pollTimes = new HashMap<>();
+    private String running, lastRunAt, lastKind, lastReason, lastError, lastRunId;
+    private AgentWorkflow.Summary lastSummary;
+    private Integer lastEvaluated;
+    private Evaluation evaluation;
     private volatile SpriteTasks.Hold captureHold;
     private boolean stopping;
     private int polls;
 
-    AgentJobs(AgentStore store, AgentSchema schema, AgentWorkflow workflow, LiveEvaluation evaluations,
-              AgentSettings settings, ObjectMapper json, SpriteTasks tasks) {
+    record Snapshot(String running, @JsonProperty("last_run_at") String lastRunAt,
+                    @JsonProperty("last_kind") String lastKind, @JsonProperty("last_reason") String lastReason,
+                    @JsonProperty("last_summary") AgentWorkflow.Summary lastSummary,
+                    @JsonProperty("last_evaluated") Integer lastEvaluated, @JsonProperty("last_error") String lastError,
+                    @JsonProperty("last_run_id") String lastRunId,
+                    @JsonProperty("last_poll_at_by_reason") Map<String, String> pollTimes) {}
+    record Evaluation(@JsonProperty("run_id") String runId, String reason, @JsonProperty("started_at") String startedAt,
+                      @JsonProperty("finished_at") String finishedAt, Integer evaluated, String error,
+                      LiveEvaluation.Outcome outcome) {}
+    record EvaluationStatus(String running, @JsonProperty("last_run") Evaluation lastRun) {}
+    record State(int version, Snapshot snapshot, Evaluation evaluation) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record Submission(boolean accepted, String reason, @JsonProperty("run_id") String runId,
+                      @JsonProperty("task_available") Boolean taskAvailable) {
+        static Submission rejected(String reason) { return new Submission(false, reason, null, null); }
+    }
+
+    AgentJobs(AgentStore store, AgentWorkflow workflow, LiveEvaluation evaluations, AgentSettings settings,
+              SpriteTasks tasks, @Qualifier("agentWorker") TaskExecutor worker) {
         this.store = store;
-        this.schema = schema;
         this.workflow = workflow;
         this.evaluations = evaluations;
-        this.settings = settings;
-        this.json = json;
+        this.settings = settings.jobs();
         this.tasks = tasks;
-        this.snapshot = json.createObjectNode().putNull("running").putNull("last_run_at").putNull("last_kind")
-                .putNull("last_reason").putNull("last_summary").putNull("last_evaluated").putNull("last_error").putNull("last_run_id");
-        this.snapshot.putObject("last_poll_at_by_reason").putNull("external").putNull("internal").putNull("telegram");
+        this.worker = worker;
     }
 
-    @Override
-    public void run(ApplicationArguments arguments) throws Exception {
-        schema.migrate();
-        String previous = store.state(STATUS);
-        if (previous != null) {
-            try {
-                var saved = store.tree(previous);
-                if (saved.path("version").asInt() == 1 && saved.path("snapshot").isObject()) {
-                    snapshot.setAll((ObjectNode) saved.path("snapshot"));
-                    if (saved.path("evaluation").isObject()) {
-                        evaluation = (ObjectNode) saved.path("evaluation");
-                    }
-                    if (!snapshot.path("running").isNull()) {
-                        if ("eval".equals(snapshot.path("running").asText()) && evaluation != null) {
-                            evaluation.put("error", "job_interrupted");
-                        }
-                        snapshot.putNull("running").put("last_error", "job_interrupted");
-                        persist();
-                    }
-                }
-            } catch (IllegalArgumentException invalidLegacyState) {
-                LOGGER.warn("Ignoring invalid persisted job status");
+    @PostConstruct
+    void restore() {
+        pollTimes.put("external", null);
+        pollTimes.put("internal", null);
+        pollTimes.put("telegram", null);
+        State saved;
+        try {
+            saved = store.decode(store.state(STATUS), State.class);
+        } catch (IllegalArgumentException invalid) {
+            LOGGER.warn("Ignoring invalid persisted job status");
+            return;
+        }
+        if (saved == null || saved.version() != 1 || saved.snapshot() == null) return;
+        Snapshot previous = saved.snapshot();
+        if (previous.pollTimes() != null) pollTimes.putAll(previous.pollTimes());
+        lastRunId = previous.lastRunId();
+        lastRunAt = previous.lastRunAt();
+        lastKind = previous.lastKind();
+        lastReason = previous.lastReason();
+        lastEvaluated = previous.lastEvaluated();
+        lastSummary = previous.lastSummary();
+        lastError = previous.lastError();
+        evaluation = saved.evaluation();
+        if (previous.running() != null) {
+            lastError = "job_interrupted";
+            if ("eval".equals(previous.running()) && evaluation != null) {
+                evaluation = new Evaluation(evaluation.runId(), evaluation.reason(), evaluation.startedAt(),
+                        AgentSettings.now(), evaluation.evaluated(), lastError, evaluation.outcome());
             }
-        }
-        synchronized (this) {
-            ready = true;
-        }
-        if (settings.flag("SCHEDULER_ENABLED", true)) {
-            timer.scheduleWithFixedDelay(() -> {
-                try {
-                    submit("poll", "internal", null);
-                } catch (RuntimeException error) {
-                    LOGGER.warn("Could not schedule SEC poll", error);
-                }
-            }, 0, settings.integer("POLL_INTERVAL_SECONDS", 120), TimeUnit.SECONDS);
+            persist();
         }
     }
 
-    public boolean ready() {
-        return ready;
+    @Scheduled(fixedDelayString = "${outsiders.jobs.interval-seconds}", timeUnit = TimeUnit.SECONDS)
+    void poll() {
+        if (settings.schedulerEnabled()) submit("poll", "internal", null);
     }
 
-    synchronized int polls() {
-        return polls;
+    synchronized int polls() { return polls; }
+
+    synchronized Snapshot snapshot() {
+        return new Snapshot(running, lastRunAt, lastKind, lastReason, lastSummary, lastEvaluated, lastError,
+                lastRunId, new HashMap<>(pollTimes));
     }
 
-    public synchronized ObjectNode snapshot() {
-        return snapshot.deepCopy();
-    }
+    synchronized EvaluationStatus evaluation() { return new EvaluationStatus(running, evaluation); }
 
-    public synchronized ObjectNode evaluation() {
-        var result = json.createObjectNode().set("running", snapshot.path("running"));
-        ((ObjectNode) result).set("last_run", evaluation == null ? json.nullNode() : evaluation.deepCopy());
-        return (ObjectNode) result;
-    }
-
-    public synchronized Map<String, ?> submit(String kind, String reason, String session) {
-        if (!ready || stopping) {
-            return Map.of("accepted", false, "reason", stopping ? "shutting_down" : "starting_up");
-        }
-        if (!snapshot.path("running").isNull()) {
-            return Map.of("accepted", false, "reason", "already_running:" + snapshot.path("running").asText());
-        }
-        if (session != null && session.equals(store.state(SESSION))) {
-            return Map.of("accepted", false, "reason", "already_evaluated");
-        }
+    synchronized Submission submit(String kind, String reason, String session) {
+        if (stopping) return Submission.rejected("shutting_down");
+        if (running != null) return Submission.rejected("already_running:" + running);
+        if (session != null && session.equals(store.state(SESSION))) return Submission.rejected("already_evaluated");
+        boolean eval = "eval".equals(kind);
         SpriteTasks.Hold hold;
         try {
-            hold = tasks.acquire("eval".equals(kind) ? "outsiders-agent-eval" : "outsiders-agent-job", "5m");
-        } catch (java.io.IOException unavailable) {
-            return Map.of("accepted", false, "reason", "sprite_task_unavailable", "task_available", true);
+            hold = tasks.acquire(eval ? "outsiders-agent-eval" : "outsiders-agent-job", Duration.ofMinutes(5));
+        } catch (IOException unavailable) {
+            return new Submission(false, "sprite_task_unavailable", null, true);
         }
-        String run = UUID.randomUUID().toString();
-        String now = AgentSettings.now();
-        snapshot.put("running", kind).put("last_kind", kind).put("last_reason", reason).put("last_run_id", run)
-                .put("last_run_at", now).putNull("last_error");
-        if ("poll".equals(kind)) {
-            ((ObjectNode) snapshot.path("last_poll_at_by_reason")).put(reason, now);
-            if ("internal".equals(reason)) {
-                polls++;
-            }
-        }
-        if ("eval".equals(kind)) {
-            evaluation = json.createObjectNode().put("run_id", run).put("reason", reason).put("started_at", now)
-                    .putNull("finished_at").putNull("evaluated").putNull("error");
+        running = lastKind = kind;
+        lastReason = reason;
+        lastRunId = UUID.randomUUID().toString();
+        lastRunAt = AgentSettings.now();
+        lastError = null;
+        if (eval) {
+            evaluation = new Evaluation(lastRunId, reason, lastRunAt, null, null, null, null);
+        } else {
+            pollTimes.put(reason, lastRunAt);
+            if ("internal".equals(reason)) polls++;
         }
         persist();
-        worker.submit(() -> execute(kind, reason, session, hold));
-        return Map.of("accepted", true, "run_id", run, "reason", "started", "task_available", hold.active());
+        try {
+            worker.execute(() -> execute(eval, session, hold));
+        } catch (TaskRejectedException shutdown) {
+            hold.close();
+            running = null;
+            lastError = "shutting_down";
+            persist();
+            return Submission.rejected(lastError);
+        }
+        return new Submission(true, "started", lastRunId, hold.active());
     }
 
-    private void execute(String kind, String reason, String session, SpriteTasks.Hold hold) {
+    private void execute(boolean eval, String session, SpriteTasks.Hold hold) {
         String error = null;
-        try {
-            if ("poll".equals(kind)) {
-                var summary = workflow.poll();
-                synchronized (this) {
-                    snapshot.set("last_summary", json.valueToTree(summary));
-                }
-                if (!summary.errors().isEmpty()) {
-                    error = "poll_partially_failed";
-                }
+        AgentWorkflow.Summary summary = null;
+        LiveEvaluation.Outcome outcome = null;
+        try (hold) {
+            if (eval) {
+                outcome = evaluations.evaluate(settings.evalBatchSize());
+                if (outcome.failed() > 0) error = "evaluation_partially_failed";
+                else if (session != null) store.writeState(SESSION, session);
             } else {
-                var outcome = evaluations.evaluate(settings.integer("EVAL_BATCH_SIZE", 50));
-                synchronized (this) {
-                    snapshot.put("last_evaluated", outcome.written());
-                    evaluation.put("evaluated", outcome.written()).set("outcome", json.valueToTree(outcome));
-                }
-                if (outcome.failed() > 0) {
-                    error = "evaluation_partially_failed";
-                } else if (session != null) {
-                    store.writeState(SESSION, session);
-                }
+                summary = workflow.poll();
+                if (!summary.errors().isEmpty()) error = "poll_partially_failed";
             }
         } catch (InterruptedException interrupted) {
             error = "job_interrupted";
         } catch (Exception failure) {
-            error = kind + "_failed";
-            LOGGER.warn("Agent job failed: {}", kind, failure);
+            error = eval ? "eval_failed" : "poll_failed";
+            LOGGER.warn("Agent job failed", failure);
         } finally {
-            hold.close();
             synchronized (this) {
-                String finished = AgentSettings.now();
-                snapshot.putNull("running").put("last_run_at", finished).put("last_error", error);
-                if ("poll".equals(kind)) {
-                    ((ObjectNode) snapshot.path("last_poll_at_by_reason")).put(reason, finished);
+                running = null;
+                lastError = error;
+                lastRunAt = AgentSettings.now();
+                if (eval) {
+                    if (outcome != null) lastEvaluated = outcome.written();
+                    evaluation = new Evaluation(lastRunId, lastReason, evaluation.startedAt(), lastRunAt,
+                            outcome == null ? null : outcome.written(), error, outcome);
                 } else {
-                    evaluation.put("finished_at", finished).put("error", error);
+                    if (summary != null) lastSummary = summary;
+                    pollTimes.put(lastReason, lastRunAt);
                 }
                 persist();
             }
@@ -187,70 +192,54 @@ public class AgentJobs implements ApplicationRunner {
 
     private void persist() {
         try {
-            var state = json.createObjectNode().put("version", 1);
-            state.set("snapshot", snapshot);
-            state.set("evaluation", evaluation == null ? json.nullNode() : evaluation);
-            store.writeState(STATUS, store.encode(state));
+            store.writeState(STATUS, store.encode(new State(1, snapshot(), evaluation)));
         } catch (RuntimeException error) {
-            LOGGER.warn("Could not persist agent job status");
+            LOGGER.warn("Could not persist agent job status", error);
         }
     }
 
-    boolean taskSocketAvailable() {
-        return tasks.available();
-    }
-
+    boolean taskSocketAvailable() { return tasks.available(); }
     boolean captureTaskActive() {
         var hold = captureHold;
         return hold != null && hold.active();
     }
-
-    java.time.Instant captureTaskExpiresAt() {
+    Instant captureTaskExpiresAt() {
         var hold = captureHold;
         return hold == null ? null : hold.expiresAt();
     }
 
     synchronized boolean startCapture(Runnable persistRequest, Runnable work) {
-        if (!ready || stopping || !snapshot.path("running").isNull()) {
-            return false;
-        }
+        if (stopping || running != null) return false;
         SpriteTasks.Hold hold;
         try {
-            hold = tasks.acquire("outsiders-agent-capture", "5m");
-        } catch (java.io.IOException unavailable) {
+            hold = tasks.acquire("outsiders-agent-capture", Duration.ofMinutes(5));
+        } catch (IOException unavailable) {
             return false;
         }
         captureHold = hold;
+        running = "capture";
         try {
             persistRequest.run();
-        } catch (RuntimeException error) {
-            captureHold = null;
-            hold.close();
-            throw error;
-        }
-        snapshot.put("running", "capture");
-        worker.execute(() -> {
-            try (hold) {
-                work.run();
-            } finally {
-                synchronized (this) {
-                    if (captureHold == hold) {
-                        captureHold = null;
-                    }
-                    snapshot.putNull("running");
+            worker.execute(() -> {
+                try (hold) {
+                    work.run();
+                } finally {
+                    finishCapture();
                 }
-            }
-        });
+            });
+        } catch (RuntimeException failure) {
+            finishCapture();
+            hold.close();
+            throw failure;
+        }
         return true;
     }
 
-    @PreDestroy
-    public void close() throws InterruptedException {
-        synchronized (this) {
-            stopping = true;
-        }
-        timer.shutdownNow();
-        worker.shutdownNow();
-        worker.awaitTermination(35, TimeUnit.SECONDS);
+    private synchronized void finishCapture() {
+        captureHold = null;
+        running = null;
     }
+
+    @EventListener(ContextClosedEvent.class)
+    synchronized void stop() { stopping = true; }
 }

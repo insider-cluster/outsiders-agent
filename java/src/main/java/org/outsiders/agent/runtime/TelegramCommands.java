@@ -36,7 +36,7 @@ class TelegramCommands {
     private final AgentStore store;
     private final AgentJobs jobs;
     private final AdminQueries queries;
-    private final Portal portal;
+    private final AgentStatus status;
     private final Research research;
     private final SpriteTasks tasks;
     private final Set<String> allowed;
@@ -47,21 +47,23 @@ class TelegramCommands {
             Executors.newSingleThreadExecutor(Thread.ofVirtual().name("outsiders-telegram-poll").factory());
 
     TelegramCommands(AgentSettings settings, AgentHttp http, AgentStore store, AgentJobs jobs, AdminQueries queries,
-                     Portal portal, Research research, SpriteTasks tasks) {
+                     AgentStatus status, Research research, SpriteTasks tasks) {
         this.settings = settings;
         this.http = http;
         this.store = store;
         this.jobs = jobs;
         this.queries = queries;
-        this.portal = portal;
+        this.status = status;
         this.research = research;
         this.tasks = tasks;
-        String defaultChat = settings.get("TELEGRAM_CHAT_ID", "");
-        allowed = Arrays.stream(settings.get("TELEGRAM_ALLOWED_CHAT_IDS", defaultChat).split(","))
+        var telegram = settings.telegram();
+        String defaultChat = telegram.chatId();
+        String chats = telegram.allowedChatIds().isBlank() ? defaultChat : telegram.allowedChatIds();
+        allowed = Arrays.stream(chats.split(","))
                 .map(String::strip).filter(chat -> !chat.isEmpty()).collect(Collectors.toUnmodifiableSet());
-        String token = settings.get("TELEGRAM_BOT_TOKEN", "");
+        String token = telegram.botToken();
         endpoint = token.isEmpty() || defaultChat.isEmpty() ? ""
-                : settings.get("TELEGRAM_API_BASE_URL", "https://api.telegram.org").replaceFirst("/+$", "") + "/bot" + token;
+                : telegram.apiBaseUrl().replaceFirst("/+$", "") + "/bot" + token;
     }
 
     boolean submit(JsonNode update) {
@@ -87,9 +89,10 @@ class TelegramCommands {
             } catch (IOException unavailable) {
                 LOGGER.warn("Could not register Telegram command list");
             }
-            String publicBase = settings.get("PUBLIC_BASE_URL", "").replaceFirst("/+$", "");
-            String webhook = settings.get("TELEGRAM_WEBHOOK_URL", publicBase.isEmpty() ? "" : publicBase + "/telegram/webhook");
-            String secret = settings.get("TELEGRAM_WEBHOOK_SECRET", "");
+            String publicBase = settings.publicBaseUrl().replaceFirst("/+$", "");
+            String webhook = settings.telegram().webhookUrl();
+            if (webhook.isBlank() && !publicBase.isEmpty()) webhook = publicBase + "/telegram/webhook";
+            String secret = settings.telegram().webhookSecret();
             if (webhook.startsWith("https://") && !secret.isEmpty()) {
                 try {
                     call("setWebhook", Map.of("url", webhook, "secret_token", secret, "allowed_updates", List.of("message")), 15);
@@ -145,7 +148,7 @@ class TelegramCommands {
         SpriteTasks.Hold hold = null;
         try {
             try {
-                hold = tasks.acquire("outsiders-agent-command", "2m");
+                hold = tasks.acquire("outsiders-agent-command", Duration.ofMinutes(2));
             } catch (IOException unavailable) {
                 LOGGER.debug("Could not acquire Sprite task for Telegram command");
             }
@@ -183,7 +186,7 @@ class TelegramCommands {
                     .collect(Collectors.joining("\n", "Outsiders Agent\n", ""));
             case "/ping" -> "Pong. Outsiders Agent is online.";
             case "/status" -> {
-                var stats = portal.stats();
+                var stats = status.stats();
                 yield "Outsiders Agent\n" + stats.path("signals").asInt() + " signals · " + stats.path("purchases").asInt()
                         + " purchases · " + stats.path("pendingFilings").asInt() + " filings pending";
             }
@@ -199,10 +202,13 @@ class TelegramCommands {
                             + row.path("weighted_score").asInt()).toList());
             case "/weights" -> rows("Reason weights", store.weights().stream()
                     .map(row -> row.code() + " · " + row.value() + " · " + row.samples() + " samples").toList());
-            case "/config" -> "Active ruleset: " + portal.rules().path("rulesetId").asText() + "\n" + portal.rules();
+            case "/config" -> {
+                var rules = status.rules();
+                yield "Active ruleset: " + rules.path("rulesetId").asText() + "\n" + rules;
+            }
             case "/check_now" -> {
                 var outcome = jobs.submit("poll", "telegram", null);
-                yield Boolean.TRUE.equals(outcome.get("accepted")) ? "EDGAR poll started." : "Poll unavailable: " + outcome.get("reason");
+                yield outcome.accepted() ? "EDGAR poll started." : "Poll unavailable: " + outcome.reason();
             }
             default -> "Unknown command. Try /help.";
         };

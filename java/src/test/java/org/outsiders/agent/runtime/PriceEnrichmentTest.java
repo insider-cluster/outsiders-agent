@@ -11,8 +11,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.env.MapPropertySource;
-import org.springframework.core.env.StandardEnvironment;
 import tools.jackson.databind.json.JsonMapper;
 import org.outsiders.agent.market.YahooMarketData;
 
@@ -41,13 +39,10 @@ class PriceEnrichmentTest {
         });
         server.start();
 
-        var environment = new StandardEnvironment();
-        environment.getPropertySources().addFirst(new MapPropertySource("test",
-                Map.of("PRICE_ENRICH_ENABLED", "true",
-                        "PRICE_TIMEOUT_MS", "12000", "PRICE_CACHE_TTL_SECONDS", "900")));
+        var settings = SettingsAndFeedbackTest.settings(Map.of("PRICE_TIMEOUT_MS", "12000"));
         var json = JsonMapper.builder().build();
         var market = new YahooMarketData(json, "http://127.0.0.1:" + server.getAddress().getPort());
-        var prices = new PriceEnrichment(market, new AgentSettings(environment), json);
+        var prices = new PriceEnrichment(market, settings, json);
 
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             var price = executor.submit(() -> prices.change("ACMR"));

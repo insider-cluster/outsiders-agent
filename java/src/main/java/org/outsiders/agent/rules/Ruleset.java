@@ -51,6 +51,13 @@ public enum Ruleset {
         return id;
     }
 
+    public String label() {
+        return switch (this) {
+            case MINIMUM_CLUSTER_SIZE -> "Minimum cluster size";
+            case OFFICER_OR_BREADTH -> "Officer or broader buying";
+        };
+    }
+
     public Thresholds thresholds() {
         return thresholds;
     }

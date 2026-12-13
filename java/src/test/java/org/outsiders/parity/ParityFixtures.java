@@ -36,7 +36,8 @@ public class ParityFixtures {
     }
 
     private static RulesetComparison.Comparison compare(String[] args) throws Exception {
-        try (var context = new SpringApplicationBuilder(ParityFixtures.class).web(WebApplicationType.NONE).run()) {
+        try (var context = new SpringApplicationBuilder(ParityFixtures.class).web(WebApplicationType.NONE)
+                .run("--spring.liquibase.enabled=false")) {
             var result = context.getBean(RulesetComparison.class).compare(
                     LocalDate.parse(args[1]), LocalDate.parse(args[2]), List.of(Ruleset.values()));
             return args.length == 3 ? result

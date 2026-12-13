@@ -95,8 +95,7 @@ All requests and automatic retries share `EDGAR_MAX_RPS` and observe SEC
 ## Try it in two minutes
 
 Requirements: Java 25, Maven, and PostgreSQL. In `.env` or the environment,
-set `DATABASE_URL` to a
-development database whose role can create schemas, and set `SEC_USER_AGENT`
+set `DATABASE_URL` to a development database whose role can create schemas, and set `SEC_USER_AGENT`
 to a name and email address. Use `sslmode=disable` only
 for a local server without TLS.
 
@@ -205,13 +204,14 @@ read-only and unauthorized chats are ignored. Details:
 |---|---|---|
 | GET | `/` | read-only status page |
 | GET | `/healthz` | status, counters, connectors, scheduler |
+| GET | `/actuator/health` | lightweight Spring Boot health probe including database connectivity |
 | GET | `/api/signals` | published signals; filters `limit`, `ticker` |
 | GET | `/api/signals/:id` | signal and evaluations |
 | GET | `/api/evaluations` | recent 20-, 40- and 60-trading-day return evaluations |
 | GET | `/api/decisions` | decision audit; filters `limit`, `action`, `stage` |
 | GET | `/api/weights` | reason weights, samples and update |
 | POST | `/api/feedback/apply` | apply returns feedback, secret `POLL_SECRET`, optional `{"horizon":20}` |
-| POST | `/api/poll` | start an async poll, secret `POLL_SECRET` (`/internal/poll` is a legacy alias) |
+| POST | `/api/poll` | start an async poll, secret `POLL_SECRET` |
 | POST | `/api/eval` | start an async eval, secret `POLL_SECRET` |
 | POST | `/telegram/webhook` | Telegram webhook with secret header |
 | GET | `/api/events` | SSE stream of new alerts |

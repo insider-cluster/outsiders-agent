@@ -5,21 +5,19 @@ import java.io.IOException;
 import java.util.Set;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import jakarta.annotation.PreDestroy;
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @Component
 public class SignalEvents {
     private final Set<SseEmitter> subscribers = ConcurrentHashMap.newKeySet();
-    private final java.util.concurrent.ScheduledExecutorService timer =
-            Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("outsiders-sse").factory());
-
-    public SignalEvents() {
-        timer.scheduleAtFixedRate(() -> subscribers.forEach(stream ->
-                write(stream, "heartbeat", Map.of("t", System.currentTimeMillis()))), 15, 15, TimeUnit.SECONDS);
+    @Scheduled(initialDelay = 15, fixedRate = 15, timeUnit = TimeUnit.SECONDS)
+    void heartbeat() {
+        subscribers.forEach(stream -> write(stream, "heartbeat", Map.of("t", System.currentTimeMillis())));
     }
 
     public SseEmitter subscribe(Map<String, ?> details) {
@@ -32,10 +30,8 @@ public class SignalEvents {
         return stream;
     }
 
-    @PreDestroy
-    @org.springframework.context.event.EventListener(org.springframework.context.event.ContextClosedEvent.class)
+    @EventListener(ContextClosedEvent.class)
     void close() {
-        timer.shutdownNow();
         subscribers.forEach(SseEmitter::complete);
     }
 

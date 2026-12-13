@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { PostgresDb } from "../src/db-pg.ts";
@@ -147,9 +147,22 @@ try {
   const first = await serve(env);
   try {
     assert.equal((await first.request("/")).status, 200);
+    const probe = await first.request("/actuator/health").then(r => r.json() as Promise<{ status: string }>);
+    assert.equal(probe.status, "UP");
+    assert(!("components" in probe));
+    assert.equal((await first.request("/actuator/env")).status, 404);
+    assert.equal((await first.request("/api/signals?limit=1.5")).status, 400);
     assert.equal((await first.request("/api/admin/overview")).status, 401);
+    for (const authorization of ["Basic !!!", "Basic " + Buffer.from("admin:wrong").toString("base64"), cron.Authorization]) {
+      const response = await first.request("/admin/info", { headers: { Authorization: authorization } });
+      assert.equal(response.status, 401);
+    }
     assert.equal((await first.request("/admin/info", { headers: admin })).status, 200);
+    assert.equal((await first.request("/api/admin/capture/cancel", { method: "POST", headers: admin }, false)).status, 403);
     assert.equal((await first.request("/api/poll", { method: "POST" })).status, 401);
+    assert.equal((await first.request("/api/eval", { method: "POST", headers: admin })).status, 401);
+    assert.equal((await first.request("/api/feedback/apply", { method: "POST", headers: { ...cron, ...json },
+      body: JSON.stringify({ horizon: 13 }) })).status, 400);
     assert.equal((await first.request("/telegram/webhook", { method: "POST" })).status, 401);
     const webhook = await first.request("/telegram/webhook", { method: "POST",
       headers: { ...json, "X-Telegram-Bot-Api-Secret-Token": "local-webhook" },
@@ -169,6 +182,15 @@ try {
     assert(modelTasks.includes("TRIAGE") && modelTasks.includes("DECISION"));
     assert.equal((await db.listSignals()).length, 2);
     await checkAdmin(first.request);
+    const comparison = await first.request("/api/admin/rules/comparison", {
+      method: "POST", headers: { ...admin, ...json, "X-Outsiders-Action": "compare-rulesets" },
+      body: JSON.stringify({ from: historicalDay, to: historicalDay,
+        rulesets: ["2026-12-04-min-cluster-size", "2026-12-06-officer-or-breadth"] }),
+    });
+    assert.equal(comparison.status, 200, await comparison.clone().text());
+    const report = await comparison.json() as { results: unknown[]; price_errors: boolean };
+    assert.equal(report.results.length, 2);
+    assert.equal(report.price_errors, false);
 
     const capture = await first.request("/api/admin/capture", {
       method: "POST", headers: { ...admin, ...json }, body: JSON.stringify({ mode: "download", from: historicalDay, to: historicalDay }),
@@ -190,6 +212,9 @@ try {
   await pool.query(`UPDATE ${schema}.delivery_outbox SET next_attempt_at=now() WHERE event_id=$1`, [legacy.event_id]);
   const second = await serve(env);
   try {
+    const restored = await second.request("/healthz").then(r => r.json() as Promise<Health>);
+    assert(restored.jobs.last_run_id, "Restart should restore the previous run ID");
+    assert.equal(restored.jobs.running, null);
     await poll(second.request);
     assert.equal(sent.filter((chunk) => chunk === "first chunk").length, 1);
     assert.equal(sent.filter((chunk) => chunk === "second chunk").length, 2);
@@ -221,6 +246,8 @@ try {
     assert.equal(health.db.signals, 0);
     assert.equal(health.db.purchases, 0);
     assert.equal(health.db.evals, 0);
+    const weights = await pool.query(`SELECT code FROM ${freshSchema}.weights WHERE value=1 AND samples=0`);
+    assert.equal(weights.rowCount, 7);
     await checkAdmin(fresh.request);
     const feedback = await fresh.request("/api/feedback/apply", { method: "POST", headers: cron })
       .then((r) => r.json() as Promise<{ applied: number }>);
@@ -258,7 +285,8 @@ async function until<T>(inspect: () => Promise<T | null>, timeout = 25_000): Pro
 
 async function serve(env: NodeJS.ProcessEnv) {
   // Keep the developer's .env out of the integration test.
-  const runtime = spawn("java", ["-jar", basename(jar)], {
+  const native = process.env.TEST_NATIVE_BINARY;
+  const runtime = spawn(native ? resolve(native) : "java", native ? [] : ["-jar", basename(jar)], {
     cwd: dirname(jar), env: { ...env, SERVER_ADDRESS: "127.0.0.1", SERVER_PORT: "0", LOG_LEVEL: "INFO" },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -280,9 +308,20 @@ async function serve(env: NodeJS.ProcessEnv) {
     const port = await until(async () => {
       if (runtime.exitCode !== null) throw new Error(logs);
       return /Tomcat started on port (\d+)/.exec(logs)?.[1] ?? null;
-    });
-    const request = (path: string, options?: RequestInit) => fetch(`http://127.0.0.1:${port}${path}`,
-      { signal: AbortSignal.timeout(10_000), ...options });
+    }, 60_000);
+    const request = async (path: string, options?: RequestInit, csrf = true) => {
+      const base = `http://127.0.0.1:${port}`;
+      const headers = new Headers(options?.headers);
+      if (csrf && path.startsWith("/api/admin/") && ["POST", "PUT"].includes(options?.method ?? "")) {
+        const page = await fetch(`${base}/admin/info`, { headers: admin });
+        await page.body?.cancel();
+        const cookie = page.headers.getSetCookie().find(value => value.startsWith("XSRF-TOKEN="))?.split(";")[0];
+        assert(cookie);
+        headers.set("Cookie", cookie);
+        headers.set("X-XSRF-TOKEN", cookie.slice(11));
+      }
+      return fetch(`${base}${path}`, { signal: AbortSignal.timeout(10_000), ...options, headers });
+    };
     await until(async () => (await request("/healthz")).ok ? true : null);
     return { request, close };
   } catch (error) {

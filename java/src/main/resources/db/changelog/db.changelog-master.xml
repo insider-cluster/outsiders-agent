@@ -13,4 +13,13 @@
         <sqlFile path="db/changelog/001-baseline.sql" relativeToChangelogFile="false"
                  encoding="UTF-8" splitStatements="true" stripComments="true"/>
     </changeSet>
+    <changeSet id="002-default-weights" author="outsiders">
+        <sql>
+            INSERT INTO weights (code, updated_at)
+            SELECT code, to_char(current_timestamp AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+            FROM unnest(ARRAY['cluster', 'single_big', 'top_role', 'first_buy_12m',
+                              'stake_jump', 'price_drop', 'big_trade']) AS codes(code)
+            ON CONFLICT (code) DO NOTHING
+        </sql>
+    </changeSet>
 </databaseChangeLog>

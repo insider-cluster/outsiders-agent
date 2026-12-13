@@ -17,7 +17,7 @@ class PriceEnrichment {
     private final HashMap<String, Entry> cache = new HashMap<>();
     private final Object lookupLock = new Object();
     private final YahooMarketData market;
-    private final AgentSettings settings;
+    private final AgentSettings.Prices settings;
     private final ObjectMapper json;
     private Instant breakerUntil = Instant.EPOCH;
     private int requests, hits, failures, consecutive;
@@ -26,12 +26,12 @@ class PriceEnrichment {
 
     PriceEnrichment(YahooMarketData market, AgentSettings settings, ObjectMapper json) {
         this.market = market;
-        this.settings = settings;
+        this.settings = settings.prices();
         this.json = json;
     }
 
     private boolean enabled() {
-        return settings.flag("PRICE_ENRICH_ENABLED", true);
+        return settings.enabled();
     }
 
     synchronized ObjectNode status() {
@@ -66,8 +66,8 @@ class PriceEnrichment {
     private Double fetch(String symbol, Instant now) {
         Double value = null;
         try {
-            var bars = market.dailyBars(symbol, now.minus(Duration.ofDays(settings.integer("PRICE_LOOKBACK_DAYS", 45))), now,
-                    Duration.ofMillis(settings.integer("PRICE_TIMEOUT_MS", 8000)), false);
+            var bars = market.dailyBars(symbol, now.minus(Duration.ofDays(settings.lookbackDays())), now,
+                    Duration.ofMillis(settings.timeoutMs()), false);
             if (bars.size() > 1) {
                 var reference = bars.get(Math.max(0, bars.size() - 1 - 21));
                 value = Math.round((bars.getLast().close() / reference.close() - 1) * 10_000) / 100.0;
@@ -90,7 +90,7 @@ class PriceEnrichment {
         synchronized (this) {
             consecutive = 0;
             lastChange = value;
-            int ttl = value == null ? 60 : settings.integer("PRICE_CACHE_TTL_SECONDS", 900);
+            int ttl = value == null ? 60 : settings.cacheTtlSeconds();
             cache.put(symbol, new Entry(value, Instant.now().plusSeconds(ttl)));
         }
         return value;

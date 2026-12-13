@@ -14,11 +14,11 @@ public class Feedback {
     private record Evaluation(String eventId, double excess, List<String> codes) {}
 
     private final AgentStore store;
-    private final AgentSettings settings;
+    private final AgentSettings.Agent settings;
 
     Feedback(AgentStore store, AgentSettings settings) {
         this.store = store;
-        this.settings = settings;
+        this.settings = settings.agent();
     }
 
     Map<String, AgentStore.Weight> index() {
@@ -26,7 +26,7 @@ public class Feedback {
     }
 
     int score(int score, List<String> codes, Map<String, AgentStore.Weight> weights) {
-        int minimum = settings.integer("AGENT_FEEDBACK_MIN_SAMPLES", 5);
+        int minimum = settings.feedbackMinSamples();
         double average = codes.stream().map(weights::get)
                 .mapToDouble(weight -> weight == null || weight.samples() < minimum ? 1 : clamp(weight.value()))
                 .average().orElse(1);
@@ -39,7 +39,7 @@ public class Feedback {
             throw new IllegalArgumentException("Invalid evaluation horizon");
         }
         var sql = store.jdbc();
-        boolean enabled = settings.flag("AGENT_FEEDBACK_ENABLED", true);
+        boolean enabled = settings.feedbackEnabled();
         int applied = 0;
         var updated = new HashSet<String>();
         if (enabled) {
@@ -65,7 +65,7 @@ public class Feedback {
                 }
                 applied++;
                 double delta = Math.max(-1, Math.min(1, evaluation.excess() * 10))
-                        * settings.decimal("AGENT_LEARNING_RATE", 0.05);
+                        * settings.learningRate();
                 for (String code : evaluation.codes().stream().distinct().sorted().toList()) {
                     var weight = sql.query("SELECT value FROM weights WHERE code = ?", (r, n) -> r.getDouble(1), code);
                     if (weight.isEmpty()) {
@@ -90,6 +90,6 @@ public class Feedback {
     }
 
     private double clamp(double value) {
-        return Math.max(settings.decimal("AGENT_WEIGHT_MIN", 0.5), Math.min(settings.decimal("AGENT_WEIGHT_MAX", 2), value));
+        return Math.max(settings.weightMin(), Math.min(settings.weightMax(), value));
     }
 }

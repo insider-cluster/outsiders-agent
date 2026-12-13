@@ -28,6 +28,20 @@ class AdminQueries {
 
     record Scope(int horizon, String cohort, String source, String ruleset, long offset) {}
 
+    long storageBytes() {
+        return jdbc.sql("""
+                SELECT COALESCE(SUM(pg_total_relation_size(c.oid)), 0)::bigint FROM pg_class c
+                JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relkind IN ('r', 'm')
+                """).query(Long.class).single();
+    }
+
+    List<Map<String, Object>> deliveries(String eventId) {
+        return jdbc.sql("""
+                SELECT channel, chunk_index, status, message_id, attempts, last_error, updated_at FROM deliveries
+                 WHERE event_id = :id ORDER BY channel, chunk_index
+                """).param("id", eventId).query().listOfRows();
+    }
+
     List<JsonNode> candidates(String status, String search, int limit) {
         return jdbc.sql("""
                 SELECT jsonb_build_object('event_id', event_id, 'ticker', p->'ticker', 'issuer_name', p->'issuer_name',

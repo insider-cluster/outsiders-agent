@@ -7,28 +7,39 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.env.MapPropertySource;
+import org.springframework.boot.context.properties.bind.BindException;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.support.ResourcePropertySource;
 import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.MapPropertySource;
 
 class SettingsAndFeedbackTest {
-    private static AgentSettings settings(Map<String, String> values) {
+    static AgentSettings settings(Map<String, String> values) {
         var environment = new StandardEnvironment();
-        var source = new java.util.HashMap<String, Object>();
-        values.forEach(source::put);
-        environment.getPropertySources().addFirst(new MapPropertySource("test", source));
-        return new AgentSettings(environment);
+        var sources = environment.getPropertySources();
+        sources.remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+        sources.remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+        sources.addFirst(new MapPropertySource("test", new java.util.HashMap<>(values)));
+        try {
+            sources.addLast(new ResourcePropertySource(new ClassPathResource("application.properties")));
+        } catch (java.io.IOException missing) {
+            throw new AssertionError(missing);
+        }
+        return Binder.get(environment).bind("outsiders", AgentSettings.class).get();
     }
 
     @Test
     void parsesBooleanSpellingsAndRejectsOthers() {
-        var settings = settings(Map.of("A", "yes", "B", "off", "C", "1", "D", "false"));
-        assertTrue(settings.flag("A", false));
-        assertTrue(!settings.flag("B", true));
-        assertTrue(settings.flag("C", false));
-        assertTrue(!settings.flag("D", true));
-        assertEquals(7, settings.integer("MISSING", 7));
-        assertThrows(IllegalArgumentException.class, () -> settings(Map.of("X", "maybe")).flag("X", true));
-        assertThrows(NumberFormatException.class, () -> settings(Map.of("N", "abc")).integer("N", 1));
+        var settings = settings(Map.of("AGENT_ENABLED", "yes", "SCHEDULER_ENABLED", "off",
+                "PRICE_ENRICH_ENABLED", "1", "AGENT_FEEDBACK_ENABLED", "false", "AGENT_FEEDBACK_MIN_SAMPLES", ""));
+        assertTrue(settings.agent().enabled());
+        assertTrue(!settings.jobs().schedulerEnabled());
+        assertTrue(settings.prices().enabled());
+        assertTrue(!settings.agent().feedbackEnabled());
+        assertEquals(5, settings.agent().feedbackMinSamples());
+        assertThrows(BindException.class, () -> settings(Map.of("AGENT_ENABLED", "maybe")));
+        assertThrows(BindException.class, () -> settings(Map.of("EDGAR_CONCURRENCY", "abc")));
     }
 
     @Test

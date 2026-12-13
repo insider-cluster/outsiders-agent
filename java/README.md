@@ -10,8 +10,9 @@ open risks.
 ## Build and run
 
 Use Java 25, Maven, and PostgreSQL. The application uses Spring Boot 4.2.0.
-Set `DATABASE_URL` in `.env` or the environment, or use `SPRING_DATASOURCE_URL`,
-`SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD`. Spring Boot
+Use `SPRING_DATASOURCE_URL` (a JDBC URL), `SPRING_DATASOURCE_USERNAME`, and
+`SPRING_DATASOURCE_PASSWORD`, or set `DATABASE_URL` to a PostgreSQL URI in
+`.env` or the environment. A Spring JDBC URL takes precedence. Spring Boot
 starts the full read/write agent, including migrations, admin endpoints,
 and configured jobs. The default schema is `outsiders_agent`;
 `OUTSIDERS_SCHEMA` overrides it. The writer requires `SEC_USER_AGENT` and starts
@@ -34,6 +35,15 @@ The server reads production settings such as `POLL_SECRET`, `ADMIN_PASSWORD`,
 `SEC_USER_AGENT`, `SCHEDULER_ENABLED`, and provider credentials from the service
 environment. The HTTP port comes from `PORT` (default `3000`). The existing cron
 clients can post to `/api/poll` and `/api/eval` with their existing headers.
+The former `/internal/poll` and `/internal/eval` aliases are retired.
+
+Spring Security protects the admin console with HTTP Basic. For admin writes,
+the bundled UI sends the `XSRF-TOKEN` cookie and its value in `X-XSRF-TOKEN`.
+An API client should first fetch `/admin/info` with its admin credentials to
+obtain the cookie. Cron clients and the Telegram webhook use their own secrets.
+
+Use `/actuator/health` for a lightweight database and application health probe.
+`/healthz` also gathers the dashboard counters, job history and provider status.
 
 ## Native image (GraalVM)
 
@@ -56,25 +66,17 @@ docker build -f java/Dockerfile.native -t outsiders-agent .
 docker run --rm --env-file .env outsiders-agent
 ```
 
-Reflection/reachability metadata for the manually serialized records
-(Jackson), Liquibase's XML changelog handling, and classpath resources
-(`agent-schema`/`db/changelog`, `site/`, `ui/`) lives in
-`src/main/resources/native-image/reflection-config.json` (passed explicitly
-via `-H:ReflectionConfigurationFiles`) and
-`src/main/resources/META-INF/native-image/org.outsiders/outsiders-agent/reachability-metadata.json`.
-When you add a record that Jackson serializes manually, register it in both
-files (`allRecordComponents` plus its accessor methods).
-
-Measured against the JVM jar on the same host/database, the native binary
-starts in ~0.3–0.5 s (JVM: ~8 s), idles at ~120–150 MB RSS (JVM: ~260 MB), and
-serves health checks at higher throughput; native compilation takes
-~10 minutes and needs several GB of RAM.
+Spring AOT generates reflection hints for typed controller parameters and
+responses. For values serialized manually, use `@RegisterReflectionForBinding`
+at the code that owns the binding. GraalVM Native Build Tools supplies the
+dependency reachability metadata. Resource patterns for the changelog, public
+assets and UI are configured in `pom.xml`.
 
 ## Verify parity
 
-Run the Java tests with `mvn -f java/pom.xml test`. They need neither a
-PostgreSQL server nor credentials. The price-enrichment test uses a local HTTP
-stub.
+Run the Java tests with `mvn -f java/pom.xml test`. The migration tests run
+when `TEST_DATABASE_URL` is set; the other tests need no database or provider
+credentials.
 
 With `TEST_DATABASE_URL` set to a disposable PostgreSQL database, run from the
 repository root:
@@ -84,6 +86,11 @@ mvn -f java/pom.xml package
 node java/verify-parity.ts
 node java/verify-runtime.ts
 ```
+
+To run the same runtime checks against a native build, use
+`TEST_NATIVE_BINARY=java/target/outsiders-agent node java/verify-runtime.ts`.
+This exercises native reflection for validation, Liquibase, job snapshots
+and the admin API, including a restart.
 
 The check seeds a temporary schema using the existing TypeScript adapter,
 compares the rulesets and HTTP responses over those rows, and repeats the
