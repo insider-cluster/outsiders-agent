@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { CaptureJobManager } from "../src/admin/capture-job.ts";
@@ -11,12 +8,13 @@ import { createLlm } from "../src/agent/llm.ts";
 import { SignalBus } from "../src/bus.ts";
 import { loadConfig } from "../src/config.ts";
 import { createConnectors } from "../src/connectors/base.ts";
-import { OutsidersDb } from "../src/db.ts";
+import type { PostgresDb } from "../src/db-pg.ts";
 import { SecClient, type DownloadFiling } from "../src/edgar/client.ts";
 import { downloadDateRange } from "../src/edgar/download.ts";
 import { parseForm4 } from "../src/edgar/form4.ts";
 import type { FetchLike } from "../src/http.ts";
 import { createLogger } from "../src/logger.ts";
+import { openTestDb, testSchema } from "./helpers.ts";
 
 const form = readFileSync(new URL("./fixtures/purchase.xml", import.meta.url), "utf8");
 const day = "2026-11-20";
@@ -27,7 +25,7 @@ function index(filed: string, accessions: string[]): string {
   return ["-----", ...accessions.map((id) => `4  Acme  123456  ${stamp}  edgar/data/123456/${id}.txt`)].join("\n");
 }
 
-function manager(db: OutsidersDb, fetchImpl: FetchLike, concurrency = 6) {
+function manager(db: PostgresDb, fetchImpl: FetchLike, concurrency = 6) {
   const config = loadConfig({
     MOCK_MODE: "false",
     SEC_USER_AGENT: "Outsiders Test test@example.com",
@@ -66,7 +64,7 @@ async function until<T>(get: () => T, matches: (value: T) => boolean): Promise<T
 }
 
 test("queued downloads persist zero-purchase filings and retry only failed documents", async () => {
-  const db = new OutsidersDb(":memory:");
+  const db = await openTestDb();
   const documents: string[] = [];
   let indexes = 0;
   let missing = true;
@@ -93,7 +91,7 @@ test("queued downloads persist zero-purchase filings and retry only failed docum
     assert.equal(completed.completed_days, 2);
     assert.deepEqual(completed.days.map((result) => result.document_errors), [1, 0]);
     assert.equal(completed.result?.totals.purchases, 1);
-    assert.deepEqual(db.filingDownloadOutcomes(id, nextDay), [{ accession: "c", error: null, purchases: 0 }]);
+    assert.deepEqual(await db.filingDownloadOutcomes(id, nextDay), [{ accession: "c", error: null, purchases: 0 }]);
     assert.deepEqual([...documents].sort(), ["a", "b", "c"]);
     assert.equal(indexes, 2);
 
@@ -105,26 +103,24 @@ test("queued downloads persist zero-purchase filings and retry only failed docum
     assert.deepEqual(retried.days.map((result) => result.document_errors), [0, 0]);
     assert.deepEqual(documents.slice(3), ["b"]);
     assert.equal(indexes, 2, "retry uses the saved index plan");
-    assert.equal(db.stats().candidates, 0);
-    assert.equal(db.stats().signals, 0);
+    const stats = await db.stats();
+    assert.equal(stats.candidates, 0);
+    assert.equal(stats.signals, 0);
     await assert.rejects(capture.retryFailed(), /no failed filings/i);
   } finally {
     await capture.shutdown();
-    db.close();
+    await db.close();
   }
 });
 
-test("an older SQLite database upgrades in place and a restarted job skips downloaded filings", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "edgar-resume-"));
-  const path = join(directory, "db.sqlite");
-  let db = new OutsidersDb(path);
+test("an upgraded PostgreSQL schema preserves purchases and a restarted job skips downloaded filings", async (t) => {
+  const { open, pool } = await testSchema(t);
+  let db = await open();
   const known = parseForm4(form, { accession: "legacy", filed: day });
-  db.insertPurchases(known);
-  db.close();
-  const oldDb = new DatabaseSync(path);
-  oldDb.exec("DROP TABLE filing_downloads");
-  oldDb.close();
-  db = new OutsidersDb(path);
+  await db.insertPurchases(known);
+  await db.close();
+  await pool.query("DROP TABLE filing_downloads, schema_migrations");
+  db = await open();
   const requests: string[] = [];
   let isBlocked = true;
   const fetchImpl: FetchLike = async (input) => {
@@ -142,28 +138,27 @@ test("an older SQLite database upgrades in place and a restarted job skips downl
     const paused = await until(() => capture.status(), (status) => status.state !== "running" && !status.task.active);
     assert.equal(paused.state, "interrupted");
     assert.match(paused.error ?? "", /403/);
-    assert.equal(db.stats().purchases, known.length + 1);
+    assert.equal((await db.stats()).purchases, known.length + 1);
     await capture.shutdown();
-    db.close();
+    await db.close();
 
     isBlocked = false;
-    db = new OutsidersDb(path);
+    db = await open();
     capture = manager(db, fetchImpl, 1);
     await capture.resume();
     const resumed = await until(() => capture.status(), (status) => status.state !== "running" && !status.task.active);
     assert.equal(resumed.state, "completed");
     assert.equal(resumed.result?.totals.purchases, 2);
     assert.deepEqual(requests, ["form.20261120.idx", "a.txt", "b.txt", "b.txt"]);
-    assert.equal(db.stats().purchases, known.length + 2);
+    assert.equal((await db.stats()).purchases, known.length + 2);
   } finally {
     await capture.shutdown();
-    db.close();
-    rmSync(directory, { recursive: true, force: true });
+    await db.close();
   }
 });
 
 test("historical workers process two dates without exceeding the shared concurrency", async () => {
-  const db = new OutsidersDb(":memory:");
+  const db = await openTestDb();
   let active = 0;
   let peak = 0;
   const dates = new Set<string>();
@@ -196,25 +191,25 @@ test("historical workers process two dates without exceeding the shared concurre
     assert.equal(peak, 6);
     assert.deepEqual(completed, [day, nextDay]);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
-test("filing outcomes and purchases commit together, and a completion is not overwritten", () => {
-  const db = new OutsidersDb(":memory:");
+test("filing outcomes and purchases commit together, and a completion is not overwritten", async () => {
+  const db = await openTestDb();
   try {
     const [purchase] = parseForm4(form, { accession: "a", filed: day });
     assert.ok(purchase);
     const invalid = { ...purchase, ticker: undefined as unknown as string };
-    assert.throws(() => db.recordFilingDownload("download", day, "a", { purchases: [purchase, invalid] }));
-    assert.equal(db.stats().purchases, 0);
-    assert.deepEqual(db.filingDownloadOutcomes("download", day), []);
+    await assert.rejects(() => db.recordFilingDownload("download", day, "a", { purchases: [purchase, invalid] }));
+    assert.equal((await db.stats()).purchases, 0);
+    assert.deepEqual(await db.filingDownloadOutcomes("download", day), []);
 
-    const completed = db.recordFilingDownload("download", day, "a", { purchases: [purchase] });
+    const completed = await db.recordFilingDownload("download", day, "a", { purchases: [purchase] });
     assert.deepEqual(completed, { accession: "a", purchases: 1, error: null });
-    assert.deepEqual(db.recordFilingDownload("download", day, "a", { error: "late failure" }), completed);
-    assert.deepEqual(db.filingDownloadOutcomes("download", day), [completed]);
+    assert.deepEqual(await db.recordFilingDownload("download", day, "a", { error: "late failure" }), completed);
+    assert.deepEqual(await db.filingDownloadOutcomes("download", day), [completed]);
   } finally {
-    db.close();
+    await db.close();
   }
 });

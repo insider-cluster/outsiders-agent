@@ -9,6 +9,7 @@
 
 import { z } from "zod";
 
+import { HORIZONS, isHorizon, type Horizon } from "./eval/horizons.ts";
 import { DEFAULT_RULESET, RULESETS, getRulesConfig, isRulesetId, type RulesetId } from "./rules/registry.ts";
 
 export type LlmProvider = "openai" | "ollama" | "disabled";
@@ -74,7 +75,7 @@ export interface AgentConfig {
   alertMinConfidence: number;
   watchlistMinConfidence: number;
   feedbackEnabled: boolean;
-  feedbackHorizon: number;
+  feedbackHorizon: Horizon;
   feedbackMinSamples: number;
   learningRate: number;
   weightMin: number;
@@ -84,7 +85,6 @@ export interface AgentConfig {
 export interface AppConfig {
   mockMode: boolean;
   port: number;
-  dbPath: string;
   databaseUrl: string;
   logLevel: "debug" | "info" | "warn" | "error";
   secUserAgent: string;
@@ -93,7 +93,7 @@ export interface AppConfig {
   edgarConcurrency: number;
   edgarDownloadConcurrency: number;
   pollIntervalSeconds: number;
-  rules: RulesConfig;
+  readonly rules: RulesConfig;
   agent: AgentConfig;
   admin: AdminConfig;
   jobs: AgentJobConfig;
@@ -133,17 +133,19 @@ export class ConfigError extends Error {
 function envBoolean(fallback: boolean) {
   return z.preprocess((value) => {
     if (value === undefined || value === "") return fallback;
-    if (typeof value === "boolean") return value;
-    return ["1", "true", "yes", "on"].includes(String(value).toLowerCase());
-  }, z.boolean());
+    if (typeof value !== "string") return value;
+    const normalized = value.trim().toLowerCase();
+    if (["1", "true", "yes", "on"].includes(normalized)) return true;
+    if (["0", "false", "no", "off"].includes(normalized)) return false;
+    return value;
+  }, z.boolean({ error: "Use true/false, yes/no, on/off, or 1/0" }));
 }
 
 const schema = z
   .object({
     MOCK_MODE: envBoolean(true),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-    DB_PATH: z.string().min(1).default("./data/outsiders.db"),
-    DATABASE_URL: z.string().default(""),
+    DATABASE_URL: z.union([z.literal(""), z.url({ protocol: /^(postgres|postgresql)$/ })]).default(""),
     LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
 
     SEC_USER_AGENT: z.string().default(""),
@@ -164,7 +166,13 @@ const schema = z
     AGENT_ALERT_MIN_CONFIDENCE: z.coerce.number().int().min(0).max(100).default(65),
     AGENT_WATCHLIST_MIN_CONFIDENCE: z.coerce.number().int().min(0).max(100).default(40),
     AGENT_FEEDBACK_ENABLED: envBoolean(true),
-    AGENT_FEEDBACK_HORIZON: z.coerce.number().int().min(1).max(365).default(20),
+    AGENT_FEEDBACK_HORIZON: z.preprocess(
+      (value) => typeof value === "string" ? Number(value) : value,
+      z.custom<Horizon>(
+        (value) => typeof value === "number" && isHorizon(value),
+        { message: `Choose one of: ${HORIZONS.join(", ")}` },
+      ),
+    ).default(20),
     AGENT_FEEDBACK_MIN_SAMPLES: z.preprocess(
       (value) => (value === "" || value === undefined ? undefined : value),
       z.coerce.number().int().min(0).max(1000).optional(),
@@ -234,6 +242,20 @@ const schema = z
     PRICE_LOOKBACK_DAYS: z.coerce.number().int().min(10).max(366).default(45),
   })
   .superRefine((env, ctx) => {
+    const issue = (field: keyof typeof env, message: string) =>
+      ctx.addIssue({ code: "custom", path: [field], message });
+    if (env.AGENT_TRIAGE_TOP_K > env.AGENT_TRIAGE_MAX_CANDIDATES) {
+      issue("AGENT_TRIAGE_TOP_K", "Cannot exceed AGENT_TRIAGE_MAX_CANDIDATES.");
+    }
+    if (env.AGENT_WATCHLIST_MIN_CONFIDENCE > env.AGENT_ALERT_MIN_CONFIDENCE) {
+      issue("AGENT_WATCHLIST_MIN_CONFIDENCE", "Cannot exceed AGENT_ALERT_MIN_CONFIDENCE.");
+    }
+    if (env.AGENT_WEIGHT_MIN > 1 || env.AGENT_WEIGHT_MAX < 1) {
+      issue("AGENT_WEIGHT_MIN", "The weight range must include the initial weight (1).");
+    }
+    if (env.ADMIN_CAPTURE_DEFAULT_DOCUMENTS_PER_DAY > env.ADMIN_CAPTURE_MAX_DOCUMENTS_PER_DAY) {
+      issue("ADMIN_CAPTURE_DEFAULT_DOCUMENTS_PER_DAY", "Cannot exceed ADMIN_CAPTURE_MAX_DOCUMENTS_PER_DAY.");
+    }
     if (!env.MOCK_MODE && !env.SEC_USER_AGENT.includes("@")) {
       ctx.addIssue({
         code: "custom",
@@ -289,7 +311,6 @@ function buildConfig(env: Parsed): AppConfig {
   return {
     mockMode: env.MOCK_MODE,
     port: env.PORT,
-    dbPath: env.DB_PATH,
     databaseUrl: env.DATABASE_URL,
     logLevel: env.LOG_LEVEL,
     secUserAgent: env.SEC_USER_AGENT,

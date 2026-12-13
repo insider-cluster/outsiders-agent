@@ -11,6 +11,7 @@ import type { AgentDb } from "../db-interface.ts";
 import type { ConnectorSet } from "./base.ts";
 import type { LlmClient } from "../agent/llm.ts";
 import type { SchedulerStatus } from "../agent/loop.ts";
+import type { ActiveRuleset } from "../rules/selection.ts";
 import { answerTelegramMessage } from "../agent/telegram-chat.ts";
 import type { FetchLike } from "../http.ts";
 import { readJson } from "../http.ts";
@@ -28,6 +29,7 @@ export interface TelegramCommandDeps {
   logger: Logger;
   startedAt?: number;
   fetchImpl?: FetchLike;
+  rulesets?: Pick<ActiveRuleset, "current">;
 }
 
 export interface TelegramUpdate {
@@ -104,8 +106,13 @@ export class TelegramCommands {
   private readonly logger: Logger;
   private readonly startedAt: number;
   private readonly fetchImpl: FetchLike;
+  private readonly rulesets?: Pick<ActiveRuleset, "current">;
   private offset = 0;
   private running = false;
+  private accepting = true;
+  private polling?: Promise<void>;
+  private pollAbort?: AbortController;
+  private readonly updates = new Set<Promise<void>>();
 
   constructor(deps: TelegramCommandDeps) {
     this.config = deps.config;
@@ -117,6 +124,7 @@ export class TelegramCommands {
     this.logger = deps.logger.child("telegram-commands");
     this.startedAt = deps.startedAt ?? Date.now();
     this.fetchImpl = deps.fetchImpl ?? fetch;
+    this.rulesets = deps.rulesets;
   }
 
   private get enabled(): boolean {
@@ -138,6 +146,7 @@ export class TelegramCommands {
   }
 
   async start(): Promise<void> {
+    if (!this.accepting) return;
     if (!this.enabled) {
       this.logger.info("telegram commands disabled", {
         reason: this.config.mockMode ? "mock mode" : "missing bot token or chat id",
@@ -145,6 +154,7 @@ export class TelegramCommands {
       return;
     }
     await this.setCommands();
+    if (!this.accepting) return;
 
     const webhookUrl =
       this.config.telegram.webhookUrl ||
@@ -161,17 +171,21 @@ export class TelegramCommands {
     }
 
     await this.initOffset();
-    this.startPolling();
+    if (this.accepting) this.startPolling();
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
+    this.accepting = false;
     this.running = false;
+    this.pollAbort?.abort();
+    await Promise.allSettled([...(this.polling ? [this.polling] : []), ...this.updates]);
   }
 
   private startPolling(): void {
     if (this.running) return;
     this.running = true;
-    void this.loop();
+    this.pollAbort = new AbortController();
+    this.polling = this.loop(this.pollAbort.signal);
     this.logger.info("telegram commands started", { commands: COMMANDS.length });
   }
 
@@ -246,13 +260,13 @@ export class TelegramCommands {
     }
   }
 
-  private async loop(): Promise<void> {
+  private async loop(signal: AbortSignal): Promise<void> {
     while (this.running) {
       try {
         const response = await this.fetchImpl(
           `${this.endpoint("getUpdates")}` +
             `?offset=${this.offset}&timeout=10&allowed_updates=%5B%22message%22%5D`,
-          { signal: AbortSignal.timeout(20_000) },
+          { signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) },
         );
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
@@ -273,6 +287,17 @@ export class TelegramCommands {
   }
 
   async handleUpdate(update: TelegramUpdate): Promise<void> {
+    if (!this.accepting) return;
+    const work = this.processUpdate(update);
+    this.updates.add(work);
+    try {
+      await work;
+    } finally {
+      this.updates.delete(work);
+    }
+  }
+
+  private async processUpdate(update: TelegramUpdate): Promise<void> {
     const message = update?.message;
     if (!message || message.from?.is_bot) return;
     const chatId = message.chat?.id;
@@ -456,7 +481,7 @@ export class TelegramCommands {
   }
 
   private configText(): string {
-    const rules = this.config.rules;
+    const rules = this.rulesets?.current() ?? this.config.rules;
     const agent = this.config.agent;
     return [
       `<b>Current ruleset</b> <code>${escapeHtml(rules.rulesetId)}</code>`,

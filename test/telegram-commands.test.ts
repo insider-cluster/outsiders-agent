@@ -2,15 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { loadConfig } from "../src/config.ts";
-import { OutsidersDb } from "../src/db.ts";
 import { createLogger } from "../src/logger.ts";
 import { createLlm } from "../src/agent/llm.ts";
 import { createConnectors } from "../src/connectors/base.ts";
 import { TelegramCommands } from "../src/connectors/telegram-commands.ts";
 import type { TelegramUpdate } from "../src/connectors/telegram-commands.ts";
-import { makeSignal } from "./helpers.ts";
+import { makeSignal, openTestDb } from "./helpers.ts";
 
-function setup(...modelReplies: Array<string | null>) {
+async function setup(...modelReplies: Array<string | null>) {
   const config = loadConfig({
     MOCK_MODE: "false",
     SEC_USER_AGENT: "Test Agent test@example.com",
@@ -24,7 +23,7 @@ function setup(...modelReplies: Array<string | null>) {
     LLM_BASE_URL: "https://model.example.test/v1",
   });
   const logger = createLogger("error");
-  const db = new OutsidersDb(":memory:");
+  const db = await openTestDb();
   const modelRequests: Array<{ messages: Array<{ role: string; content: string }> }> = [];
   const llm = createLlm(config, logger, async (_input, init) => {
     const content = modelReplies[modelRequests.length] ?? null;
@@ -74,7 +73,7 @@ function update(text: string, chatId = 123): TelegramUpdate {
 }
 
 test("telegram /help lists the available commands", async () => {
-  const { db, bot, sent } = setup();
+  const { db, bot, sent } = await setup();
   try {
     await bot.handleUpdate(update("/help"));
     assert.equal(sent.length, 1);
@@ -82,40 +81,40 @@ test("telegram /help lists the available commands", async () => {
       assert.ok(sent[0]?.includes(command), `missing ${command}`);
     }
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("telegram /status includes scheduler and database counters", async () => {
-  const { db, bot, sent } = setup();
+  const { db, bot, sent } = await setup();
   try {
-    db.insertSignal(makeSignal());
+    await db.insertSignal(makeSignal());
     await bot.handleUpdate(update("/status"));
     assert.equal(sent.length, 1);
     assert.ok(sent[0]?.includes("Outsiders Agent"));
     assert.ok(sent[0]?.includes("polls 7"));
     assert.ok(sent[0]?.includes("1 signals"));
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("telegram /signals returns the latest signal with a SEC link", async () => {
-  const { db, bot, sent } = setup();
+  const { db, bot, sent } = await setup();
   try {
     const event = makeSignal({ ticker: "ACMR" });
-    db.insertSignal(event);
+    await db.insertSignal(event);
     await bot.handleUpdate(update("/signals 1"));
     assert.equal(sent.length, 1);
     assert.ok(sent[0]?.includes("$ACMR"));
     assert.ok(sent[0]?.includes("https://www.sec.gov/"));
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("telegram /config exposes the current thresholds", async () => {
-  const { db, bot, sent } = setup();
+  const { db, bot, sent } = await setup();
   try {
     await bot.handleUpdate(update("/config"));
     assert.equal(sent.length, 1);
@@ -123,35 +122,35 @@ test("telegram /config exposes the current thresholds", async () => {
     assert.ok(sent[0]?.includes("3 buyers in 5 days"));
     assert.ok(sent[0]?.includes("AGENT_ALERT_MIN_CONFIDENCE=65"));
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("telegram ignores commands from an unauthorized chat", async () => {
-  const { db, bot, sent } = setup();
+  const { db, bot, sent } = await setup();
   try {
     await bot.handleUpdate(update("/help", 999));
     assert.equal(sent.length, 0);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("telegram /check_now triggers an asynchronous poll", async () => {
-  const { db, bot, sent, pollReasons } = setup();
+  const { db, bot, sent, pollReasons } = await setup();
   try {
     await bot.handleUpdate(update("/check_now"));
     assert.equal(sent.length, 1);
     assert.ok(sent[0]?.includes("Poll started"));
     assert.deepEqual(pollReasons, ["telegram"]);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("telegram answers from a quoted alert without loading signals", async () => {
   const answer = "The score is < 90 & reflects the reported purchases.";
-  const { db, bot, modelRequests, sentBodies } = setup(JSON.stringify({ action: "answer", text: answer }));
+  const { db, bot, modelRequests, sentBodies } = await setup(JSON.stringify({ action: "answer", text: answer }));
   try {
     db.listSignals = () => assert.fail("quoted alert should not need a signal lookup");
     await bot.handleUpdate({
@@ -177,7 +176,7 @@ test("telegram answers from a quoted alert without loading signals", async () =>
       disable_web_page_preview: true,
     }]);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
@@ -191,21 +190,21 @@ test("telegram searches older stored signals and sends only bounded matches to t
     generatedBefore: "2026-11-01",
     order: "oldest",
   };
-  const { db, bot, modelRequests, sent } = setup(
+  const { db, bot, modelRequests, sent } = await setup(
     JSON.stringify({ action: "search", searches: [filters] }),
     answer,
   );
   try {
     for (const day of ["01", "02", "03", "04", "05", "06"]) {
-      db.insertSignal(makeSignal({ generated_at: `2026-10-${day}T12:00:00.000Z` }), false, "watchlist");
+      await db.insertSignal(makeSignal({ generated_at: `2026-10-${day}T12:00:00.000Z` }), false, "watchlist");
     }
     for (const day of ["01", "02", "03", "04", "05", "06"]) {
-      db.insertSignal(makeSignal({ generated_at: `2026-11-${day}T00:00:00.000Z` }), false, "watchlist");
+      await db.insertSignal(makeSignal({ generated_at: `2026-11-${day}T00:00:00.000Z` }), false, "watchlist");
     }
-    db.insertSignal(makeSignal({ generated_at: "2026-09-30T23:59:59.000Z" }), false, "watchlist");
-    db.insertSignal(makeSignal({ generated_at: "2026-10-01T00:00:00.000Z" }));
-    db.insertSignal(makeSignal({ ticker: "ROL", generated_at: "2026-10-01T00:00:00.000Z" }), false, "watchlist");
-    db.insertSignal(makeSignal({
+    await db.insertSignal(makeSignal({ generated_at: "2026-09-30T23:59:59.000Z" }), false, "watchlist");
+    await db.insertSignal(makeSignal({ generated_at: "2026-10-01T00:00:00.000Z" }));
+    await db.insertSignal(makeSignal({ ticker: "ROL", generated_at: "2026-10-01T00:00:00.000Z" }), false, "watchlist");
+    await db.insertSignal(makeSignal({
       issuer_name: "Other issuer",
       title: "$ACMR · Other issuer",
       generated_at: "2026-10-01T00:00:00.000Z",
@@ -225,12 +224,12 @@ test("telegram searches older stored signals and sends only bounded matches to t
       signal.ticker === "ACMR" && signal.status === "watchlist"));
     assert.deepEqual(sent, [answer]);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("telegram does not forward unauthorized, group or bot messages to the model", async () => {
-  const { db, bot, sent, modelRequests } = setup("Hello!");
+  const { db, bot, sent, modelRequests } = await setup("Hello!");
   try {
     await bot.handleUpdate(update("Hello", 999));
     await bot.handleUpdate({ message: { chat: { id: 123, type: "group" }, text: "Hello" } });
@@ -240,13 +239,13 @@ test("telegram does not forward unauthorized, group or bot messages to the model
     assert.equal(modelRequests.length, 0);
     assert.equal(sent.length, 0);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("telegram replies with a useful fallback when chat is unavailable", async () => {
-  const disabled = setup();
-  const empty = setup(null);
+  const disabled = await setup();
+  const empty = await setup(null);
   try {
     await disabled.bot.handleUpdate(update("Hello"));
     assert.match(disabled.sent[0] ?? "", /no language model is configured.*\/help/);
@@ -254,7 +253,7 @@ test("telegram replies with a useful fallback when chat is unavailable", async (
     await empty.bot.handleUpdate(update("Hello"));
     assert.match(empty.sent[0] ?? "", /couldn't get a reply from the model/);
   } finally {
-    disabled.db.close();
-    empty.db.close();
+    await disabled.db.close();
+    await empty.db.close();
   }
 });

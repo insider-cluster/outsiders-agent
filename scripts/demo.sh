@@ -3,8 +3,6 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-mkdir -p .tmp
-rm -f .tmp/demo.db .tmp/demo.db-wal .tmp/demo.db-shm
 
 echo "==> build"
 npm run build

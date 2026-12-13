@@ -8,7 +8,7 @@
  */
 
 import type { AppConfig } from "../config.ts";
-import type { AdminCounts, AgentDecisionRow, DbStats } from "../db.ts";
+import type { AdminCounts, AgentDecisionRow, DbStats } from "../db-records.ts";
 import type { JobSnapshot } from "../agent/jobs.ts";
 import type { SchedulerStatus } from "../agent/loop.ts";
 import type { ConnectorState } from "../connectors/base.ts";

@@ -7,6 +7,7 @@
  */
 
 import type { AppConfig } from "../config.ts";
+import type { AlertTransport, NewsSearch, SimilarityMemory } from "../agent/ports.ts";
 import type { AgentDb } from "../db-interface.ts";
 import type { FetchLike } from "../http.ts";
 import type { Logger } from "../logger.ts";
@@ -27,9 +28,9 @@ export interface Connector {
 }
 
 export interface ConnectorSet {
-  pinecone: PineconeMemory;
-  exa: ExaNews;
-  telegram: TelegramChannel;
+  pinecone: SimilarityMemory;
+  exa: NewsSearch;
+  telegram: AlertTransport;
   statuses(): Record<string, ConnectorStatus>;
 }
 

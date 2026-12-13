@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { LlmClient } from "../agent/llm.ts";
 import type { AppConfig } from "../config.ts";
-import type { AgentDb, EvalCohort } from "../db-interface.ts";
+import type { AgentDb, EvalCohort, EvaluationScope } from "../db-interface.ts";
 import type { Horizon } from "./returns.ts";
 
 const proposalsSchema = z.object({
@@ -14,14 +14,14 @@ const proposalsSchema = z.object({
 }).strict();
 
 export async function proposeRules(
-  { horizon, cohort }: { horizon: Horizon; cohort?: EvalCohort },
+  { horizon, cohort, ...scope }: { horizon: Horizon; cohort?: EvalCohort } & EvaluationScope,
   config: AppConfig,
   db: Pick<AgentDb, "recentEvals" | "evaluationSummary" | "getSignal" | "weightRows">,
   llm: LlmClient,
 ) {
   const [summary, rows, weights] = await Promise.all([
-    db.evaluationSummary(horizon, cohort),
-    db.recentEvals(20, { horizon, cohort }),
+    db.evaluationSummary(horizon, cohort, scope),
+    db.recentEvals(20, { horizon, cohort, ...scope }),
     db.weightRows(),
   ]);
   const sample = await Promise.all(rows.map(async (row) => {
@@ -36,6 +36,7 @@ export async function proposeRules(
       reasons: signal?.reason_codes,
       excess_pp: row.excessPct == null ? null : row.excessPct * 100,
       source: row.source,
+      ruleset: row.rulesetId ?? "legacy",
     };
   }));
   const completion = await llm.completeJson({
@@ -50,6 +51,7 @@ export async function proposeRules(
     user: JSON.stringify({
       horizon_trading_days: horizon,
       cohort: cohort ?? "all",
+      evaluation_scope: scope,
       mock_mode: config.mockMode,
       current_rules: config.rules,
       current_agent_settings: config.agent,

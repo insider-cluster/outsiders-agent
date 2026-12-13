@@ -17,7 +17,7 @@ import type { ZodType } from "zod";
 
 import type { AppConfig } from "../config.ts";
 import type { FetchLike } from "../http.ts";
-import { readJson, truncate } from "../http.ts";
+import { readJson } from "../http.ts";
 import type { Logger } from "../logger.ts";
 
 export interface LlmRequest {
@@ -294,7 +294,7 @@ class HttpClientLlm implements LlmClient {
             model: this.config.model,
             messages,
             stream: false,
-            options: { temperature: 0.2 },
+            options: { temperature: 0.2, num_predict: maxTokens },
           }
         : {
             model: this.config.model,
@@ -315,7 +315,8 @@ class HttpClientLlm implements LlmClient {
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${truncate(await response.text())}`);
+        await response.body?.cancel();
+        throw new Error(`HTTP ${response.status}`);
       }
       if (this.config.provider === "ollama") {
         const parsed = await readJson<OllamaResponse>(response);
@@ -380,13 +381,11 @@ class HttpClientLlm implements LlmClient {
         return { value: validation.data, raw: second, repaired: true, error: null };
       }
     }
-    const raw = second ?? first ?? "";
     this.logger.warn("model returned invalid JSON, using deterministic fallback", {
       first_error: firstError,
       duration_ms: Date.now() - startedAt,
       max_tokens: maxTokens,
       reasoning_effort: this.config.reasoningEffort,
-      raw_preview: truncate(raw, 400),
     });
     return {
       value: null,

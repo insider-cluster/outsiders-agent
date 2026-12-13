@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { loadConfig } from "../src/config.ts";
 import { createLogger } from "../src/logger.ts";
 import { AgentJobs } from "../src/agent/jobs.ts";
+import { JobSlot } from "../src/agent/job-slot.ts";
 import type { AgentLoop, RunSummary } from "../src/agent/loop.ts";
 
 function summary(): RunSummary {
@@ -152,4 +153,63 @@ test("scheduled evaluations wait for signal work and remember completed sessions
   const afterRestart = new AgentJobs(config, loop, createLogger("error"));
   assert.equal((await afterRestart.triggerEval("external", scheduled)).reason, "already_evaluated");
   assert.equal(calls, 1);
+});
+
+test("capture reserves job admission and shutdown aborts and joins an accepted poll", async () => {
+  const slot = new JobSlot();
+  const releaseCapture = slot.acquire("capture");
+  assert.ok(releaseCapture);
+  const config = loadConfig({ MOCK_MODE: "true", LOG_LEVEL: "error" });
+  let observedAbort = false;
+  const jobs = new AgentJobs(config, {
+    schedulerStatus: () => ({
+      running: false, enabled: false, interval_seconds: 120, last_run_at: null, polls: 0, last_error: null,
+    }),
+    async runPoll(signal) {
+      await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true }));
+      observedAbort = true;
+      return summary();
+    },
+    evaluateRecent: async () => 0,
+  }, createLogger("error"), slot);
+  assert.equal((await jobs.triggerPoll("external")).reason, "already_running:capture");
+  releaseCapture();
+  assert.equal((await jobs.triggerPoll("internal")).accepted, true);
+  await jobs.shutdown();
+  assert.equal(observedAbort, true);
+  assert.equal(slot.kind, null);
+  assert.equal((await jobs.triggerPoll("external")).reason, "shutting_down");
+});
+
+test("a partial evaluation does not close the scheduled session", async () => {
+  const config = loadConfig({ MOCK_MODE: "true", LOG_LEVEL: "error" });
+  let failures = 1;
+  const loop = {
+    schedulerStatus: () => ({
+      running: false, enabled: false, interval_seconds: 120, last_run_at: null, polls: 0, last_error: null,
+    }),
+    runPoll: async () => summary(),
+    evaluateRecent: async () => 0,
+    evaluateBatchRecent: async () => ({ written: 1, failed: failures, missing: 1, notDue: 0, notEligible: 0 }),
+  };
+  let last: string | null = null;
+  const scheduled = {
+    session: "2026-12-04",
+    db: {
+      getAppState: () => last,
+      setAppState: (_key: string, session: string) => { last = session; },
+    },
+  };
+  const jobs = new AgentJobs(config, loop, createLogger("error"));
+  assert.equal((await jobs.triggerEval("external", scheduled)).accepted, true);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(last, null);
+  assert.equal(jobs.evaluationStatus().last_run?.error, "evaluation_partially_failed");
+  assert.equal(jobs.evaluationStatus().last_run?.outcome?.written, 1);
+
+  failures = 0;
+  assert.equal((await jobs.triggerEval("external", scheduled)).accepted, true);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(last, scheduled.session);
+  assert.equal(jobs.evaluationStatus().last_run?.error, null);
 });

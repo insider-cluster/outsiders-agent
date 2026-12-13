@@ -7,7 +7,7 @@ test("mock mode is the default and needs no credentials", () => {
   const config = loadConfig({});
   assert.equal(config.mockMode, true);
   assert.equal(config.port, 3000);
-  assert.equal(config.dbPath, "./data/outsiders.db");
+  assert.equal(config.databaseUrl, "");
   assert.equal(config.rules.clusterDays, 5);
   assert.equal(config.rules.clusterMinInsiders, 3);
   assert.equal(config.rules.minBuyCluster, 10_000);
@@ -74,4 +74,11 @@ test("legacy environment variables cannot override fixed ruleset thresholds", ()
 test("an unknown active ruleset reports the available IDs", () => {
   assert.throws(() => loadConfig({ ACTIVE_RULESET: "2026-12-06-typo" }),
     /ACTIVE_RULESET.*2026-12-04-min-cluster-size.*2026-12-06-officer-or-breadth/);
+});
+
+test("unknown booleans and invalid cross-field settings fail early", () => {
+  assert.throws(() => loadConfig({ MOCK_MODE: "flase" }), /MOCK_MODE/);
+  assert.throws(() => loadConfig({ AGENT_FEEDBACK_HORIZON: "21" }), /AGENT_FEEDBACK_HORIZON/);
+  assert.throws(() => loadConfig({ AGENT_TRIAGE_TOP_K: "8", AGENT_TRIAGE_MAX_CANDIDATES: "7" }), /AGENT_TRIAGE_TOP_K/);
+  assert.throws(() => loadConfig({ DATABASE_URL: "https://example.test/db" }), /DATABASE_URL/);
 });

@@ -1,41 +1,52 @@
-import { readdir } from "node:fs/promises";
-import { extname } from "node:path";
+import { z } from "zod";
+import MinimumClusterSize from "./rulesets/2026-12-04-min-cluster-size.ts";
+import OfficerOrBreadth from "./rulesets/2026-12-06-officer-or-breadth.ts";
 import type { Ruleset } from "./types.ts";
 
 export const DEFAULT_RULESET = "2026-12-04-min-cluster-size";
 export const ACTIVE_RULESET_STATE_KEY = "rules:active";
 
-export type RulesetId = string;
+const definitions = {
+  "2026-12-04-min-cluster-size": new MinimumClusterSize(),
+  "2026-12-06-officer-or-breadth": new OfficerOrBreadth(),
+} satisfies Record<string, Ruleset>;
 
-async function loadRulesets(): Promise<Readonly<Record<RulesetId, Ruleset>>> {
-  const directory = new URL("./rulesets/", import.meta.url);
-  const extension = extname(new URL(import.meta.url).pathname);
-  const filenames = (await readdir(directory, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && extname(entry.name) === extension)
-    .map((entry) => entry.name)
-    .sort();
-  const entries = await Promise.all(filenames.map(async (filename) => {
-    const id = filename.slice(0, -extension.length);
-    if (!/^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) {
-      throw new Error(`Invalid ruleset filename: ${filename}. Use YYYY-MM-DD-short-name${extension}.`);
-    }
-    const { default: RulesetClass } = await import(new URL(filename, directory).href) as { default: new () => Ruleset };
-    if (typeof RulesetClass !== "function") throw new Error(`${filename} must default-export a ruleset class.`);
-    const ruleset = new RulesetClass();
-    if (!ruleset.metadata || typeof ruleset.qualityMinimumCluster !== "function" ||
-      typeof ruleset.qualitySingleTrade !== "function") {
-      throw new Error(`Invalid ruleset implementation: ${filename}.`);
-    }
-    return [id, ruleset] as const;
-  }));
-  return Object.freeze(Object.fromEntries(entries));
+export type RulesetId = keyof typeof definitions;
+export const RULESETS: Readonly<Record<RulesetId, Ruleset>> = Object.freeze(definitions);
+
+const metadataSchema = z.object({
+  label: z.string().min(1),
+  thresholds: z.strictObject({
+    clusterDays: z.number().int().positive(),
+    minBuyCluster: z.number().nonnegative(),
+    clusterMinInsiders: z.number().int().positive(),
+    minTotal: z.number().nonnegative(),
+    bigTrade: z.number().positive(),
+    stakeJumpPct: z.number().nonnegative(),
+    dropPct: z.number().min(0).max(100),
+    expireDays: z.number().int().positive(),
+    singleBigEnabled: z.boolean(),
+  }),
+  description: z.object({ cluster: z.string().min(1), single: z.string().min(1) }),
+  clusterCodePreamble: z.string().optional(),
+  singleCodePreamble: z.string().optional(),
+  clusterReasons: z.record(z.string(), z.string().min(1)).optional(),
+});
+
+for (const [id, ruleset] of Object.entries(RULESETS)) {
+  if (!/^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) ||
+    !z.iso.date().safeParse(id.slice(0, 10)).success || !metadataSchema.safeParse(ruleset.metadata).success) {
+    throw new Error(`Invalid registered ruleset: ${id}`);
+  }
+  Object.freeze(ruleset.metadata.description);
+  Object.freeze(ruleset.metadata.thresholds);
+  if (ruleset.metadata.clusterReasons) Object.freeze(ruleset.metadata.clusterReasons);
+  Object.freeze(ruleset.metadata);
+  Object.freeze(ruleset);
 }
 
-export const RULESETS = await loadRulesets();
-if (!Object.hasOwn(RULESETS, DEFAULT_RULESET)) throw new Error(`Default ruleset ${DEFAULT_RULESET} is missing.`);
-
 export function getRuleset(id: RulesetId): Ruleset {
-  const ruleset = Object.hasOwn(RULESETS, id) ? RULESETS[id] : undefined;
+  const ruleset = isRulesetId(id) ? RULESETS[id] : undefined;
   if (!ruleset) throw new Error(`Unknown ruleset: ${id}`);
   return ruleset;
 }
@@ -44,6 +55,6 @@ export function getRulesConfig(rulesetId: RulesetId) {
   return { ...getRuleset(rulesetId).metadata.thresholds, rulesetId };
 }
 
-export function isRulesetId(value: string): boolean {
+export function isRulesetId(value: string): value is RulesetId {
   return Object.hasOwn(RULESETS, value);
 }

@@ -15,10 +15,13 @@ import { randomUUID } from "node:crypto";
 import type { AppConfig } from "../config.ts";
 import type { AgentDb } from "../db-interface.ts";
 import type { AgentLoop } from "../agent/loop.ts";
+import { JobSlot } from "../agent/job-slot.ts";
 import type { BackfillDay, BackfillMode, BackfillProgress, BackfillResult, RunSummary } from "../agent/loop.ts";
 import { SecError } from "../edgar/client.ts";
 import type { DownloadProgress } from "../edgar/download.ts";
 import type { Logger } from "../logger.ts";
+import { isRulesetId, type RulesetId } from "../rules/registry.ts";
+import type { ActiveRuleset } from "../rules/selection.ts";
 import {
   SpriteTaskHold,
   type AcquireResult,
@@ -37,6 +40,7 @@ export interface CaptureRequest {
   /** Older snapshots without a mode resume as combined replays. */
   mode?: BackfillMode;
   downloadId?: string;
+  rulesetId?: RulesetId;
   from: string;
   to: string;
   maxDocumentsPerDay: number;
@@ -84,10 +88,12 @@ export interface CaptureTaskHold {
 
 export interface CaptureJobDeps {
   config: AppConfig;
-  loop: AgentLoop;
+  loop: Pick<AgentLoop, "schedulerStatus" | "runBackfill">;
   db: AgentDb;
   logger: Logger;
   hold?: CaptureTaskHold;
+  slot?: JobSlot;
+  rulesets?: Pick<ActiveRuleset, "current">;
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -205,22 +211,28 @@ function messageOf(error: unknown): string {
 
 export class CaptureJobManager {
   private readonly config: AppConfig;
-  private readonly loop: AgentLoop;
+  private readonly loop: CaptureJobDeps["loop"];
   private readonly db: AgentDb;
   private readonly logger: Logger;
   private readonly hold: CaptureTaskHold;
+  private readonly slot: JobSlot;
+  private readonly rulesets?: Pick<ActiveRuleset, "current">;
   private snapshot: CaptureSnapshot = initialSnapshot();
   private readonly ready: Promise<void>;
   private persistChain: Promise<void> = Promise.resolve();
   private active = false;
   private downloadAbort?: AbortController;
   private work?: Promise<void>;
+  private releaseSlot?: () => void;
+  private stopping = false;
 
   constructor(deps: CaptureJobDeps) {
     this.config = deps.config;
     this.loop = deps.loop;
     this.db = deps.db;
     this.logger = deps.logger.child("capture");
+    this.slot = deps.slot ?? new JobSlot();
+    this.rulesets = deps.rulesets;
     this.hold =
       deps.hold ??
       new SpriteTaskHold(this.logger, "1h", "outsiders-agent-capture");
@@ -305,6 +317,7 @@ export class CaptureJobManager {
     const request: CaptureRequest = {
       mode,
       ...(mode === "download" ? { downloadId: randomUUID() } : {}),
+      ...(mode !== "download" ? { rulesetId: (this.rulesets?.current() ?? this.config.rules).rulesetId } : {}),
       from,
       to,
       maxDocumentsPerDay,
@@ -322,7 +335,7 @@ export class CaptureJobManager {
         started_at: new Date().toISOString(),
         task: this.hold.snapshot(),
       };
-      await this.persist(Boolean(request.downloadId));
+      await this.persist(true);
     } catch (error) {
       this.snapshot = previous;
       await this.releaseTask();
@@ -337,7 +350,8 @@ export class CaptureJobManager {
       force: request.force,
       deliver: request.deliver,
     });
-    this.launch(request, from, false);
+    if (this.stopping) await this.releaseTask();
+    else this.launch(request, from, false);
     return this.status();
   }
 
@@ -366,6 +380,9 @@ export class CaptureJobManager {
       );
     }
     this.assertAvailable(request.mode ?? "replay");
+    if (request.rulesetId && !isRulesetId(request.rulesetId)) {
+      throw new CaptureError("ruleset_unavailable", "The ruleset pinned to this job is not available.", 409);
+    }
 
     const last = this.snapshot.days.at(-1);
     let from = request.from;
@@ -383,7 +400,10 @@ export class CaptureJobManager {
       return this.status();
     }
 
-    return this.continue(request, from, this.snapshot.retry_days);
+    const pinned = request.mode !== "download" && !request.rulesetId
+      ? { ...request, rulesetId: (this.rulesets?.current() ?? this.config.rules).rulesetId }
+      : request;
+    return this.continue(pinned, from, this.snapshot.retry_days);
   }
 
   async retryFailed(): Promise<CaptureSnapshot> {
@@ -407,6 +427,7 @@ export class CaptureJobManager {
     this.snapshot = {
       ...previous,
       state: "running",
+      request,
       retry_days: retryDays,
       error: null,
       result: null,
@@ -417,7 +438,7 @@ export class CaptureJobManager {
       completed_days: previous.days.length,
     };
     try {
-      await this.persist(Boolean(request.downloadId));
+      await this.persist(true);
     } catch (error) {
       this.snapshot = previous;
       await this.releaseTask();
@@ -428,13 +449,14 @@ export class CaptureJobManager {
       to: request.to,
       completed_days: this.snapshot.days.length,
     });
-    this.launch(request, from, true);
+    if (this.stopping) await this.releaseTask();
+    else this.launch(request, from, true);
     return this.status();
   }
 
   /** Release the lease and mark a running capture as interrupted on shutdown. */
   async shutdown(): Promise<void> {
-    const downloadWork = this.downloadAbort ? this.work : undefined;
+    this.stopping = true;
     if (this.snapshot.state === "running") {
       this.snapshot.cancel_requested = true;
       this.snapshot.state = "interrupted";
@@ -442,16 +464,18 @@ export class CaptureJobManager {
       this.snapshot.current_day = null;
       this.snapshot.finished_at = new Date().toISOString();
       this.downloadAbort?.abort();
-      await this.persist();
-    }
-    if (downloadWork) {
-      await downloadWork;
+      try {
+        await this.persist();
+      } finally {
+        await this.work;
+      }
       return;
     }
-    await this.hold.release();
+    await this.work;
   }
 
   private assertAvailable(mode: BackfillMode): void {
+    if (this.stopping) throw new CaptureError("shutting_down", "The service is shutting down.", 409);
     if (this.config.mockMode) {
       throw new CaptureError("capture_unavailable", "Historical operations require MOCK_MODE=false.", 409);
     }
@@ -469,6 +493,9 @@ export class CaptureJobManager {
   }
 
   private async acquireTask(): Promise<void> {
+    const release = this.slot.acquire("capture");
+    if (!release) throw new CaptureError("agent_running", "Another job is already running.", 409);
+    this.releaseSlot = release;
     this.active = true;
     try {
       const acquired = await this.hold.acquire();
@@ -481,8 +508,9 @@ export class CaptureJobManager {
           409,
         );
       }
+      if (this.stopping) throw new CaptureError("shutting_down", "The service is shutting down.", 409);
     } catch (error) {
-      this.active = false;
+      await this.releaseTask();
       throw error;
     }
   }
@@ -493,11 +521,13 @@ export class CaptureJobManager {
     } finally {
       this.active = false;
       this.downloadAbort = undefined;
+      this.releaseSlot?.();
+      this.releaseSlot = undefined;
     }
   }
 
   private launch(request: CaptureRequest, from: string, resuming: boolean): void {
-    this.downloadAbort = request.downloadId ? new AbortController() : undefined;
+    this.downloadAbort = new AbortController();
     if (this.snapshot.cancel_requested) this.downloadAbort?.abort();
     this.work = this.execute(request, from, resuming).catch((error: unknown) => {
       this.logger.error("capture cleanup failed", { error: messageOf(error) });
@@ -517,19 +547,20 @@ export class CaptureJobManager {
           .map((day) => ({ ...day }))
       : [];
     const seedTotals = totalsFromDays(seedDays);
-    if (resuming && !request.downloadId) {
-      // Keep the loop's progress pushes out of `seedDays`, which is also used
-      // to build the final merged list.
-      this.snapshot.days = [...seedDays];
-      this.snapshot.completed_days = seedDays.length;
-      this.snapshot.last_day = seedDays.at(-1) ?? null;
-      this.snapshot.result = null;
-      await this.persist();
-    }
     try {
+      if (resuming && !request.downloadId) {
+        // Keep the loop's progress pushes out of `seedDays`, which is also used
+        // to build the final merged list.
+        this.snapshot.days = [...seedDays];
+        this.snapshot.completed_days = seedDays.length;
+        this.snapshot.last_day = seedDays.at(-1) ?? null;
+        this.snapshot.result = null;
+        await this.persist();
+      }
       const result = await this.loop.runBackfill(
         {
           mode: request.mode,
+          rulesetId: request.rulesetId,
           from,
           to: request.to,
           maxDocumentsPerDay: request.maxDocumentsPerDay,

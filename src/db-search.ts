@@ -14,22 +14,20 @@ const signalTextFields = [
 export function signalTextSearch(
   query: string,
   table: "signals" | "candidates",
-  dialect: "sqlite" | "postgres",
 ): { clauses: string[]; params: string[] } {
   const params = query.trim().split(/\s+/u).filter(Boolean).map(likePattern);
-  const payload = dialect === "postgres" ? "payload::json" : "payload";
+  const payload = "payload::json";
   const fields = signalTextFields.map((field) => `${payload} ->> '${field}'`);
   fields.push("event_id", "status");
   if (table === "candidates") {
     fields.push(`${payload} ->> 'reasons'`, `${payload} ->> 'members'`, "reason_codes");
   }
   const text = fields.map((field) => `COALESCE(${field}, '')`).join(" || ' ' || ");
-  const operator = dialect === "postgres" ? "ILIKE" : "LIKE";
-  return { clauses: params.map(() => `(${text}) ${operator} ? ESCAPE '!'`), params };
+  return { clauses: params.map(() => `(${text}) ILIKE ? ESCAPE '!'`), params };
 }
 
-export function signalListSearch(filters: SignalFilters, dialect: "sqlite" | "postgres") {
-  const { clauses, params } = signalTextSearch(filters.query ?? "", "signals", dialect);
+export function signalListSearch(filters: SignalFilters) {
+  const { clauses, params } = signalTextSearch(filters.query ?? "", "signals");
   const comparisons = [
     ["UPPER(ticker) = UPPER(?)", filters.ticker],
     ["kind = ?", filters.kind],

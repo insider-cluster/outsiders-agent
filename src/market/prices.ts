@@ -13,14 +13,17 @@
  */
 
 import type { FetchLike } from "../http.ts";
-import { readJson, truncate } from "../http.ts";
 import type { Logger } from "../logger.ts";
 import type { Enrichment } from "../rules/types.ts";
+import { YahooMarketData, yahooSymbol, type MarketData } from "./yahoo.ts";
+
+export { barsFromYahoo } from "./yahoo.ts";
 
 export interface PriceEnrichmentOptions {
   priceApiUrl: string;
   logger: Logger;
   fetchImpl?: FetchLike;
+  marketData?: MarketData;
   /** Abort threshold for a single request. */
   timeoutMs?: number;
   /** How long a successful answer stays usable. */
@@ -49,19 +52,6 @@ export interface PriceSnapshot {
   last_change1m: number | null;
 }
 
-interface YahooChartResponse {
-  chart?: {
-    error?: { code?: string; description?: string } | null;
-    result?: Array<{
-      timestamp?: number[];
-      indicators?: {
-        adjclose?: Array<{ adjclose?: Array<number | null> }>;
-        quote?: Array<{ close?: Array<number | null> }>;
-      };
-    }>;
-  };
-}
-
 interface CacheEntry {
   value: Enrichment | null;
   expiresAt: number;
@@ -69,30 +59,9 @@ interface CacheEntry {
 
 const SYMBOL = /^[A-Za-z0-9^=.\-]{1,12}$/;
 
-function yahooSymbol(ticker: string): string {
-  return ticker.trim().toUpperCase().replaceAll(".", "-");
-}
-
 function round(value: number, digits = 4): number {
   const factor = 10 ** digits;
   return Math.round(value * factor) / factor;
-}
-
-/** Extract aligned (date, close) pairs from a Yahoo chart payload. */
-export function barsFromYahoo(body: YahooChartResponse): Array<{ date: string; close: number }> {
-  const result = body.chart?.result?.[0];
-  const timestamps = result?.timestamp ?? [];
-  const adjusted = result?.indicators?.adjclose?.[0]?.adjclose ?? [];
-  const close = result?.indicators?.quote?.[0]?.close ?? [];
-  const bars: Array<{ date: string; close: number }> = [];
-  for (let index = 0; index < timestamps.length; index += 1) {
-    const timestamp = timestamps[index];
-    const value = adjusted[index] ?? close[index];
-    if (timestamp === undefined || value === null || value === undefined) continue;
-    if (!Number.isFinite(value) || value <= 0) continue;
-    bars.push({ date: new Date(timestamp * 1000).toISOString().slice(0, 10), close: Number(value) });
-  }
-  return bars;
 }
 
 /**
@@ -114,9 +83,8 @@ export function change1mFromBars(
 
 export class PriceEnricher {
   readonly enabled: boolean;
-  private readonly url: string;
   private readonly logger: Logger;
-  private readonly fetchImpl: FetchLike;
+  private readonly marketData: MarketData;
   private readonly timeoutMs: number;
   private readonly cacheTtlMs: number;
   private readonly failureTtlMs: number;
@@ -137,9 +105,8 @@ export class PriceEnricher {
 
   constructor(options: PriceEnrichmentOptions) {
     this.enabled = Boolean(options.priceApiUrl);
-    this.url = options.priceApiUrl;
     this.logger = options.logger.child("prices");
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.marketData = options.marketData ?? new YahooMarketData(options.priceApiUrl, options.fetchImpl);
     this.timeoutMs = options.timeoutMs ?? 8_000;
     this.cacheTtlMs = options.cacheTtlMs ?? 15 * 60_000;
     this.failureTtlMs = options.failureTtlMs ?? 60_000;
@@ -195,29 +162,11 @@ export class PriceEnricher {
   private async fetchOne(symbol: string): Promise<Enrichment | null> {
     const now = Date.now();
     const start = new Date(now - this.lookbackDays * 86_400_000);
-    const url =
-      `${this.url}/${encodeURIComponent(symbol)}` +
-      `?period1=${Math.floor(start.getTime() / 1000)}` +
-      `&period2=${Math.floor(now / 1000)}` +
-      "&interval=1d&includeAdjustedClose=true";
-
     this.requests += 1;
-    const response = await this.fetchImpl(url, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; OutsidersAgent/0.1)",
-        Accept: "application/json",
-      },
-      // Hard timeout: a slow or blocked endpoint never stalls the poll.
-      signal: AbortSignal.timeout(this.timeoutMs),
+    const bars = await this.marketData.dailyBars(symbol, {
+      start, end: new Date(now), timeoutMs: this.timeoutMs, close: "per-bar-fallback",
     });
-    if (!response.ok) {
-      throw new Error(`price API HTTP ${response.status}: ${truncate(await response.text(), 120)}`);
-    }
-    const body = await readJson<YahooChartResponse>(response);
-    if (body.chart?.error) {
-      throw new Error(`price API error: ${body.chart.error.description ?? body.chart.error.code ?? "unknown"}`);
-    }
-    const change1m = change1mFromBars(barsFromYahoo(body), this.tradingDays);
+    const change1m = change1mFromBars(bars, this.tradingDays);
     const value: Enrichment | null = change1m === null ? null : { change1m };
     this.cache.set(symbol, {
       value,

@@ -99,7 +99,8 @@ export class ExaNews implements Connector {
         signal: AbortSignal.timeout(12_000),
       });
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${truncate(await response.text())}`);
+        await response.body?.cancel();
+        throw new Error(`HTTP ${response.status}`);
       }
       const body = await readJson<ExaResponse>(response);
       return (body.results ?? [])
@@ -167,7 +168,8 @@ export class ExaNews implements Connector {
           signal: AbortSignal.timeout(12_000),
         });
         if (!response.ok) {
-          throw new Error(`HTTP ${response.status}: ${truncate(await response.text())}`);
+          await response.body?.cancel();
+          throw new Error(`HTTP ${response.status}`);
         }
         const body = await readJson<ExaResponse>(response);
         const items: NewsItem[] = [];

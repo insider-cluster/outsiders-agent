@@ -9,7 +9,7 @@ information by law.
 | Data | Nature | Where it lives |
 |---|---|---|
 | Raw Form 4 | public | not stored in full, only normalized fields |
-| Purchases and sales | public, derived | SQLite (mock/tests) or Supabase Postgres (production) |
+| Purchases | public, derived | PostgreSQL (Supabase in production) |
 | Signals | derived, public | same database and Telegram |
 | Valuations | derived, synthetic in mock | same database |
 | Tokens and keys | secrets | `.env` or Sprites connectors |
@@ -68,10 +68,8 @@ and `kind` filter, passed to parameterized queries. `/healthz` does expose
 detection thresholds, scheduler state and connector status: that is operational
 metadata, not credentials.
 
-The API also has `POST /api/feedback/apply`, which applies feedback for
-evaluations already stored in the database. It is idempotent, cannot create
-signals and does not accept arbitrary weights, but it is a write endpoint and
-should be protected if the public URL is exposed to untrusted traffic.
+`POST /api/feedback/apply` requires `POLL_SECRET`. It is idempotent per event and
+horizon, reads existing evaluations and does not accept arbitrary weights.
 
 The `/admin` console is separate and protected by HTTP Basic with `ADMIN_USER`
 and `ADMIN_PASSWORD`. If `ADMIN_PASSWORD` is empty, both the page and the
@@ -197,8 +195,7 @@ labeled `source: "synthetic"`. They must not be presented as real results.
 
 - The database grows by a few kilobytes per signal. There is no automatic
   expiry.
-- Signals can be deleted from Supabase in production or from the SQLite file in
-  mock/local mode.
+- Signals live in PostgreSQL, in separate schemas for live and mock mode.
 - Telegram keeps messages according to its own rules.
 - Sprite logs stay in `/.sprite/logs/services/` and can be rotated or deleted.
 - Sprites checkpoints include the filesystem and therefore `.env`; the Supabase

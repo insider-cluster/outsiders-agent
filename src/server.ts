@@ -6,35 +6,35 @@
  * public SEC-derived signals, never configuration values or credentials.
  */
 
-import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { Hono } from "hono";
 
 import type { AppConfig } from "./config.ts";
-import type { AgentDb } from "./db-interface.ts";
+import type { AgentDb, EvaluationScope } from "./db-interface.ts";
 import type { ConnectorSet } from "./connectors/base.ts";
 import type { SignalBus } from "./bus.ts";
-import type { AgentLoop } from "./agent/loop.ts";
-import type { AgentJobs, TriggerReason } from "./agent/jobs.ts";
+import type { AgentLoop, RunSummary } from "./agent/loop.ts";
+import type { AgentJobs } from "./agent/jobs.ts";
 import type { LlmClient } from "./agent/llm.ts";
 import type { TelegramCommands, TelegramUpdate } from "./connectors/telegram-commands.ts";
 import type { Logger } from "./logger.ts";
 import type { CandidateStatus, SignalEvent } from "./rules/types.ts";
-import { applyFeedback } from "./agent/weights.ts";
 import { formatEvent } from "./connectors/telegram.ts";
 import { CaptureError, CaptureJobManager } from "./admin/capture-job.ts";
 import { buildDiagnostics } from "./admin/diagnostics.ts";
 import { isHorizon } from "./eval/returns.ts";
 import { proposeRules } from "./eval/proposals.ts";
-import { ACTIVE_RULESET_STATE_KEY, RULESETS, getRulesConfig, isRulesetId } from "./rules/registry.ts";
+import { RULESETS, isRulesetId } from "./rules/registry.ts";
+import { ActiveRuleset } from "./rules/selection.ts";
+import { equalSecret, parseBasicAuth } from "./http/auth.ts";
+import { registerJobRoutes } from "./http/job-routes.ts";
+import { registerRulesetComparison } from "./http/ruleset-comparison.ts";
+import type { MarketData } from "./market/yahoo.ts";
 
 export const SERVICE_NAME = "outsiders-agent";
 export const SERVICE_VERSION = "0.1.0";
-const easternDate = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
-});
 
 const FALLBACK_HTML = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Outsiders</title><body><h1>Outsiders</h1><p>Status page not found in the build. Run npm run build.</p></body></html>`;
 
@@ -124,10 +124,12 @@ export interface AppDeps {
   bus: SignalBus;
   connectors: ConnectorSet;
   llm: LlmClient;
-  loop: AgentLoop;
-  jobs?: AgentJobs;
-  telegramCommands?: TelegramCommands;
+  loop: Pick<AgentLoop, "priceStatus" | "schedulerStatus" | "runBackfill">;
+  jobs?: Pick<AgentJobs, "triggerPoll" | "triggerEval" | "evaluationStatus" | "snapshot">;
+  telegramCommands?: Pick<TelegramCommands, "handleUpdate">;
   capture?: CaptureJobManager;
+  rulesets?: ActiveRuleset;
+  comparisonMarket?: MarketData;
   logger: Logger;
   startedAt?: number;
 }
@@ -138,39 +140,20 @@ function clampLimit(raw: string | undefined): number {
   return Math.max(1, Math.min(200, Math.trunc(parsed)));
 }
 
-function parseTriggerReason(value: unknown): TriggerReason | null {
-  return value === "external" || value === "internal" ? value : null;
-}
-
-function bearerToken(header: string | undefined): string {
-  if (!header) return "";
-  return header.replace(/^Bearer\s+/i, "").trim();
-}
-
 const ADMIN_REALM = 'Basic realm="Outsiders Admin", charset="UTF-8"';
-
-function digest(value: string): Buffer {
-  return createHash("sha256").update(value, "utf8").digest();
-}
-
-function equalSecret(provided: string, expected: string): boolean {
-  return timingSafeEqual(digest(provided), digest(expected));
-}
-
-function parseBasicAuth(header: string | undefined): { user: string; password: string } | null {
-  if (!header || !header.toLowerCase().startsWith("basic ")) return null;
-  try {
-    const decoded = Buffer.from(header.slice(6).trim(), "base64").toString("utf8");
-    const separator = decoded.indexOf(":");
-    if (separator < 0) return null;
-    return { user: decoded.slice(0, separator), password: decoded.slice(separator + 1) };
-  } catch {
-    return null;
-  }
-}
 
 function sseFrame(event: string, data: unknown): Uint8Array {
   return new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+function publicRunSummary(summary: RunSummary | null | undefined) {
+  return summary ? { ...summary, errors: summary.errors.map(() => "stage_error") } : null;
+}
+
+function evaluationScope(ruleset: string | undefined, source: string | undefined): EvaluationScope | null {
+  if (ruleset && ruleset !== "legacy" && !/^\d{4}-\d{2}-\d{2}-[a-z0-9-]+$/.test(ruleset)) return null;
+  if (source && source !== "synthetic" && source !== "yahoo") return null;
+  return { ruleset, source: source === "synthetic" || source === "yahoo" ? source : undefined };
 }
 
 export function createApp(deps: AppDeps): Hono {
@@ -182,11 +165,11 @@ export function createApp(deps: AppDeps): Hono {
   const adminHtml = loadAdminHtml();
   const favicon = loadFavicon();
   const ogImage = loadOgImage();
+  const rulesets = deps.rulesets ?? new ActiveRuleset(config.rules, db, logger);
   const capture =
-    deps.capture ?? new CaptureJobManager({ config, loop, db, logger });
+    deps.capture ?? new CaptureJobManager({ config, loop, db, logger, rulesets });
   const adminEnabled = config.admin.password.length > 0;
   const app = new Hono();
-  let rulesetWrites = Promise.resolve();
 
   app.use("*", async (c, next) => {
     await next();
@@ -242,11 +225,12 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get("/api/admin/rules", (c) => {
     c.header("Cache-Control", "no-store");
-    const { rulesetId, ...settings } = config.rules;
+    const { rulesetId, ...settings } = rulesets.current();
     return c.json({
       active: rulesetId,
       settings,
       mock_mode: config.mockMode,
+      comparison_max_days: config.admin.captureMaxDays,
       rulesets: Object.entries(RULESETS).map(([id, ruleset]) => {
         const { label, description, thresholds, clusterCodePreamble, singleCodePreamble } = ruleset.metadata;
         return {
@@ -264,6 +248,8 @@ export function createApp(deps: AppDeps): Hono {
     });
   });
 
+  registerRulesetComparison(app, { config, db, logger, marketData: deps.comparisonMarket });
+
   app.put("/api/admin/rules/active", async (c) => {
     c.header("Cache-Control", "no-store");
     if (c.req.header("x-outsiders-action") !== "activate-ruleset") {
@@ -275,16 +261,7 @@ export function createApp(deps: AppDeps): Hono {
       return c.json({ error: "invalid_ruleset" }, 400);
     }
 
-    // Keep the database and in-memory selection in the same order when admins
-    // submit overlapping changes. Publish the selection only after it is saved.
-    const write = rulesetWrites.then(async () => {
-      const previous = config.rules.rulesetId;
-      await db.setAppState(ACTIVE_RULESET_STATE_KEY, id);
-      config.rules = getRulesConfig(id);
-      if (previous !== id) logger.info("active ruleset changed", { previous, active: id });
-    });
-    rulesetWrites = write.catch(() => {});
-    await write;
+    await rulesets.activate(id);
     return c.json({ active: id });
   });
 
@@ -325,6 +302,9 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get("/healthz", async (c) => {
     const stats = await db.stats();
+    const prices = loop.priceStatus?.() ?? null;
+    const scheduler = loop.schedulerStatus();
+    const job = jobs?.snapshot() ?? null;
     return c.json({
       status: "ok",
       service: SERVICE_NAME,
@@ -338,70 +318,22 @@ export function createApp(deps: AppDeps): Hono {
         provider: llm.provider,
         detail: llm.statusText,
       },
-      prices: loop.priceStatus?.() ?? null,
-      scheduler: loop.schedulerStatus(),
-      jobs: jobs?.snapshot() ?? null,
+      prices: prices ? { ...prices, last_error: prices.last_error ? "price_error" : null } : null,
+      scheduler: {
+        ...scheduler, last_error: scheduler.last_error ? "poll_error" : null,
+        last_summary: publicRunSummary(scheduler.last_summary),
+      },
+      jobs: job ? {
+        ...job, last_error: job.last_error ? "job_error" : null,
+        last_summary: publicRunSummary(job.last_summary),
+      } : null,
       sse_clients: bus.size,
-      rules: config.rules,
+      rules: rulesets.current(),
       timestamp: new Date().toISOString(),
     });
   });
 
-  app.on("POST", ["/api/poll", "/internal/poll"], async (c) => {
-    if (!jobs) return c.json({ error: "jobs_not_configured" }, 503);
-    if (!config.jobs.pollSecret) return c.json({ error: "poll_not_configured" }, 503);
-    if (!equalSecret(bearerToken(c.req.header("authorization")), config.jobs.pollSecret)) {
-      return c.json({ error: "unauthorized" }, 401);
-    }
-
-    let body: Record<string, unknown> = {};
-    try {
-      const parsed = (await c.req.json()) as unknown;
-      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-        body = parsed as Record<string, unknown>;
-      }
-    } catch {
-      body = {};
-    }
-    const reason =
-      parseTriggerReason(c.req.header("x-trigger-reason")) ??
-      parseTriggerReason(body["reason"]) ??
-      "external";
-    const result = await jobs.triggerPoll(reason);
-    return c.json(result, 202);
-  });
-
-  app.on("POST", ["/api/eval", "/internal/eval"], async (c) => {
-    if (!jobs) return c.json({ error: "jobs_not_configured" }, 503);
-    if (!config.jobs.pollSecret) return c.json({ error: "poll_not_configured" }, 503);
-    if (!equalSecret(bearerToken(c.req.header("authorization")), config.jobs.pollSecret)) {
-      return c.json({ error: "unauthorized" }, 401);
-    }
-
-    let body: Record<string, unknown> = {};
-    try {
-      const parsed = (await c.req.json()) as unknown;
-      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-        body = parsed as Record<string, unknown>;
-      }
-    } catch {
-      body = {};
-    }
-    const reason =
-      parseTriggerReason(c.req.header("x-trigger-reason")) ??
-      parseTriggerReason(body["reason"]) ??
-      "external";
-    const session = c.req.header("x-evaluation-session");
-    if (session !== undefined && session !== easternDate.format(new Date())) {
-      return c.json({ error: "invalid_evaluation_session" }, 400);
-    }
-    const result = await jobs.triggerEval(reason, session ? { session, db } : undefined);
-    if (result.reason === "already_evaluated") return c.json(result, 200);
-    if (c.req.path === "/internal/eval" || result.accepted) {
-      return c.json(result, 202);
-    }
-    return c.json(result, result.reason.startsWith("already_running:") ? 409 : 503);
-  });
+  registerJobRoutes(app, { config, db, jobs, logger });
 
   app.post("/telegram/webhook", async (c) => {
     if (!telegramCommands || !config.telegram.webhookSecret) {
@@ -476,19 +408,21 @@ export function createApp(deps: AppDeps): Hono {
     const offset = Number(c.req.query("offset") ?? "0");
     const cohort = c.req.query("cohort") || undefined;
     if (!isHorizon(horizon)) return c.json({ error: "invalid_horizon" }, 400);
+    const scope = evaluationScope(c.req.query("ruleset"), c.req.query("source"));
+    if (!scope) return c.json({ error: "invalid_evaluation_scope" }, 400);
     if (!Number.isSafeInteger(offset) || offset < 0) return c.json({ error: "invalid_offset" }, 400);
     if (cohort !== undefined && cohort !== "alert" && cohort !== "watchlist") {
       return c.json({ error: "invalid_cohort" }, 400);
     }
     const limit = 25;
     const [summary, evals, weights] = await Promise.all([
-      db.evaluationSummary(horizon, cohort),
-      db.recentEvals(limit, { horizon, offset, cohort }),
+      db.evaluationSummary(horizon, cohort, scope),
+      db.recentEvals(limit, { horizon, offset, cohort, ...scope }),
       db.weightRows(),
     ]);
     return c.json({
-      horizon, offset, limit, summary, evals, weights,
-      rules: config.rules, agent: config.agent, mock_mode: config.mockMode, proposals_available: llm.enabled,
+      horizon, offset, limit, summary, evals, weights, scope,
+      rules: rulesets.current(), agent: config.agent, mock_mode: config.mockMode, proposals_available: llm.enabled,
     });
   });
 
@@ -500,6 +434,8 @@ export function createApp(deps: AppDeps): Hono {
     const horizon = Number(c.req.query("horizon"));
     const cohort = c.req.query("cohort") || undefined;
     if (!isHorizon(horizon)) return c.json({ error: "invalid_horizon" }, 400);
+    const evaluation = evaluationScope(c.req.query("ruleset"), c.req.query("source"));
+    if (!evaluation) return c.json({ error: "invalid_evaluation_scope" }, 400);
     if (cohort !== undefined && cohort !== "alert" && cohort !== "watchlist") {
       return c.json({ error: "invalid_cohort" }, 400);
     }
@@ -507,7 +443,7 @@ export function createApp(deps: AppDeps): Hono {
     const proposalStartedAt = Date.now();
     const scope = { horizon, cohort: cohort ?? "all" };
     logger.info("rule proposals requested", { ...scope, mock_mode: config.mockMode });
-    const ideas = await proposeRules({ horizon, cohort }, config, db, llm);
+    const ideas = await proposeRules({ horizon, cohort, ...evaluation }, { ...config, rules: rulesets.current() }, db, llm);
     if (!ideas) {
       logger.warn("rule proposals failed", { ...scope, duration_ms: Date.now() - proposalStartedAt });
       return c.json({ error: "rule_proposals_failed" }, 502);
@@ -546,10 +482,25 @@ export function createApp(deps: AppDeps): Hono {
     if (stage && !["triage", "news", "final"].includes(stage)) {
       return c.json({ error: "invalid_stage" }, 400);
     }
-    const decisions = await db.listDecisions(limit, {
+    const rows = await db.listDecisions(limit, {
       ...(action ? { action } : {}),
       ...(stage ? { stage } : {}),
     });
+    const decisions = rows.map((row) => ({
+      decisionId: row.decisionId,
+      eventId: row.eventId,
+      stage: row.stage,
+      action: row.action,
+      priority: row.priority,
+      confidence: row.confidence,
+      rationale: row.stage === "final" && row.action === "rejected" ? "Decision not available" : row.rationale,
+      model: row.model,
+      promptVersion: row.promptVersion,
+      fallback: row.fallback,
+      createdAt: row.createdAt,
+      ticker: row.ticker,
+      secUrl: row.secUrl,
+    }));
     return c.json({
       decisions,
       count: decisions.length,
@@ -576,38 +527,6 @@ export function createApp(deps: AppDeps): Hono {
     });
   });
 
-  app.post("/api/feedback/apply", async (c) => {
-    let body: Record<string, unknown> = {};
-    try {
-      const parsed = (await c.req.json()) as unknown;
-      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-        body = parsed as Record<string, unknown>;
-      }
-    } catch {
-      body = {};
-    }
-    const requested = body["horizon"];
-    const horizon =
-      typeof requested === "number" && Number.isInteger(requested) ? requested : config.agent.feedbackHorizon;
-    if (horizon < 1 || horizon > 365) {
-      return c.json({ error: "invalid_horizon" }, 400);
-    }
-    const result = await applyFeedback(horizon, { config, db, logger });
-    return c.json({
-      applied: result.applied,
-      updated_codes: result.updatedCodes,
-      horizon: result.horizon,
-      disabled: result.disabled,
-      weights: result.weights.map((row) => ({
-        code: row.code,
-        value: row.value,
-        samples: row.samples,
-        updated_at: row.updatedAt,
-      })),
-      generated_at: new Date().toISOString(),
-    });
-  });
-
   app.get("/api/admin/overview", async (c) => {
     await capture.whenReady();
     const [stats, counts, lastRejections, purchases, storageBytes] = await Promise.all([
@@ -621,7 +540,7 @@ export function createApp(deps: AppDeps): Hono {
     const jobSnapshot = jobs?.snapshot() ?? null;
     const connectorStatuses = connectors.statuses();
     const diagnostics = buildDiagnostics({
-      config,
+      config: { ...config, rules: rulesets.current() },
       stats,
       counts,
       scheduler,
@@ -648,7 +567,7 @@ export function createApp(deps: AppDeps): Hono {
         detail: llm.statusText,
       },
       thresholds: {
-        rules: config.rules,
+        rules: rulesets.current(),
         agent: config.agent,
         capture_max_days: config.admin.captureMaxDays,
         capture_default_documents_per_day: config.admin.captureDefaultDocumentsPerDay,
@@ -876,6 +795,8 @@ async function handleRequest(
   res: ServerResponse,
   logger: Logger,
 ): Promise<void> {
+  const controller = new AbortController();
+  res.once("close", () => controller.abort());
   try {
     const host = req.headers.host ?? "127.0.0.1";
     const url = `http://${host}${req.url ?? "/"}`;
@@ -893,9 +814,11 @@ async function handleRequest(
     const init: RequestInit & { duplex?: "half" } = {
       method: req.method ?? "GET",
       headers,
+      signal: controller.signal,
       ...(body ? { body, duplex: "half" } : {}),
     };
     const response = await app.fetch(new Request(url, init));
+    if (res.destroyed) return;
 
     res.statusCode = response.status;
     response.headers.forEach((value, key) => {
@@ -923,7 +846,16 @@ async function handleRequest(
         if (done) break;
         if (!value) continue;
         if (!res.write(Buffer.from(value))) {
-          await new Promise<void>((resolve) => res.once("drain", () => resolve()));
+          await new Promise<void>((resolve) => {
+            const resume = () => {
+              res.off("drain", resume);
+              controller.signal.removeEventListener("abort", resume);
+              resolve();
+            };
+            res.once("drain", resume);
+            controller.signal.addEventListener("abort", resume, { once: true });
+            if (controller.signal.aborted) resume();
+          });
         }
       }
     } finally {

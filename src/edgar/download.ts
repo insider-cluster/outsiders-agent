@@ -32,7 +32,7 @@ interface DownloadOptions {
 
 async function planDay(
   db: AgentDb,
-  sec: SecClient,
+  sec: HistoricalSource,
   jobId: string,
   day: string,
   limit: number,
@@ -56,13 +56,15 @@ async function planDay(
   return plan;
 }
 
-export async function downloadDateRange(db: AgentDb, sec: SecClient, options: DownloadOptions): Promise<void> {
+type HistoricalSource = Pick<SecClient, "indexFilings" | "downloadFiling">;
+
+export async function downloadDateRange(db: AgentDb, sec: HistoricalSource, options: DownloadOptions): Promise<void> {
   for (let offset = 0; offset < options.days.length; offset += 2) {
     await downloadPair(db, sec, options, options.days.slice(offset, offset + 2));
   }
 }
 
-async function downloadPair(db: AgentDb, sec: SecClient, options: DownloadOptions, days: readonly string[]) {
+async function downloadPair(db: AgentDb, sec: HistoricalSource, options: DownloadOptions, days: readonly string[]) {
   const controller = new AbortController();
   const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
   signal.throwIfAborted();

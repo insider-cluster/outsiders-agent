@@ -1,0 +1,26 @@
+# GraalVM native-image build for outsiders-agent (Java service).
+# Build from the repository root:
+#   docker build -f java/Dockerfile.native -t outsiders-agent .
+# The builder needs network access for Maven Central and runs tests-skipped;
+# the resulting binary is dynamically linked against glibc (2.34+) and needs
+# libjvm.so / libmanagement_ext.so next to it.
+FROM ghcr.io/graalvm/native-image-community:25 AS builder
+RUN curl -fsSL https://archive.apache.org/dist/maven/maven-3/3.9.11/binaries/apache-maven-3.9.11-bin.tar.gz | tar -xz -C /opt \
+ && ln -s /opt/apache-maven-3.9.11/bin/mvn /usr/local/bin/mvn
+WORKDIR /src
+COPY java/pom.xml java/pom.xml
+COPY java/src java/src
+COPY src/web src/web
+COPY public public
+COPY test/fixtures test/fixtures
+RUN mvn -f java/pom.xml -Pnative -DskipTests package
+
+FROM docker.io/library/debian:bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends libz1 ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=builder /src/java/target/outsiders-agent /app/outsiders-agent
+COPY --from=builder /src/java/target/libjvm.so /app/libjvm.so
+COPY --from=builder /src/java/target/libmanagement_ext.so /app/libmanagement_ext.so
+EXPOSE 3000
+ENTRYPOINT ["/app/outsiders-agent"]

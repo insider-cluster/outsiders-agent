@@ -11,7 +11,7 @@ is missing.
   malformed input.
 - Cluster and single purchase rules with tests on thresholds, deduplication and
   stability of the `event_id`.
-- SQLite for mock/tests and Supabase Postgres in production, with status,
+- PostgreSQL in every mode (Supabase in production), with status,
   per-chunk deliveries and evaluations.
 - Persistent candidates, triage with mock LLM or deterministic fallback, filtered
   Exa news, alert/watchlist/silence decision and per-stage audit.
@@ -28,19 +28,10 @@ is missing.
 
 ### EDGAR polling
 
-`edgar/client.ts` reads the Atom feed with pagination
-(`EDGAR_MAX_PAGES`, 100 entries per page) and the daily index for the `/admin`
-backfill. `seen_filings` deduplicates accessions across runs.
-
-It does not yet implement:
-
-- a persistent cursor: every poll starts from the newest Atom page;
-- a guaranteed window beyond `EDGAR_MAX_PAGES` (about 1000 entries), so a spike
-  can skip older filings;
-- semantic handling of `4/A` documents as corrections (they are parsed as `4`);
-- a per-day retry queue for failed documents during a backfill.
-
-The first step is a persistent cursor and a recovery job for the last hours.
+The Atom feed discovers recent accessions; PostgreSQL holds the pending queue
+and records which accessions were processed. The daily index reconciles missed
+entries and saves its checkpoint; historical downloads retain per-accession
+outcomes. Semantic handling of `4/A` corrections remains a separate feature.
 
 ### Pinecone
 
@@ -118,7 +109,6 @@ To do:
 - retry with backoff and request limit;
 - an `/api/evals/summary` endpoint;
 - an aggregated view in the status page;
-- a nightly job that updates only the missing horizons;
 - handling of delisted or renamed tickers.
 
 ### Weights and feedback
@@ -166,10 +156,9 @@ or per-event detail.
 
 ### Persistence and migrations
 
-The schema is created with `CREATE TABLE IF NOT EXISTS`. There is no database
-version. Before a destructive change you need numbered and idempotent migrations:
-`PRAGMA user_version` for SQLite and a migration table for Postgres, plus tests
-from a copy of the database.
+The schema uses numbered PostgreSQL migrations. Integration tests exercise
+upgrades from earlier schemas; test destructive migrations separately with
+a backup and restore procedure.
 
 ### PWA
 
@@ -182,11 +171,10 @@ before having users, retention or an explicit request.
 | Priority | Work | Acceptance criterion |
 |---|---|---|
 | 1 | Pinecone end-to-end | query and upsert work with the real index |
-| 2 | EDGAR recovery | persistent cursor, `4/A` corrections and a safe window |
+| 2 | EDGAR amendments | define how `4/A` corrections affect already processed events |
 | 3 | Real evaluations | 20-, 40- and 60-trading-day horizons saved |
-| 4 | Postgres migrations | numbered and tested schema changes |
 | 5 | Weight calibration | walk-forward and comparison with the deterministic ranking |
-| 6 | API protection | rate limit and auth for `/api/feedback/apply` if the URL is public |
+| 6 | API protection | rate limit for the public read and SSE endpoints |
 | 7 | Metrics | counts per outcome, latency, errors per connector |
 | 8 | PWA | only if the listed conditions are met |
 
@@ -204,8 +192,6 @@ before having users, retention or an explicit request.
 
 ## Known technical debt
 
-- `node:sqlite` is synchronous: with a single process that is fine, with many
-  concurrent queries it would become a bottleneck.
 - The logger writes to stdout without rotation. On Sprite the logs end up in
   `/.sprite/logs/services/`, so rotation is handled by the runtime.
 - The server has no rate limit. If the URL is public, it must be added.

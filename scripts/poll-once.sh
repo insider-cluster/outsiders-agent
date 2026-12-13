@@ -9,8 +9,8 @@
 #   SPRITE_URL   https://<sprite-url>
 #   POLL_SECRET  the same value as the Sprite .env
 #
-# Exit 0 only on 2xx: with the "on-failure" restart policy, a network error or
-# a 5xx makes the machine retry (max 3 attempts) instead of failing silently.
+# Exit 0 only on 202: with the "on-failure" restart policy, a refusal or
+# request error makes the machine retry (max 3 attempts).
 
 set -u
 
@@ -26,6 +26,6 @@ code=$(curl -sS -m 60 -o /dev/null -w '%{http_code}' \
 echo "poll http=$code at $(date -u +%H:%M:%SZ)"
 
 case "$code" in
-  2??) exit 0 ;;
+  202) exit 0 ;;
   *) exit 1 ;;
 esac

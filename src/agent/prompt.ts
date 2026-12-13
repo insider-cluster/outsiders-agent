@@ -27,6 +27,18 @@ export const TASK_TAGS = {
   decision: "[TASK:DECISION]",
 } as const;
 
+export function templateExplanation(event: SignalEvent): string {
+  const roles = [...new Set(event.members.map((member) => member.role).filter(Boolean))]
+    .slice(0, 3)
+    .join(", ");
+  const who = roles ? ` by ${roles}` : "";
+  return (
+    `The signal comes from ${event.insider_count} purchases reported to the SEC${who}. ` +
+    "This is public data and does not include intent or non-filed information. " +
+    "Check the SEC filing for the details of each transaction."
+  );
+}
+
 export function buildSystemPrompt(): string {
   return [
     TASK_TAGS.explain,

@@ -6,7 +6,7 @@
  * - a single 1.2M purchase by a CFO in NOVA, which becomes a medium priority
  *   single trade.
  *
- * The data is explicitly fictional. It is inserted into SQLite and then goes
+ * The data is explicitly fictional. It is inserted into PostgreSQL and then goes
  * through the real agent pipeline, including formatting and mock delivery.
  */
 

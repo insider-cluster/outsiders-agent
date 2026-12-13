@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { loadConfig } from "../src/config.ts";
-import { OutsidersDb } from "../src/db.ts";
 import { createLogger } from "../src/logger.ts";
 import { SignalBus } from "../src/bus.ts";
 import { createConnectors } from "../src/connectors/base.ts";
@@ -11,41 +10,104 @@ import { createLlm } from "../src/agent/llm.ts";
 import { AgentLoop, enumerateCaptureDays } from "../src/agent/loop.ts";
 import { createApp } from "../src/server.ts";
 import { parseForm4 } from "../src/edgar/form4.ts";
-import { makeSignal } from "./helpers.ts";
+import { syntheticSeries } from "../src/eval/returns.ts";
+import type { MarketData } from "../src/market/yahoo.ts";
+import { demoDataset } from "../src/mock/seed.ts";
+import { DEFAULT_RULESET } from "../src/rules/registry.ts";
+import { makeSignal, openTestDb } from "./helpers.ts";
 
 const AUTH = `Basic ${Buffer.from("admin:supersecret").toString("base64")}`;
 
-function setup(password = "supersecret") {
+async function setup(password = "supersecret", comparisonMarket?: MarketData) {
   const config = loadConfig({
-    MOCK_MODE: "true",
-    DB_PATH: ":memory:",
+    MOCK_MODE: comparisonMarket ? "false" : "true",
+    SEC_USER_AGENT: "Outsiders Test test@example.com",
     LOG_LEVEL: "error",
     ADMIN_PASSWORD: password,
   });
   const logger = createLogger("error");
-  const db = new OutsidersDb(":memory:");
+  const db = await openTestDb();
   const bus = new SignalBus();
   const connectors = createConnectors({ config, db, logger });
   const llm = createLlm(config, logger);
   const loop = new AgentLoop({ config, db, connectors, llm, bus, logger, edgar: null });
-  const app = createApp({ config, db, bus, connectors, llm, loop, logger });
+  const app = createApp({ config, db, bus, connectors, llm, loop, logger, comparisonMarket });
   return { app, db };
 }
 
 test("admin API is disabled when ADMIN_PASSWORD is empty", async () => {
-  const { app, db } = setup("");
+  const { app, db } = await setup("");
   try {
     const response = await app.request("/api/admin/overview");
     assert.equal(response.status, 503);
     const page = await app.request("/admin");
     assert.equal(page.status, 503);
   } finally {
-    db.close();
+    await db.close();
+  }
+});
+
+test("admin compares stored purchases without changing live state and retains detections on price failure", async () => {
+  const symbols: string[] = [];
+  const market: MarketData = {
+    async dailyBars(symbol) {
+      symbols.push(symbol);
+      if (symbol === "NOVA") throw new Error("price provider unavailable");
+      return syntheticSeries("SPY", "2025-11-20", 75);
+    },
+  };
+  const { app, db } = await setup(undefined, market);
+  try {
+    await db.insertPurchases(demoDataset(new Date("2025-11-24T15:00:00Z")).all);
+    const before = await db.stats();
+    const rulesets = [DEFAULT_RULESET, "2026-12-06-officer-or-breadth"];
+    const body = { from: "2025-11-21", to: "2025-11-23", rulesets, return_through: "2026-04-03" };
+    const path = "/api/admin/rules/comparison";
+    const request = (input: unknown, authorization?: string) => app.request(path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Outsiders-Action": "compare-rulesets",
+        ...(authorization ? { Authorization: authorization } : {}),
+      },
+      body: JSON.stringify(input),
+    });
+    assert.equal((await request(body)).status, 401);
+    assert.equal((await request({ ...body, rulesets: [DEFAULT_RULESET, DEFAULT_RULESET] }, AUTH)).status, 400);
+    assert.equal((await request({ ...body, from: "2025-01-01" }, AUTH)).status, 400);
+    assert.equal((await request({ ...body, return_through: "2025-11-22" }, AUTH)).status, 400);
+
+    const response = await request(body, AUTH);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const report = await response.json() as {
+      purchases: number;
+      price_errors: boolean;
+      results: Array<{ signals: number; exclusive: number; horizons: Array<{ comparable: number }> }>;
+    };
+    assert.equal(report.purchases, 3);
+    assert.equal(report.price_errors, true);
+    assert.deepEqual(report.results.map((run) => ({
+      signals: run.signals, exclusive: run.exclusive, comparable: run.horizons.map((item) => item.comparable),
+    })), [
+      { signals: 2, exclusive: 1, comparable: [1, 1, 1] },
+      { signals: 1, exclusive: 0, comparable: [1, 1, 1] },
+    ]);
+    assert.deepEqual(symbols, ["SPY", "ACMR", "NOVA"]);
+    assert.deepEqual(await db.stats(), before);
+    assert.equal(await db.getAppState("rules:active"), null);
+
+    const empty = await request({ ...body, from: "2025-10-01", to: "2025-10-02" }, AUTH);
+    assert.equal(empty.status, 200);
+    assert.equal((await empty.json() as { purchases: number }).purchases, 0);
+    assert.deepEqual(symbols, ["SPY", "ACMR", "NOVA"], "empty comparisons do not fetch market data");
+  } finally {
+    await db.close();
   }
 });
 
 test("admin surface requires HTTP Basic credentials", async () => {
-  const { app, db } = setup();
+  const { app, db } = await setup();
   try {
     const unauthorized = await app.request("/api/admin/overview");
     assert.equal(unauthorized.status, 401);
@@ -67,12 +129,12 @@ test("admin surface requires HTTP Basic credentials", async () => {
       assert.match(await page.text(), /Operations console/);
     }
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("admin overview explains a silent pipeline and lists counters", async () => {
-  const { app, db } = setup();
+  const { app, db } = await setup();
   try {
     const response = await app.request("/api/admin/overview", { headers: { Authorization: AUTH } });
     assert.equal(response.status, 200);
@@ -94,16 +156,16 @@ test("admin overview explains a silent pipeline and lists counters", async () =>
     assert.equal(body.thresholds.capture_default_documents_per_day, 200);
     assert.equal(body.thresholds.capture_max_documents_per_day, 10_000);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("admin messages include the composed Telegram payload and delivery state", async () => {
-  const { app, db } = setup();
+  const { app, db } = await setup();
   try {
     const signal = makeSignal({ status: "alert" });
-    db.insertSignal(signal, false, "alert");
-    db.recordDelivery({
+    await db.insertSignal(signal, false, "alert");
+    await db.recordDelivery({
       eventId: signal.event_id,
       channel: "telegram",
       chunkIndex: 0,
@@ -127,12 +189,12 @@ test("admin messages include the composed Telegram payload and delivery state", 
     assert.equal(message.deliveries[0]?.status, "sent");
     assert.equal(message.deliveries[0]?.message_id, "42");
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("admin search matches stored candidate and message text before limiting results", async () => {
-  const { app, db } = setup();
+  const { app, db } = await setup();
   try {
     const older = makeSignal({
       ticker: "ORCH",
@@ -140,22 +202,22 @@ test("admin search matches stored candidate and message text before limiting res
       explanation: "A 100% increase in holdings.",
     });
     const newer = makeSignal({ generated_at: "2026-11-22T12:00:00.000Z" });
-    db.insertCandidate({
+    await db.insertCandidate({
       event: older, status: "pending", filed: "2026-11-20",
       baseScore: 75, weightedScore: 75, reasonCodes: [],
     });
-    db.insertCandidate({
+    await db.insertCandidate({
       event: newer, status: "pending", filed: "2026-11-22",
       baseScore: 75, weightedScore: 75, reasonCodes: [],
     });
-    db.insertSignal(older);
-    db.insertSignal(newer);
-    db.recordDelivery({
+    await db.insertSignal(older);
+    await db.insertSignal(newer);
+    await db.recordDelivery({
       eventId: older.event_id, channel: "telegram", chunkIndex: 0, status: "sent", messageId: "42",
     });
     // More recent deliveries must not displace the one for the older hit.
     for (let chunkIndex = 0; chunkIndex < 9; chunkIndex++) {
-      db.recordDelivery({ eventId: newer.event_id, channel: "telegram", chunkIndex, status: "sent" });
+      await db.recordDelivery({ eventId: newer.event_id, channel: "telegram", chunkIndex, status: "sent" });
     }
 
     type SearchRows = {
@@ -183,12 +245,12 @@ test("admin search matches stored candidate and message text before limiting res
     assert.equal((await get("messages", "q=%5F%25")).count, 0);
     assert.equal((await get("messages", "limit=1")).messages[0]?.event_id, newer.event_id);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("capture validation rejects bad dates and mock mode", async () => {
-  const { app, db } = setup();
+  const { app, db } = await setup();
   try {
     const invalid = await app.request("/api/admin/capture", {
       method: "POST",
@@ -225,7 +287,7 @@ test("capture validation rejects bad dates and mock mode", async () => {
     assert.equal(retry.status, 409);
     assert.equal((await retry.json() as { error: string }).error, "nothing_to_retry");
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
@@ -247,9 +309,9 @@ function fixturePurchase(overrides: Record<string, unknown>) {
 }
 
 test("admin purchase search is case-insensitive and accepts the API query", async () => {
-  const { app, db } = setup();
+  const { app, db } = await setup();
   try {
-    db.insertPurchases([
+    await db.insertPurchases([
       fixturePurchase({
         accession: "search-1",
         ticker: "ACME",
@@ -270,10 +332,10 @@ test("admin purchase search is case-insensitive and accepts the API query", asyn
       }),
     ]);
 
-    assert.equal(db.searchPurchases("acme").length, 1);
-    assert.equal(db.searchPurchases("ALICE").length, 1);
-    assert.equal(db.searchPurchases("director").length, 1);
-    assert.equal(db.searchPurchases("100%").length, 0);
+    assert.equal((await db.searchPurchases("acme")).length, 1);
+    assert.equal((await db.searchPurchases("ALICE")).length, 1);
+    assert.equal((await db.searchPurchases("director")).length, 1);
+    assert.equal((await db.searchPurchases("100%")).length, 0);
 
     const response = await app.request("/api/admin/purchases?q=alice", {
       headers: { Authorization: AUTH },
@@ -289,31 +351,31 @@ test("admin purchase search is case-insensitive and accepts the API query", asyn
     assert.equal(body.purchases[0]?.ticker, "ACME");
     assert.equal(body.purchases[0]?.ownerName, "Alice Smith");
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("forgetSeenFilings removes only the selected accessions", async () => {
-  const { db } = setup();
+  const { db } = await setup();
   try {
-    db.markSeenFilings([
+    await db.markSeenFilings([
       { accession: "a-1", formType: "4", filed: "2026-11-20" },
       { accession: "a-2", formType: "4", filed: "2026-11-20" },
     ]);
-    const removed = db.forgetSeenFilings(["a-2", "missing"]);
+    const removed = await db.forgetSeenFilings(["a-2", "missing"]);
     assert.equal(removed, 1);
-    assert.equal(db.hasSeenFiling("a-1"), true);
-    assert.equal(db.hasSeenFiling("a-2"), false);
+    assert.equal(await db.hasSeenFiling("a-1"), true);
+    assert.equal(await db.hasSeenFiling("a-2"), false);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("admin candidates expose the trade and filing dates", async () => {
-  const { app, db } = setup();
+  const { app, db } = await setup();
   try {
     const event = makeSignal({ trade_date: "2026-11-24" });
-    db.insertCandidate({
+    await db.insertCandidate({
       event,
       baseScore: 70,
       weightedScore: 70,
@@ -333,6 +395,6 @@ test("admin candidates expose the trade and filing dates", async () => {
     assert.equal(candidate.trade_date, "2026-11-24");
     assert.equal(candidate.filed, "2026-11-25");
   } finally {
-    db.close();
+    await db.close();
   }
 });

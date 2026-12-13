@@ -68,12 +68,11 @@ flag prevents overlaps between poll and triage.
 | `feedback_applied` | PK `(event_id, horizon)`, makes the feedback idempotent |
 | `signals` | new column `status TEXT NOT NULL DEFAULT 'alert'` |
 
-The `signals.status` migration is idempotent in both backends: SQLite reads
-`PRAGMA table_info(signals)`, Postgres uses
+The PostgreSQL baseline migration adds `signals.status` using
 `ALTER TABLE signals ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'alert'`.
 Signals that already exist stay `alert`.
 
-`candidates` uses `INSERT OR IGNORE`: the same `event_id` is not reinserted,
+`candidates` uses `ON CONFLICT DO NOTHING`: the same `event_id` is not reinserted,
 even if it had previously been discarded.
 
 ## Configuration
@@ -263,7 +262,7 @@ whether an event is a cluster or a large purchase.
 |---|---|---|
 | GET | `/api/decisions?limit=50&action=alert&stage=final` | decision audit, filterable |
 | GET | `/api/weights` | value, samples and last update per code |
-| POST | `/api/feedback/apply` | applies the feedback immediately; optional body `{"horizon":20}` |
+| POST | `/api/feedback/apply` | applies feedback for a supported horizon; requires `POLL_SECRET` and accepts optional body `{"horizon":20}` |
 
 The status page has an **Agent decisions** section with action, priority,
 confidence, rationale and a link to the SEC filing.

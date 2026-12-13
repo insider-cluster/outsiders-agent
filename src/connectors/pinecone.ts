@@ -14,7 +14,7 @@
 import type { Connector, ConnectorStatus } from "./base.ts";
 import type { AppConfig } from "../config.ts";
 import type { FetchLike } from "../http.ts";
-import { readJson, truncate } from "../http.ts";
+import { readJson } from "../http.ts";
 import type { Logger } from "../logger.ts";
 import type { SignalEvent, SimilarSignal } from "../rules/types.ts";
 
@@ -140,7 +140,8 @@ export class PineconeMemory implements Connector {
         signal: AbortSignal.timeout(10_000),
       });
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${truncate(await response.text())}`);
+        await response.body?.cancel();
+        throw new Error(`HTTP ${response.status}`);
       }
       const body = await readJson<PineconeQueryResponse>(response);
       return (body.matches ?? [])
@@ -184,7 +185,8 @@ export class PineconeMemory implements Connector {
         signal: AbortSignal.timeout(10_000),
       });
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${truncate(await response.text())}`);
+        await response.body?.cancel();
+        throw new Error(`HTTP ${response.status}`);
       }
       this.logger.debug("signal remembered", { event_id: event.event_id });
     } catch (error) {

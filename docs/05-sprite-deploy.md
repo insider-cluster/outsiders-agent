@@ -6,8 +6,8 @@ that restarts after a pause. You need a Fly.io account and access to the
 
 ## 1. Prerequisites
 
-- Node 24 on the Sprite. The Sprites standard includes it; verify with
-  `node --version`.
+- Java 25 on the Sprite, and Maven if building on the Sprite. Node 24 is only
+  needed for reference and parity tests.
 - `sprite` CLI on your local computer.
 - `insider-cluster/outsiders-agent` repository reachable.
 - A Telegram channel and a bot, if you want real delivery.
@@ -47,8 +47,8 @@ the beginning the URL requires membership in the organization.
 Verify the runtime:
 
 ```bash
-sprite exec -- node --version
-sprite exec -- npm --version
+sprite exec -- java -version
+sprite exec -- mvn -version
 ```
 
 ## 4. Get the code onto the Sprite
@@ -93,7 +93,6 @@ vim .env
 Minimum values for real mode:
 
 ```env
-MOCK_MODE=false
 PORT=3000
 SEC_USER_AGENT=Outsiders Agent name.surname@example.com
 DATABASE_URL=postgresql://outsiders_agent.<project-ref>:<password>@aws-0-eu-west-1.pooler.supabase.com:6543/postgres
@@ -113,8 +112,8 @@ POLL_SECRET=<secret>
 PUBLIC_BASE_URL=https://<sprite-url>
 ```
 
-`DATABASE_URL` selects Supabase Postgres. If it is empty, real mode falls back to
-`DB_PATH` and a local SQLite file.
+`DATABASE_URL` is required. Use a separate schema to test a writer in parallel
+with production.
 
 With `SCHEDULER_ENABLED=false`, separate Fly Scheduled Machines trigger hourly
 polling and return evaluation three hours after the NYSE close. See
@@ -137,16 +136,15 @@ Do not commit `.env` or put API keys in the repository. The file is already in
 ## 6. Build and verify
 
 ```bash
-sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && npm ci'
-sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && npm run typecheck'
-sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && npm test'
-sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && npm run build'
+sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && mvn -f java/pom.xml package'
 ```
 
-The first start in mock mode is the fastest test:
+To verify a writable deployment against a separate development schema, start
+it with the scheduler disabled:
 
 ```bash
-sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && MOCK_MODE=true PORT=3100 node dist/src/main.js'
+sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && PORT=3100 OUTSIDERS_SCHEMA=outsiders_dev SCHEDULER_ENABLED=false \
+  java -jar java/target/outsiders-agent-0.1.0-SNAPSHOT.jar'
 ```
 
 Leave the process in the foreground, open a second terminal and verify:
@@ -167,8 +165,8 @@ comma-separated.
 
 ```bash
 sprite exec -- bash -c 'sprite-env services create outsiders-agent \
-  --cmd node \
-  --args "--env-file-if-exists=.env,dist/src/main.js" \
+  --cmd java \
+  --args "-jar,java/target/outsiders-agent-0.1.0-SNAPSHOT.jar" \
   --dir /home/sprite/outsiders-agent \
   --http-port 3000 \
   --no-stream'
@@ -179,9 +177,11 @@ Notes:
 - `--http-port 3000` routes the Sprite URL to port 3000. Without this flag the
   proxy uses 8080.
 - Only one service can have an HTTP port.
-- `--env-file-if-exists=.env` loads the file without requiring an additional
-  dependency.
+- The Spring import reads `.env` as a Java properties file. Use plain
+  `KEY=value` entries without shell `export` or quote delimiters.
 - Do not pass tokens with `--env`: they would end up in the service definition.
+- When replacing an existing TypeScript deployment, follow the
+  [cutover and rollback procedure](../java/README.md#production-cutover-and-rollback).
 
 Check:
 
@@ -215,7 +215,7 @@ Before making it public check that:
 
 - `.env` is not served by any static path;
 - the status page does not show secrets;
-- the API exposes only public SEC data and synthetic scores;
+- the API exposes public SEC data and the application's signal scores;
 - the Telegram channel is the intended one.
 
 The status page is read-only and has no login. If the repository or the data
@@ -255,7 +255,7 @@ exits on its own.
 ```bash
 sprite checkpoint create --comment "before update"
 sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && git pull'
-sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && npm ci && npm run build'
+sprite exec -- bash -c 'cd /home/sprite/outsiders-agent && mvn -f java/pom.xml package'
 sprite exec -- sprite-env services restart outsiders-agent
 ```
 
@@ -266,27 +266,15 @@ sprite checkpoint list
 sprite restore <version>
 ```
 
-The checkpoint saves the filesystem, including `.env` and a local SQLite file. It
+The checkpoint saves the filesystem, including `.env`. It
 does not include the Supabase database used by the deployed Sprite. It is useful
 before a risky change, but it does not replace a data backup.
 
 ## 11. Database backup
 
 The deployed Sprite uses Supabase Postgres: use the Supabase dashboard or its
-scheduled backups. The commands below apply only to a local SQLite fallback:
-
-```bash
-sprite file pull outsiders-agent:/home/sprite/outsiders-agent/data/outsiders.db ./outsiders.db
-```
-
-With SQLite in WAL mode, also copy `outsiders.db-wal` if the process is active,
-or stop the service before copying:
-
-```bash
-sprite exec -- sprite-env services stop outsiders-agent
-sprite file pull -r outsiders-agent:/home/sprite/outsiders-agent/data ./data-backup
-sprite exec -- sprite-env services start outsiders-agent
-```
+scheduled backups. For self-managed PostgreSQL, back up the `outsiders_agent`
+schema with your normal PostgreSQL backup tooling.
 
 ## 12. Common problems
 
@@ -299,14 +287,14 @@ sprite exec -- sprite-env services start outsiders-agent
 | EDGAR responds 403 | User-Agent missing or fake | set a real name and email |
 | Telegram does not deliver | bot not an administrator or wrong chat id | check with `getMe` and the channel permissions |
 | Pinecone 404 | different data plane path | check the connector page |
-| the local SQLite fallback is empty after a restore | checkpoint older than the seed | restart in mock or rerun the poll |
+| startup reports `DATABASE_URL` missing | the PostgreSQL URL is not set | configure the connection and restart |
 | the phone does not open the URL | `--url-auth sprite` | use `public` only for the demo |
 
 ## 13. Costs and pause
 
 The Sprite pauses when it receives no traffic. The service does not keep the
 machine running by itself: it restarts on wake. The Supabase database is external
-and unaffected by the pause; a local SQLite fallback stays on disk. The
+and unaffected by the pause. The
 Hacksgiving free plan is enough for the demo and for a few days of polling.
 
 The backfill from the `/admin` console acquires a lease of the Task API
