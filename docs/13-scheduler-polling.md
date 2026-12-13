@@ -29,9 +29,7 @@ On a local always-on machine it can stay active.
 
 ### `POST /api/poll`
 
-The legacy `/internal/poll` route also calls this handler. Use `/api/poll` for
-the Fly scheduled machine because Sprite gateway authentication can intercept
-requests to `/internal/poll`.
+Use `/api/poll` for the Fly scheduled machine and other external clients.
 
 Protected by:
 
@@ -83,8 +81,7 @@ Missed runs can catch up on unsaved horizons.
 
 Returns `202 Accepted` when the job starts, `409 Conflict` when another poll or
 evaluation holds the job slot, and `503 Service Unavailable` when the job or
-Sprite Task is unavailable. `/internal/eval` remains compatible with existing
-clients; use `/api/eval` through the Sprite gateway.
+Sprite Task is unavailable.
 
 Live polls never calculate returns. `EVAL_ON_POLL` only controls synthetic
 evaluations in mock mode. Feedback from saved evaluations remains part of the

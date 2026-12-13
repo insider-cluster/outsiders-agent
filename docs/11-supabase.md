@@ -32,6 +32,23 @@ without rewriting rows; later versions add durable publication and intake
 state. Keep a PostgreSQL backup before a production schema change. Startup never
 deletes legacy tables or re-enqueues existing alerts.
 
+## Purchase-history reads
+
+Detection must not download an issuer's whole purchase history per purchase:
+with Supabase egress quotas that is the dominant cost (a full replay measured
+44.6M rows on the production data). The rules only inspect the cluster window
+plus the same owner's previous purchases — first-buy is decided by a >365-day
+gap — and mirror detection needs an equal trade date, so live and analysis
+detection fetch exactly that union:
+
+- cluster-window rows (`trade_date` within `clusterDays` of the purchase), and
+- same-owner rows with `trade_date` within 366 days before the purchase,
+
+with a `filed <= purchase.filed` bound in analysis (as-of) mode. Identical
+reads within a batch are cached. Purchases with a non-ISO `trade_date` keep
+the legacy unbounded read. Ruleset comparison fetches each issuer's history
+once per comparison, bounded to the comparison range the same way.
+
 ## Work ownership
 
 Run one writer process per live schema. PostgreSQL protects atomic candidate

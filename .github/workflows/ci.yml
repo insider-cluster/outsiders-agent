@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   verify:
-    name: PostgreSQL tests, build and smoke
+    name: PostgreSQL, Spring Boot runtime and TypeScript parity
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -47,3 +47,18 @@ jobs:
 
       - name: Typecheck, test, build and boot mock server
         run: npm run smoke
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+          cache-dependency-path: java/pom.xml
+
+      - name: Run JUnit and build Spring Boot
+        run: mvn -B -f java/pom.xml package
+
+      - name: Verify migration against PostgreSQL
+        run: |
+          node java/verify-parity.ts
+          node java/verify-runtime.ts

@@ -1,6 +1,7 @@
 # Runtime and build output
 node_modules/
 dist/
+/java/target/
 *.tsbuildinfo
 
 # Local configuration and secrets

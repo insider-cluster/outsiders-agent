@@ -29,7 +29,7 @@ import type {
   WeightChange,
   WeightRow,
 } from "./db-records.ts";
-import type { AgentDb, EvalCohort, EvalFilters, EvaluationScope, FilingDownloadOutcome, SignalFilters } from "./db-interface.ts";
+import type { AgentDb, EvalCohort, EvalFilters, EvaluationScope, FilingDownloadOutcome, PurchaseHistoryBounds, SignalFilters } from "./db-interface.ts";
 import { purchaseStorageId } from "./db-purchase-id.ts";
 import { likePattern, signalListSearch, signalTextSearch } from "./db-search.ts";
 import {
@@ -608,10 +608,37 @@ export class PostgresDb implements AgentDb {
     return rows.map((row) => this.mapPurchase(row));
   }
 
-  async allPurchasesForIssuer(issuerCik: string): Promise<Purchase[]> {
+  async allPurchasesForIssuer(issuerCik: string, bounds?: PurchaseHistoryBounds): Promise<Purchase[]> {
+    const clauses = ["issuer_cik = ?"];
+    const params: SqlValue[] = [issuerCik];
+    const detection = bounds?.clusterWindowFrom !== undefined && bounds.ownerCik !== undefined &&
+      bounds.ownerName !== undefined && bounds.tradeDateFrom && bounds.tradeDateTo;
+    if (detection) {
+      clauses.push(
+        "((trade_date >= ? AND trade_date <= ?) OR (((btrim(owner_cik) <> '' AND btrim(owner_cik) = ?) OR (btrim(owner_cik) = '' AND lower(btrim(owner_name)) = lower(?))) AND trade_date >= ? AND trade_date <= ?))",
+      );
+      params.push(
+        bounds.clusterWindowFrom as string, bounds.tradeDateTo as string,
+        (bounds.ownerCik as string).trim(), (bounds.ownerName as string).trim(),
+        bounds.tradeDateFrom as string, bounds.tradeDateTo as string,
+      );
+    } else {
+      if (bounds?.tradeDateFrom) {
+        clauses.push("trade_date >= ?");
+        params.push(bounds.tradeDateFrom);
+      }
+      if (bounds?.tradeDateTo) {
+        clauses.push("trade_date <= ?");
+        params.push(bounds.tradeDateTo);
+      }
+    }
+    if (bounds?.filedOnOrBefore) {
+      clauses.push("filed <= ?");
+      params.push(bounds.filedOnOrBefore);
+    }
     const rows = await this.runner.all(
-      "SELECT * FROM purchases WHERE issuer_cik = ? ORDER BY trade_date ASC, accession ASC",
-      [issuerCik],
+      `SELECT * FROM purchases WHERE ${clauses.join(" AND ")} ORDER BY trade_date ASC, accession ASC`,
+      params,
     );
     return rows.map((row) => this.mapPurchase(row));
   }

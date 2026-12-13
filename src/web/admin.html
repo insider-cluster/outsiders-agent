@@ -2565,9 +2565,13 @@
         }
 
         async function api(path, options) {
+          const headers = new Headers(options?.headers);
+          headers.set("Accept", "application/json");
+          const token = document.cookie.split("; ").find(entry => entry.startsWith("XSRF-TOKEN="));
+          if (token && options?.method) headers.set("X-XSRF-TOKEN", decodeURIComponent(token.slice(11)));
           const response = await fetch(path, {
-            headers: { Accept: "application/json" },
             ...options,
+            headers,
           });
           let body = null;
           try {
@@ -2724,7 +2728,7 @@
         }
 
         function renderCaptureSettings(data) {
-          captureMockMode = data.mock_mode;
+          captureMockMode = data.mock_mode === true;
           captureEdgarConfigured = Boolean(data.scheduler?.edgar_configured);
           renderMode(captureMockMode);
           const maxLimit =
