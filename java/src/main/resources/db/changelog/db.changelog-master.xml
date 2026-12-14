@@ -22,4 +22,9 @@
             ON CONFLICT (code) DO NOTHING
         </sql>
     </changeSet>
+    <!-- ILIKE terms need pg_trgm; tolerate managed databases without it. -->
+    <changeSet id="003-admin-search" author="outsiders" failOnError="false">
+        <sqlFile path="db/changelog/003-admin-search.sql" relativeToChangelogFile="false"
+                 splitStatements="true" stripComments="true"/>
+    </changeSet>
 </databaseChangeLog>

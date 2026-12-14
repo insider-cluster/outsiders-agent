@@ -31,6 +31,9 @@ class AgentWorkflow {
     private final Feedback feedback;
     private final SecClient sec;
     private final int concurrency;
+    // One writer per schema: activation goes through activate(), so the
+    // ruleset page stays readable from cache when the DB pool is busy.
+    private volatile Ruleset cachedRuleset;
 
     AgentWorkflow(AgentSettings settings, AgentStore store, FilingProcessor processor, PurchaseHistory history,
                   CandidatePipeline pipeline, TelegramDelivery telegram, Feedback feedback) {
@@ -50,15 +53,30 @@ class AgentWorkflow {
                    int deliveryFailures, int evaluated, int triaged, int feedbackApplied, List<String> errors) {}
 
     Ruleset ruleset() {
-        String saved = store.state(ACTIVE_RULESET);
-        if (saved != null) {
-            try {
-                return Ruleset.byId(saved);
-            } catch (IllegalArgumentException obsolete) {
-                // Fall back to the configured baseline for a retired ruleset.
+        var cached = cachedRuleset;
+        if (cached != null) return cached;
+        Ruleset resolved = null;
+        try {
+            String saved = store.state(ACTIVE_RULESET);
+            if (saved != null) {
+                try {
+                    resolved = Ruleset.byId(saved);
+                } catch (IllegalArgumentException obsolete) {
+                    // Fall back to the configured baseline for a retired ruleset.
+                }
             }
+        } catch (RuntimeException unavailable) {
+            // Database unreachable: serve the configured baseline from cache
+            // instead of failing every ruleset read, including the admin page.
         }
-        return Ruleset.byId(settings.activeRuleset());
+        if (resolved == null) resolved = Ruleset.byId(settings.activeRuleset());
+        cachedRuleset = resolved;
+        return resolved;
+    }
+
+    void activate(Ruleset ruleset) {
+        store.writeState(ACTIVE_RULESET, ruleset.id());
+        cachedRuleset = ruleset;
     }
 
     Summary poll() throws InterruptedException, IOException {

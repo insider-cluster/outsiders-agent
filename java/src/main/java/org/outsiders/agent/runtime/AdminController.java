@@ -87,17 +87,22 @@ class AdminController {
     @GetMapping("/messages")
     Map<String, ?> messages(@RequestParam(defaultValue = "") String q, @RequestParam(defaultValue = "50") int limit) {
         String query = search(q);
-        var rows = queries.messages(query, Math.clamp(limit, 1, 200)).stream().map(this::message).toList();
+        var events = queries.messages(query, Math.clamp(limit, 1, 200));
+        var deliveries = queries.deliveriesByEvent(
+                events.stream().map(event -> event.path("event_id").asText()).toList());
+        var rows = events.stream()
+                .map(event -> message(event, deliveries.getOrDefault(event.path("event_id").asText(), List.of())))
+                .toList();
         return list("messages", rows, query);
     }
 
-    private ObjectNode message(JsonNode event) {
+    private ObjectNode message(JsonNode event, List<Map<String, Object>> deliveries) {
         var result = json.createObjectNode();
         for (String field : List.of("event_id", "ticker", "issuer_name", "priority", "status", "score", "generated_at", "sec_url")) {
             result.set(field, event.path(field));
         }
         result.put("text", String.join("\n", TelegramDelivery.formatChunks(event)));
-        result.set("deliveries", json.valueToTree(queries.deliveries(event.path("event_id").asText())));
+        result.set("deliveries", json.valueToTree(deliveries));
         return result;
     }
 
