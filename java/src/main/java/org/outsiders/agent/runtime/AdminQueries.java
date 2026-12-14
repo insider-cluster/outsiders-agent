@@ -8,10 +8,20 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 class AdminQueries {
-    private static final String SIGNAL_TEXT = """
-            concat_ws(' ', p->>'ticker', p->>'issuer_name', p->>'kind', p->>'title', p->>'summary', p->>'explanation',
-                p->>'news', p->>'similar', p->>'priority', p->>'accession', p->>'sec_url', event_id, status)
+    // Search text is built with || (not concat_ws) so the pg_trgm indexes in
+    // 003-admin-search.sql match this expression exactly and answer ILIKE terms.
+    private static final String SEARCH_FIELDS = """
+            COALESCE(payload::jsonb ->> 'ticker', '') || ' ' || COALESCE(payload::jsonb ->> 'issuer_name', '')
+            || ' ' || COALESCE(payload::jsonb ->> 'kind', '') || ' ' || COALESCE(payload::jsonb ->> 'title', '')
+            || ' ' || COALESCE(payload::jsonb ->> 'summary', '') || ' ' || COALESCE(payload::jsonb ->> 'explanation', '')
+            || ' ' || COALESCE(payload::jsonb ->> 'news', '') || ' ' || COALESCE(payload::jsonb ->> 'similar', '')
+            || ' ' || COALESCE(payload::jsonb ->> 'priority', '') || ' ' || COALESCE(payload::jsonb ->> 'accession', '')
+            || ' ' || COALESCE(payload::jsonb ->> 'sec_url', '')
             """;
+    private static final String SIGNAL_SEARCH = "(" + SEARCH_FIELDS + "|| ' ' || event_id || ' ' || status)";
+    private static final String CANDIDATE_SEARCH = "(" + SEARCH_FIELDS
+            + "|| ' ' || event_id || ' ' || status || ' ' || COALESCE(payload::jsonb ->> 'reasons', '')"
+            + " || ' ' || COALESCE(payload::jsonb ->> 'members', '') || ' ' || reason_codes)";
     private static final String EVALUATION_SCOPE = """
             FROM evals e LEFT JOIN signals s ON s.event_id=e.event_id
              WHERE e.horizon=:horizon AND (e.source <> 'yahoo' OR e.filing_date IS NOT NULL)
@@ -36,44 +46,84 @@ class AdminQueries {
     }
 
     List<Map<String, Object>> deliveries(String eventId) {
-        return jdbc.sql("""
-                SELECT channel, chunk_index, status, message_id, attempts, last_error, updated_at FROM deliveries
-                 WHERE event_id = :id ORDER BY channel, chunk_index
-                """).param("id", eventId).query().listOfRows();
+        return deliveriesByEvent(List.of(eventId)).getOrDefault(eventId, List.of());
+    }
+
+    /** All deliveries for a page of events in one query, instead of one per message. */
+    Map<String, List<Map<String, Object>>> deliveriesByEvent(List<String> eventIds) {
+        if (eventIds.isEmpty()) return Map.of();
+        var rows = jdbc.sql("""
+                SELECT event_id, channel, chunk_index, status, message_id, attempts, last_error, updated_at
+                FROM deliveries WHERE event_id = ANY(CAST(:ids AS text[])) ORDER BY event_id, channel, chunk_index
+                """).param("ids", eventIds.toArray(String[]::new)).query().listOfRows();
+        var grouped = new java.util.LinkedHashMap<String, List<Map<String, Object>>>();
+        for (var row : rows) {
+            String eventId = String.valueOf(row.remove("event_id"));
+            grouped.computeIfAbsent(eventId, ignored -> new java.util.ArrayList<>()).add(row);
+        }
+        return grouped;
     }
 
     List<JsonNode> candidates(String status, String search, int limit) {
-        return jdbc.sql("""
-                SELECT jsonb_build_object('event_id', event_id, 'ticker', p->'ticker', 'issuer_name', p->'issuer_name',
-                    'kind', p->'kind', 'status', status, 'base_score', base_score, 'weighted_score', weighted_score,
-                    'reason_codes', reason_codes::jsonb, 'reasons', p->'reasons', 'trade_date', trade_date, 'filed', filed,
-                    'created_at', created_at, 'updated_at', updated_at, 'sec_url', p->'sec_url')::text
-                FROM (SELECT *, payload::jsonb AS p FROM candidates) c
-                WHERE (:status = '' OR status = :status) AND NOT EXISTS (
-                    SELECT 1 FROM unnest(CAST(:terms AS text[])) term
-                    WHERE concat_ws(' ',
-                """ + SIGNAL_TEXT + """
-                    , p->>'reasons', p->>'members', reason_codes) NOT ILIKE term ESCAPE '!')
+        var patterns = terms(search);
+        // MATERIALIZED keeps the LIMIT before any jsonb work, so only the page is cast.
+        var spec = jdbc.sql("""
+                WITH latest AS MATERIALIZED (
+                    SELECT event_id, status, payload, base_score, weighted_score, reason_codes, trade_date, filed,
+                        created_at, updated_at FROM candidates
+                    WHERE (:status = '' OR status = :status) AND (""" + searchClause(CANDIDATE_SEARCH, patterns) + """
+                    ) ORDER BY COALESCE(NULLIF(filed, ''), substr(created_at, 1, 10)) DESC, trade_date DESC,
+                        created_at DESC, event_id DESC LIMIT :limit
+                )
+                SELECT jsonb_build_object('event_id', event_id, 'ticker', payload::jsonb -> 'ticker',
+                    'issuer_name', payload::jsonb -> 'issuer_name', 'kind', payload::jsonb -> 'kind', 'status', status,
+                    'base_score', base_score, 'weighted_score', weighted_score,
+                    'reason_codes', reason_codes::jsonb, 'reasons', payload::jsonb -> 'reasons',
+                    'trade_date', trade_date, 'filed', filed, 'created_at', created_at, 'updated_at', updated_at,
+                    'sec_url', payload::jsonb -> 'sec_url')::text
+                FROM latest
                 ORDER BY COALESCE(NULLIF(filed, ''), substr(created_at, 1, 10)) DESC, trade_date DESC,
-                    created_at DESC, event_id DESC LIMIT :limit
+                    created_at DESC, event_id DESC
                 """)
-                .param("status", status).param("terms", terms(search)).param("limit", limit)
-                .query(String.class).list().stream().map(store::tree).toList();
+                .param("status", status).param("limit", limit);
+        bindTerms(spec, patterns);
+        return spec.query(String.class).list().stream().map(store::tree).toList();
     }
 
     List<JsonNode> messages(String query, int limit) {
-        return jdbc.sql("""
-                SELECT (p || jsonb_build_object('status', status))::text
-                FROM (SELECT *, payload::jsonb AS p FROM signals) s
-                WHERE NOT EXISTS (SELECT 1 FROM unnest(CAST(:terms AS text[])) term WHERE
-                """ + SIGNAL_TEXT + " NOT ILIKE term ESCAPE '!') ORDER BY generated_at DESC, event_id LIMIT :limit")
-                .param("terms", terms(query)).param("limit", limit).query(String.class).list().stream().map(store::tree).toList();
+        var patterns = terms(query);
+        var spec = jdbc.sql("""
+                WITH latest AS MATERIALIZED (
+                    SELECT event_id, status, payload, generated_at FROM signals
+                    WHERE (""" + searchClause(SIGNAL_SEARCH, patterns) + """
+                    ) ORDER BY generated_at DESC, event_id LIMIT :limit
+                )
+                SELECT (payload::jsonb || jsonb_build_object('status', status))::text
+                FROM latest ORDER BY generated_at DESC, event_id
+                """).param("limit", limit);
+        bindTerms(spec, patterns);
+        return spec.query(String.class).list().stream().map(store::tree).toList();
     }
 
-    private static String[] terms(String query) {
+    private static String searchClause(String expression, List<String> patterns) {
+        if (patterns.isEmpty()) return "TRUE";
+        var clauses = new java.util.ArrayList<String>();
+        for (int index = 0; index < patterns.size(); index++) {
+            clauses.add(expression + " ILIKE :term" + index + " ESCAPE '!'");
+        }
+        return String.join(" AND ", clauses);
+    }
+
+    private static void bindTerms(JdbcClient.StatementSpec spec, List<String> patterns) {
+        for (int index = 0; index < patterns.size(); index++) {
+            spec.param("term" + index, patterns.get(index));
+        }
+    }
+
+    private static List<String> terms(String query) {
         return java.util.Arrays.stream(query.split("\\s+")).filter(term -> !term.isEmpty())
                 .map(term -> "%" + term.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%")
-                .toArray(String[]::new);
+                .toList();
     }
 
     Map<String, Object> summary(Scope scope) {

@@ -97,15 +97,28 @@ class PostgresPurchaseHistory implements PurchaseHistory {
                 .query(this::map).list();
     }
 
+    // Must match the expression indexed in 003-admin-search.sql.
+    private static final String SEARCH_TEXT =
+            "(ticker || ' ' || issuer_name || ' ' || owner_name || ' ' || role || ' ' || officer_title || ' ' || accession)";
+
     @Override
     public List<Purchase> recent(String query, int limit) {
+        if (query == null || query.isBlank()) {
+            return sql.sql("SELECT " + COLUMNS + """
+                             FROM purchases ORDER BY trade_date DESC, filed DESC, created_at DESC LIMIT :limit
+                             """)
+                    .param("limit", limit).query(this::map).list();
+        }
         String pattern = "%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
-        return sql.sql("SELECT " + COLUMNS + """
-                         FROM purchases WHERE (:query = '%%' OR ticker ILIKE :query ESCAPE '!'
-                           OR issuer_name ILIKE :query ESCAPE '!' OR owner_name ILIKE :query ESCAPE '!'
-                           OR role ILIKE :query ESCAPE '!' OR officer_title ILIKE :query ESCAPE '!' OR accession ILIKE :query ESCAPE '!')
+        // The concat clause lets pg_trgm answer the search; the OR clauses keep
+        // the exact per-column semantics for terms the index cannot serve.
+        return sql.sql("SELECT " + COLUMNS + " FROM purchases WHERE " + SEARCH_TEXT + """
+                         ILIKE :query ESCAPE '!' AND (ticker ILIKE :query ESCAPE '!'
+                         OR issuer_name ILIKE :query ESCAPE '!' OR owner_name ILIKE :query ESCAPE '!'
+                         OR role ILIKE :query ESCAPE '!' OR officer_title ILIKE :query ESCAPE '!'
+                         OR accession ILIKE :query ESCAPE '!')
                          ORDER BY trade_date DESC, filed DESC, created_at DESC LIMIT :limit
-                        """)
+                         """)
                 .param("query", pattern).param("limit", limit).query(this::map).list();
     }
 }

@@ -30,13 +30,11 @@ class RulesController {
                    @NotNull @Size(min = 2) List<@NotBlank String> rulesets) {}
 
     private final AgentWorkflow workflow;
-    private final AgentStore store;
     private final AgentSettings settings;
     private final ComparisonService comparisons;
 
-    RulesController(AgentWorkflow workflow, AgentStore store, AgentSettings settings, ComparisonService comparisons) {
+    RulesController(AgentWorkflow workflow, AgentSettings settings, ComparisonService comparisons) {
         this.workflow = workflow;
-        this.store = store;
         this.settings = settings;
         this.comparisons = comparisons;
     }
@@ -90,7 +88,7 @@ class RulesController {
         if (!"activate-ruleset".equals(action)) return ApiErrors.error(400, "invalid_action");
         try {
             var ruleset = Ruleset.byId(input.id());
-            store.writeState(AgentWorkflow.ACTIVE_RULESET, ruleset.id());
+            workflow.activate(ruleset);
             return ResponseEntity.ok(Map.of("active", ruleset.id()));
         } catch (IllegalArgumentException invalid) {
             return ApiErrors.error(400, "invalid_ruleset");
